@@ -141,7 +141,12 @@ def _():
     import sys
     import time
 
-    for _p in ("python", "../python", os.path.join(os.getcwd(), "python")):
+    # Add the python/ directory to sys.path so py7wonders_ml is importable.
+    # The notebook may run from notebooks/ or the project root.
+    _nb_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in dir() else os.getcwd()
+    _project_root = os.path.dirname(_nb_dir) if os.path.basename(_nb_dir) == "notebooks" else _nb_dir
+    _python_dir = os.path.join(_project_root, "python")
+    for _p in (_python_dir, "python", "../python", os.path.join(os.getcwd(), "python")):
         if os.path.isdir(_p) and _p not in sys.path:
             sys.path.insert(0, _p)
 
