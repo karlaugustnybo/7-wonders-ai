@@ -1,0 +1,13 @@
+[package]
+name = "content"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Declarative 7 Wonders content: base cards and wonders"
+
+[lib]
+name = "content"
+path = "src/lib.rs"
+
+[dependencies]
+engine = { workspace = true }

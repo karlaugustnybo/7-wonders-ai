@@ -1,0 +1,35 @@
+# Rust
+/target
+
+# Python
+/.venv
+__pycache__/
+*.pyc
+*.egg-info/
+*.so
+
+# ML checkpoints
+/checkpoints
+
+# Scratch / generated
+/.firecrawl
+
+# C++ reference implementation (large, not needed)
+# Keep only the CSV/JSON reference data files
+/references/7wonders-cpp/**
+!/references/7wonders-cpp/references/
+!/references/7wonders-cpp/references/*.csv
+!/references/7wonders-cpp/references/*.json
+
+# marimo session exports (optional, keep if you want pre-rendered notebooks)
+# /.marimo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo

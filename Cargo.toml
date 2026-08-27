@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/engine",
+    "crates/content",
+    "crates/agents",
+    "crates/simulator",
+    "crates/py7wonders",
+]
+default-members = [
+    "crates/engine",
+    "crates/content",
+    "crates/agents",
+    "crates/simulator",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT OR Apache-2.0"
+authors = ["7 Wonders AI Project"]
+description = "7 Wonders AI — Rust rules engine, simulator, and ML platform"
+repository = "."
+
+[workspace.dependencies]
+engine = { path = "crates/engine" }
+content = { path = "crates/content" }
+agents = { path = "crates/agents" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = false
+opt-level = 3

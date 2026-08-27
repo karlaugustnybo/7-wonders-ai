@@ -1,0 +1,17 @@
+[package]
+name = "py7wonders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Python bindings for the 7 Wonders engine (PyO3)"
+
+[lib]
+name = "py7wonders"
+crate-type = ["cdylib"]
+
+[dependencies]
+engine = { path = "../engine" }
+content = { path = "../content" }
+agents = { path = "../agents" }
+pyo3 = { version = "0.23", features = ["extension-module"] }

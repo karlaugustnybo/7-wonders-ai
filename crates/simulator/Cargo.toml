@@ -1,0 +1,20 @@
+[package]
+name = "simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Batched simulator, replay, and benchmark executable"
+
+[lib]
+name = "simulator"
+path = "src/lib.rs"
+
+[[bin]]
+name = "benchmark"
+path = "src/bin/benchmark.rs"
+
+[dependencies]
+engine = { workspace = true }
+content = { workspace = true }
+agents = { workspace = true }
+clap = { version = "4", features = ["derive"] }

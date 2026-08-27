@@ -1,0 +1,284 @@
+"""Smoke tests for the py7wonders Python bindings.
+
+Run with:
+    .venv/bin/python -m pytest python/test_bindings.py -v
+or:
+    .venv/bin/python python/test_bindings.py
+"""
+
+import py7wonders
+
+
+def test_env_creation():
+    env = py7wonders.SevenWondersEnv(players=7, seed=42)
+    assert env.num_players == 7
+    assert env.age is None  # not started
+    assert not env.is_done()
+
+
+def test_reset_and_observation():
+    env = py7wonders.SevenWondersEnv(players=3, seed=1)
+    obs_list = env.reset()
+    assert len(obs_list) == 3
+    assert env.age == "I"
+    assert env.turn == 1
+
+    obs = env.observation(player=0)
+    assert obs["age"] == "I"
+    assert obs["turn"] == 1
+    assert obs["num_players"] == 3
+    assert obs["viewer"] == 0
+    assert len(obs["hand"]) == 7
+    assert "self" in obs
+    assert "left" in obs
+    assert "right" in obs
+    assert obs["self"]["coins"] == 3
+
+
+def test_legal_actions():
+    env = py7wonders.SevenWondersEnv(players=3, seed=1)
+    env.reset()
+    actions = env.legal_actions(player=0)
+    assert len(actions) > 0
+    # Every action is a tuple starting with "build", "wonder", or "discard"
+    for a in actions:
+        assert a[0] in ("build", "wonder", "discard")
+
+
+def test_step_with_explicit_actions():
+    env = py7wonders.SevenWondersEnv(players=3, seed=1)
+    env.reset()
+    # Get legal actions for all players and submit them
+    all_actions = []
+    for p in range(3):
+        acts = env.legal_actions(player=p)
+        all_actions.append(acts[0])  # pick first legal action
+    over = env.step(all_actions)
+    assert env.turn == 2 or env.age != "I" or over
+
+
+def test_autoplay_random():
+    env = py7wonders.SevenWondersEnv(players=7, seed=42, agents=["random"] * 7)
+    env.reset()
+    env.play()
+    assert env.is_done()
+    result = env.result()
+    assert result is not None
+    assert len(result["scores"]) == 7
+    assert len(result["ranks"]) == 7
+    assert result["winner"] >= 0 and result["winner"] < 7
+    assert min(result["ranks"]) == 1
+
+
+def test_determinism():
+    """Same seed produces same game."""
+    env1 = py7wonders.SevenWondersEnv(players=7, seed=99, agents=["random"] * 7)
+    env1.reset()
+    env1.play()
+    r1 = env1.result()
+
+    env2 = py7wonders.SevenWondersEnv(players=7, seed=99, agents=["random"] * 7)
+    env2.reset()
+    env2.play()
+    r2 = env2.result()
+
+    assert r1["scores"] == r2["scores"]
+    assert r1["ranks"] == r2["ranks"]
+    assert r1["winner"] == r2["winner"]
+
+
+def test_score_breakdown():
+    env = py7wonders.SevenWondersEnv(players=3, seed=1, agents=["heuristic"] * 3)
+    env.reset()
+    env.play()
+    result = env.result()
+    for bd in result["breakdowns"]:
+        total = (
+            bd["civilian"]
+            + bd["military"]
+            + bd["treasury"]
+            + bd["science"]
+            + bd["commercial"]
+            + bd["guild"]
+            + bd["wonder"]
+            + bd.get("leader", 0)
+            + bd.get("debt", 0)
+            + bd.get("cities", 0)
+            + bd.get("naval", 0)
+            + bd.get("edifice", 0)
+            + bd.get("babel", 0)
+        )
+        assert bd["total"] == total
+
+
+def test_batch():
+    batch = py7wonders.SevenWondersBatch(
+        num_envs=4, players=7, seed=0, agents=["random"] * 7
+    )
+    assert batch.num_envs == 4
+    batch.reset()
+    batch.play()
+    results = batch.results()
+    assert len(results) == 4
+    for r in results:
+        assert r is not None
+        assert len(r["scores"]) == 7
+
+
+def test_card_and_wonder_names():
+    env = py7wonders.SevenWondersEnv(players=3, seed=1)
+    card_names = env.card_names()
+    assert len(card_names) > 0
+    assert "Lumber Yard" in card_names
+
+    wonder_names = env.wonder_names()
+    assert len(wonder_names) >= 7
+    assert "Gizah" in wonder_names
+
+
+def test_hand():
+    env = py7wonders.SevenWondersEnv(players=3, seed=1)
+    env.reset()
+    hand = env.hand(0)
+    assert len(hand) == 7
+
+
+def test_schema_v1():
+    """Test ML observation/action schema v1."""
+    version = py7wonders.SevenWondersEnv.schema_version()
+    assert version[0] == "observation_schema_v1"
+    assert version[1] == "action_schema_v1"
+    assert version[2] == "reward_schema_v1"
+
+    obs_size = py7wonders.SevenWondersEnv.observation_size()
+    assert obs_size == 369
+    act_size = py7wonders.SevenWondersEnv.action_size()
+    assert act_size == 30
+
+    env = py7wonders.SevenWondersEnv(players=7, seed=42)
+    env.reset()
+    tensor = env.observation_tensor(player=0)
+    assert len(tensor) == obs_size
+    assert tensor[0] == 1.0  # Age I one-hot
+
+    action_tensors = env.action_tensors(player=0)
+    assert len(action_tensors) > 0
+    for at in action_tensors:
+        assert len(at) == act_size
+
+    mask = env.legal_mask(player=0)
+    assert all(mask)
+
+    env2 = py7wonders.SevenWondersEnv(players=3, seed=1, agents=["random"] * 3)
+    env2.reset()
+    env2.play()
+    rewards = env2.rewards()
+    assert len(rewards) == 3
+    assert 1.0 in rewards
+    score_rewards = env2.score_rewards()
+    assert len(score_rewards) == 3
+
+
+def test_leaders_expansion():
+    env = py7wonders.SevenWondersEnv(players=3, seed=42, leaders=True, agents=["random"] * 3)
+    obs = env.reset()
+    assert obs is not None
+    env.play()
+    result = env.result()
+    assert result is not None
+    for bd in result.get("breakdowns", []):
+        assert "leader" in bd
+
+
+def test_cities_expansion():
+    env = py7wonders.SevenWondersEnv(players=3, seed=42, cities=True, agents=["random"] * 3)
+    env.reset()
+    env.play()
+    result = env.result()
+    assert result is not None
+
+
+def test_armada_expansion():
+    env = py7wonders.SevenWondersEnv(players=3, seed=42, armada=True, agents=["random"] * 3)
+    env.reset()
+    env.play()
+    result = env.result()
+    assert result is not None
+
+
+def test_all_expansions():
+    env = py7wonders.SevenWondersEnv(
+        players=4, seed=99, leaders=True, cities=True, armada=True, edifice=True, babel=True,
+        agents=["random"] * 4,
+    )
+    env.reset()
+    env.play()
+    result = env.result()
+    assert result is not None
+    scores = result.get('scores', [])
+    assert len(scores) == 4
+
+
+def test_expansion_batch():
+    batch = py7wonders.SevenWondersBatch(
+        num_envs=4, players=3, seed=0, leaders=True, agents=["random"] * 3
+    )
+    batch.play()
+    results = batch.results()
+    assert len(results) == 4
+
+
+def test_expansion_determinism():
+    env1 = py7wonders.SevenWondersEnv(
+        players=3, seed=42, leaders=True, cities=True, agents=["random"] * 3
+    )
+    env1.reset()
+    env1.play()
+    r1 = env1.result()
+
+    env2 = py7wonders.SevenWondersEnv(
+        players=3, seed=42, leaders=True, cities=True, agents=["random"] * 3
+    )
+    env2.reset()
+    env2.play()
+    r2 = env2.result()
+
+    assert r1['scores'] == r2['scores']
+
+
+if __name__ == "__main__":
+    test_env_creation()
+    print("  test_env_creation passed")
+    test_reset_and_observation()
+    print("  test_reset_and_observation passed")
+    test_legal_actions()
+    print("  test_legal_actions passed")
+    test_step_with_explicit_actions()
+    print("  test_step_with_explicit_actions passed")
+    test_autoplay_random()
+    print("  test_autoplay_random passed")
+    test_determinism()
+    print("  test_determinism passed")
+    test_score_breakdown()
+    print("  test_score_breakdown passed")
+    test_batch()
+    print("  test_batch passed")
+    test_card_and_wonder_names()
+    print("  test_card_and_wonder_names passed")
+    test_hand()
+    print("  test_hand passed")
+    test_schema_v1()
+    print("  test_schema_v1 passed")
+    test_leaders_expansion()
+    print("  test_leaders_expansion passed")
+    test_cities_expansion()
+    print("  test_cities_expansion passed")
+    test_armada_expansion()
+    print("  test_armada_expansion passed")
+    test_all_expansions()
+    print("  test_all_expansions passed")
+    test_expansion_batch()
+    print("  test_expansion_batch passed")
+    test_expansion_determinism()
+    print("  test_expansion_determinism passed")
+    print("\nAll Python binding tests passed!")

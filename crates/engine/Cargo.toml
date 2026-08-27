@@ -1,0 +1,10 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "7 Wonders rules engine: state, actions, payment, scoring"
+
+[lib]
+name = "engine"
+path = "src/lib.rs"
