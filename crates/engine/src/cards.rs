@@ -107,15 +107,23 @@ impl CardSet {
         self.bits.iter().all(|w| *w == 0)
     }
 
+    /// Members in ascending id order.
     pub fn iter(&self) -> impl Iterator<Item = CardId> + '_ {
-        (0..CardSet::CAP).filter_map(move |i| {
-            let (w, b) = (i / 64, 1u64 << (i % 64));
-            if self.bits[w] & b != 0 {
-                Some(CardId(i as u32))
-            } else {
-                None
-            }
+        self.bits.iter().enumerate().flat_map(|(w, &word)| {
+            let mut bits = word;
+            std::iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let i = bits.trailing_zeros();
+                bits &= bits - 1;
+                Some(CardId(w as u32 * 64 + i))
+            })
         })
+    }
+
+    pub fn intersects(&self, other: &CardSet) -> bool {
+        (0..4).any(|i| self.bits[i] & other.bits[i] != 0)
     }
 
     pub fn union(&self, other: &CardSet) -> CardSet {
@@ -133,6 +141,9 @@ impl CardSet {
 pub struct CardRegistry {
     defs: Vec<CardDefinition>,
     by_name: std::collections::HashMap<&'static str, CardId>,
+    /// Per card id: the built cards that make it free via chaining. Derived
+    /// from names on first use and reset by `register`.
+    chain_sources: std::sync::OnceLock<Vec<CardSet>>,
 }
 
 impl CardRegistry {
@@ -158,8 +169,34 @@ impl CardRegistry {
                 CardDefinition::placeholder(CardId(0), "", Age::I, CardColor::Brown),
             );
         }
+        assert!(id < CardSet::CAP, "card id {id} exceeds CardSet capacity");
         self.by_name.insert(def.name, def.id);
         self.defs[id] = def;
+        self.chain_sources = std::sync::OnceLock::new();
+    }
+
+    /// Cards whose presence among a player's built cards lets them build `id`
+    /// for free: either `id` lists the card's name in `chains_from`, or the
+    /// card lists `id`'s name in `chains_to`.
+    pub fn chain_sources(&self, id: CardId) -> &CardSet {
+        &self.chain_sources.get_or_init(|| {
+            self.defs
+                .iter()
+                .map(|def| {
+                    let mut set = CardSet::new();
+                    for src in &self.defs {
+                        if src.name.is_empty() {
+                            continue;
+                        }
+                        if def.chains_from.contains(&src.name) || src.chains_to.contains(&def.name)
+                        {
+                            set.insert(src.id);
+                        }
+                    }
+                    set
+                })
+                .collect()
+        })[id.0 as usize]
     }
 
     pub fn get(&self, id: CardId) -> &CardDefinition {

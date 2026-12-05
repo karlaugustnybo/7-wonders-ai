@@ -1,2 +1,6 @@
 [env]
 PYO3_USE_ABI3_FORWARD_COMPATIBILITY = "1"
+
+# Project resource budget: 2 CPU cores (see AGENTS.md).
+[build]
+jobs = 2

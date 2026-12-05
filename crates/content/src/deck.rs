@@ -117,6 +117,8 @@ impl BaseContent {
             let def = WonderDefinition {
                 id,
                 name: raw.name,
+                side: raw.side,
+                expansion: raw.expansion,
                 stages,
                 chains_to: &[],
                 base_resource: raw.base_resource,
@@ -171,7 +173,7 @@ impl BaseContent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::types::Age;
+    use engine::types::{Age, CardColor};
 
     /// Filter the age deck to only include cards from the given expansion set.
     fn base_deck(content: &BaseContent, age: Age, players: u8) -> Vec<CardId> {
@@ -209,29 +211,34 @@ mod tests {
                     expected
                 );
             }
-            // Age III base: 7N cards.
+            // Age III base: 6N - 2 non-guild cards plus all 10 guilds, from
+            // which setup keeps N + 2 so the dealt deck is 7N.
             let deck = base_deck(&content, Age::III, players);
-            let base_expected = 7 * players as usize;
-            assert!(
-                deck.len() >= base_expected,
-                "age III players {} deck size {} < base expected {}",
-                players,
-                deck.len(),
-                base_expected
+            let guilds = deck
+                .iter()
+                .filter(|&&id| content.cards.get(id).color == CardColor::Purple)
+                .count();
+            assert_eq!(guilds, 10, "players {players}");
+            assert_eq!(
+                deck.len() - guilds,
+                6 * players as usize - 2,
+                "players {players}"
             );
         }
     }
 
     #[test]
-    fn has_twelve_wonders() {
+    fn wonder_boards_have_both_sides() {
+        // 7 base boards x Day/Night, plus Leaders 2, Cities 2, Armada 1, Edifice 2.
         let content = BaseContent::build();
-        assert_eq!(content.num_wonders(), 14);
+        assert_eq!(content.num_wonders(), 21);
     }
 
     #[test]
     fn marker_multiset_per_age() {
         // Base game only: Age I/II have 21 copies marked 3, 7 each marked 4/5/6/7.
-        // Age III base has 21 copies marked 3, 7 each marked 4/5/6/7.
+        // Age III non-guild cards have 16 copies marked 3 and 6 each marked
+        // 4/5/6/7; guilds are drawn separately.
         let content = BaseContent::build();
         for age in [Age::I, Age::II] {
             let mut counts = [0u32; 8];
@@ -260,37 +267,21 @@ mod tests {
         // Age III: base only.
         let mut counts = [0u32; 8];
         for def in content.cards.all() {
-            if def.age != Age::III || def.name.is_empty() || !def.expansion.is_empty() {
+            if def.age != Age::III
+                || def.name.is_empty()
+                || !def.expansion.is_empty()
+                || def.color == CardColor::Purple
+            {
                 continue;
             }
             for &m in def.copies {
                 counts[m as usize] += 1;
             }
         }
-        assert_eq!(
-            counts[3], 21,
-            "age III: marker-3 copies = {} (expected 21)",
-            counts[3]
-        );
-        assert_eq!(
-            counts[4], 7,
-            "age III: marker-4 copies = {} (expected 7)",
-            counts[4]
-        );
-        assert_eq!(
-            counts[5], 7,
-            "age III: marker-5 copies = {} (expected 7)",
-            counts[5]
-        );
-        assert_eq!(
-            counts[6], 7,
-            "age III: marker-6 copies = {} (expected 7)",
-            counts[6]
-        );
-        assert_eq!(
-            counts[7], 7,
-            "age III: marker-7 copies = {} (expected 7)",
-            counts[7]
-        );
+        assert_eq!(counts[3], 16, "age III: marker-3 copies");
+        assert_eq!(counts[4], 6, "age III: marker-4 copies");
+        assert_eq!(counts[5], 6, "age III: marker-5 copies");
+        assert_eq!(counts[6], 6, "age III: marker-6 copies");
+        assert_eq!(counts[7], 6, "age III: marker-7 copies");
     }
 }

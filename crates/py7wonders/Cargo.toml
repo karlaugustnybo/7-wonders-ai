@@ -14,4 +14,7 @@ crate-type = ["cdylib"]
 engine = { path = "../engine" }
 content = { path = "../content" }
 agents = { path = "../agents" }
-pyo3 = { version = "0.23", features = ["extension-module"] }
+pyo3 = { version = "0.30", features = ["extension-module"] }
+
+[build-dependencies]
+pyo3-build-config = "0.30"

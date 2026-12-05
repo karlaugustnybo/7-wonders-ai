@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use agents::Agent;
-use engine::actions::{leader_legal_actions, legal_actions, LeaderPlayerAction, PlayerAction};
+use engine::actions::{LeaderPlayerAction, PlayerAction, leader_legal_actions, legal_actions_into};
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
 use engine::edifice::EdificeRegistry;
@@ -96,6 +96,8 @@ pub fn play_game_with_leaders(
     )?;
     let n = state.num_players();
     let mut decisions: u64 = 0;
+    let mut legal = Vec::new();
+    let mut joint = Vec::with_capacity(n);
 
     loop {
         match state.phase {
@@ -113,10 +115,14 @@ pub fn play_game_with_leaders(
                 }
                 advance_leader_recruitment(&mut state, &joint)?;
             }
-            GamePhase::Drafting { .. } => {
-                let mut joint = Vec::with_capacity(n);
+            GamePhase::Drafting { .. } | GamePhase::DiscardBuild { .. } => {
+                joint.clear();
                 for (p, agent) in agents.iter_mut().enumerate().take(n) {
-                    let legal = legal_actions(&state, p as PlayerId);
+                    legal_actions_into(&state, p as PlayerId, &mut legal);
+                    // A seat with nothing to do this step sits it out.
+                    if legal.is_empty() {
+                        continue;
+                    }
                     let action = agent.choose(&state, p as PlayerId, &legal);
                     decisions += 1;
                     joint.push(PlayerAction {
@@ -455,6 +461,7 @@ impl Replay {
     ) -> Result<GameState, GameError> {
         let n = self.config.players;
         let mut agents = seeded_random_agents(self.seed, n);
+        let mut legal = Vec::new();
         let mut state = setup_with_leaders(
             self.config.clone(),
             cards,
@@ -479,10 +486,14 @@ impl Replay {
                     }
                     advance_leader_recruitment(&mut state, &joint)?;
                 }
-                GamePhase::Drafting { .. } => {
+                GamePhase::Drafting { .. } | GamePhase::DiscardBuild { .. } => {
                     let mut joint = Vec::with_capacity(n as usize);
                     for (p, agent) in agents.iter_mut().enumerate().take(n as usize) {
-                        let legal = legal_actions(&state, p as PlayerId);
+                        legal_actions_into(&state, p as PlayerId, &mut legal);
+                        // A seat with nothing to do this step sits it out.
+                        if legal.is_empty() {
+                            continue;
+                        }
                         let action = agent.choose(&state, p as PlayerId, &legal);
                         joint.push(PlayerAction {
                             player: p as PlayerId,
@@ -505,7 +516,7 @@ impl Replay {
 mod tests {
     use super::*;
     use content::BaseContent;
-    use engine::actions::Action;
+    use engine::actions::{Action, legal_actions};
     use engine::types::{CardColor, ExpansionSet};
 
     fn content() -> (Arc<CardRegistry>, Arc<WonderRegistry>) {
@@ -1186,6 +1197,33 @@ mod tests {
         let mut current_age = state.age;
 
         loop {
+            // Halikarnassos' discard builds are extra steps outside the turn
+            // count; only the pending seats act.
+            if matches!(state.phase, engine::state::GamePhase::DiscardBuild { .. }) {
+                let mut joint = Vec::new();
+                for (p, agent) in agents.iter_mut().enumerate().take(n) {
+                    let legal = legal_actions(&state, p as PlayerId);
+                    if legal.is_empty() {
+                        continue;
+                    }
+                    let action = agent.choose(&state, p as PlayerId, &legal);
+                    assert!(legal.contains(&action), "agent picked an illegal action");
+                    joint.push(PlayerAction {
+                        player: p as PlayerId,
+                        action,
+                    });
+                }
+                assert!(!joint.is_empty(), "discard-build step with no actor");
+                if advance(&mut state, &joint).unwrap() {
+                    break;
+                }
+                if state.age != current_age {
+                    assert_eq!(age_turns, 6, "age had {} turns", age_turns);
+                    age_turns = 0;
+                    current_age = state.age;
+                }
+                continue;
+            }
             assert!(matches!(
                 state.phase,
                 engine::state::GamePhase::Drafting { .. }
@@ -1254,7 +1292,13 @@ mod tests {
         // Built-card uniqueness per player and registry validity.
         for p in 0..n {
             let ps = state.player(p as PlayerId);
-            let built: Vec<u32> = ps.built_cards.iter().map(|c| c.0).collect();
+            // The duplicate rule is by name: two copies of Loom from
+            // different Ages are the same structure.
+            let built: Vec<&str> = ps
+                .built_cards
+                .iter()
+                .map(|c| state.card_def(c).name)
+                .collect();
             let mut sorted = built.clone();
             sorted.sort_unstable();
             sorted.dedup();

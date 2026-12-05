@@ -152,10 +152,24 @@ impl Choice {
 
 /// Aggregate production of a player: fixed per-resource counts plus a list of
 /// independent choice slots.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Production {
     pub fixed: [u8; 7],
-    pub choices: Vec<Choice>,
+    choices: Vec<Choice>,
+    /// `supply[mask]`: total amount of the choice slots that can produce at
+    /// least one resource in `mask` (a [`ResourceSet`] bitmask). Kept in sync
+    /// by [`Production::add_choice`]; the payment solver reads it.
+    supply: [u8; 128],
+}
+
+impl Default for Production {
+    fn default() -> Production {
+        Production {
+            fixed: [0; 7],
+            choices: Vec::new(),
+            supply: [0; 128],
+        }
+    }
 }
 
 impl Production {
@@ -174,7 +188,21 @@ impl Production {
     }
 
     pub fn add_choice(&mut self, choice: Choice) {
+        for (mask, supply) in self.supply.iter_mut().enumerate() {
+            if mask as u8 & choice.allowed.0 != 0 {
+                *supply = supply.saturating_add(choice.amount);
+            }
+        }
         self.choices.push(choice);
+    }
+
+    pub fn choices(&self) -> &[Choice] {
+        &self.choices
+    }
+
+    /// Total amount of choice slots able to produce some resource in `mask`.
+    pub fn choice_supply(&self, mask: u8) -> u8 {
+        self.supply[mask as usize & 0x7f]
     }
 
     pub fn fixed_count(&self, r: Resource) -> u8 {

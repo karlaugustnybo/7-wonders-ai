@@ -1,9 +1,9 @@
 """Smoke tests for the py7wonders Python bindings.
 
 Run with:
-    .venv/bin/python -m pytest python/test_bindings.py -v
+    uv run pytest python/test_bindings.py -v
 or:
-    .venv/bin/python python/test_bindings.py
+    uv run python python/test_bindings.py
 """
 
 import py7wonders
@@ -52,6 +52,9 @@ def test_step_with_explicit_actions():
     all_actions = []
     for p in range(3):
         acts = env.legal_actions(player=p)
+        if not acts:  # seat sits this step out
+            all_actions.append(None)
+            continue
         all_actions.append(acts[0])  # pick first legal action
     over = env.step(all_actions)
     assert env.turn == 2 or env.age != "I" or over
@@ -246,6 +249,97 @@ def test_expansion_determinism():
     assert r1['scores'] == r2['scores']
 
 
+def test_builtin_action_index_matches_autoplay():
+    """Seat-by-seat builtin_action_index reproduces agents= autoplay."""
+    auto = py7wonders.SevenWondersEnv(players=4, seed=5, agents=["heuristic"] * 4)
+    auto.play()
+
+    env = py7wonders.SevenWondersEnv(players=4, seed=5)
+    env.reset()
+    while not env.is_done():
+        joint = []
+        for p in range(4):
+            legal = env.legal_actions(player=p)
+            if not legal:  # seat sits this step out
+                joint.append(None)
+                continue
+            joint.append(legal[env.builtin_action_index("heuristic", p)])
+        env.step(joint)
+    assert env.result()["scores"] == auto.result()["scores"]
+
+    try:
+        env.builtin_action_index("nope", 0)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("unknown agent name must be rejected")
+
+
+def test_benchmark_mirror_match_is_parity():
+    """The heuristic against itself scores exactly 50 (seat rotation + ties)."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from py7wonders_ml import benchmark
+
+    suite = benchmark.Suite("t", 3, "heuristic", deals=3, headline=True)
+    r = benchmark.run_suite(benchmark.load_agent("heuristic"), suite)
+    assert r["rank_score"] == 0.5 and r["avg_margin"] == 0.0
+
+
+def test_vec_env_heuristic_matches_autoplay():
+    """VecEnv driven by its own heuristic choices reproduces agents= autoplay."""
+    import numpy as np
+
+    venv = py7wonders.VecEnv(num_envs=4, players=3, seed=10)
+    seeds = venv.seeds()
+    finished = {}
+    for _ in range(200):
+        if len(finished) == venv.num_envs:
+            break
+        venv.observe()
+        done, _, scores = venv.step(venv.heuristic_choices())
+        done = np.frombuffer(done, np.uint8)
+        scores = np.frombuffer(scores, np.float32).reshape(venv.num_envs, 3)
+        for e in np.nonzero(done)[0]:
+            finished.setdefault(seeds[e], scores[e].tolist())
+        seeds = venv.seeds()
+    assert len(finished) >= venv.num_envs
+    for seed, scores in finished.items():
+        auto = py7wonders.SevenWondersEnv(players=3, seed=seed, agents=["heuristic"] * 3)
+        auto.play()
+        assert [float(x) for x in auto.result()["scores"]] == scores, seed
+
+
+def test_vec_env_observe_shapes_and_validation():
+    import numpy as np
+
+    venv = py7wonders.VecEnv(num_envs=2, players=4, seed=3)
+    obs, features, ids, counts, a_max = venv.observe()
+    rows = venv.num_envs * venv.players
+    counts = np.frombuffer(counts, np.int32)
+    ids = np.frombuffer(ids, np.int32).reshape(rows, a_max)
+    assert np.frombuffer(obs, np.float32).size == rows * venv.observation_size
+    assert np.frombuffer(features, np.float32).size == rows * a_max * venv.action_size
+    assert counts.max() == a_max
+    # Real actions carry a card id; padding is 0.
+    for r in range(rows):
+        assert (ids[r, : counts[r]] > 0).all() and (ids[r, counts[r] :] == 0).all()
+
+    def rejected(choices):
+        try:
+            venv.step(np.asarray(choices, np.int32).tobytes())
+        except (ValueError, RuntimeError):
+            return True
+        return False
+
+    assert rejected([0] * (rows - 1))  # wrong length
+    assert rejected([int(counts[0])] + [0] * (rows - 1))  # out of range
+    assert rejected([-1] + [0] * (rows - 1))  # -1 only for seats that sit out
+    venv.step(np.zeros(rows, np.int32).tobytes())  # valid choices still step
+
+
 if __name__ == "__main__":
     test_env_creation()
     print("  test_env_creation passed")
@@ -281,4 +375,12 @@ if __name__ == "__main__":
     print("  test_expansion_batch passed")
     test_expansion_determinism()
     print("  test_expansion_determinism passed")
+    test_builtin_action_index_matches_autoplay()
+    print("  test_builtin_action_index_matches_autoplay passed")
+    test_benchmark_mirror_match_is_parity()
+    print("  test_benchmark_mirror_match_is_parity passed")
+    test_vec_env_heuristic_matches_autoplay()
+    print("  test_vec_env_heuristic_matches_autoplay passed")
+    test_vec_env_observe_shapes_and_validation()
+    print("  test_vec_env_observe_shapes_and_validation passed")
     print("\nAll Python binding tests passed!")

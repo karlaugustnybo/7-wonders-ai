@@ -237,7 +237,8 @@ pub enum Target {
     Left,
     Right,
     Neighbours,
-    AllPlayers,
+    /// The player and both neighbours (Vineyard, Bazar, Builders Guild).
+    SelfAndNeighbours,
 }
 
 /// Categories of built cards used by conditional effects.

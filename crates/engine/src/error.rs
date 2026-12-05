@@ -15,10 +15,15 @@ pub enum GameError {
     WrongPhase,
     /// The payment plan is not affordable or not feasible.
     PaymentInfeasible { player: PlayerId, card: CardId },
-    /// A free-build was claimed without a valid chain or credit.
+    /// A free build was claimed without a valid chain or Wonder power.
     InvalidFreeBuild { player: PlayerId, card: CardId },
-    /// The provided action is not among the legal actions.
+    /// The provided action is not among the legal actions, or the player
+    /// has nothing to do in this step.
     IllegalAction { player: PlayerId },
+    /// A player who must act this step submitted no action.
+    MissingAction { player: PlayerId },
+    /// A player submitted more than one action for one step.
+    DuplicateAction { player: PlayerId },
     /// The game has already ended.
     GameOver,
     /// Setup was invalid (bad config, missing content, etc.).

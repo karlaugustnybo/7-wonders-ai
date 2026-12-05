@@ -1,6 +1,7 @@
 # 7 Wonders AI
 
 [![Open in molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/karlaugustnybo/7-wonders-ai/blob/main/notebooks/7wonders_ml.py)
+[![Train on molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/karlaugustnybo/7-wonders-ai/blob/main/notebooks/train_molab.py)
 
 A Rust implementation of the 7 Wonders board game rules engine, simulator, and
 AI platform. Implements the base game (3–7 players) plus all five expansions —
@@ -14,12 +15,12 @@ lifecycle, and civilian/science/military/coin scoring.
 deterministic simulation, Python bindings with expansion support, ML training infrastructure
 (curriculum, interpretability, strategy discovery, report generation).
 
-- 71 Rust tests pass across all crates.
-- 17 Python binding tests pass.
+- 82 Rust tests pass across all crates.
+- 21 Python binding tests pass.
 - Clippy clean (no warnings).
 - All expansion combinations tested (10k-game stress test + 8-combo expansion stress test).
-- ~3,600 games/sec (base, 7 players) / ~3,400 games/sec (all expansions, 7 players).
-- Python ML infrastructure: supervised training, self-play, MCTS, ISMCTS, curriculum, analytics.
+- ~14,500 games/sec (base, 7 players) / ~15,200 games/sec (all expansions, 7 players), single core, Second Edition rules; see BENCHMARK.md.
+- Action-scoring policy trained on molab (`notebooks/train_molab.py`); imitation alone reaches heuristic parity (BENCHMARK.md).
 
 ## Quick Start
 
@@ -28,8 +29,9 @@ deterministic simulation, Python bindings with expansion support, ML training in
 cargo test --all
 cargo clippy --all-targets
 
-# Run the benchmark
+# Run the benchmark (protocol, baselines and leaderboard: BENCHMARK.md)
 cargo build --release -p simulator
+./target/release/perf --quick
 ./target/release/benchmark --games 100000 --players 7
 ./target/release/benchmark --games 1000 --players 7 --leaders --cities --armada
 
@@ -40,19 +42,14 @@ cargo run -p simulator --bin diff_test
 ## Python Setup
 
 ```sh
-# Create venv and install maturin
-python3 -m venv .venv
-.venv/bin/pip install maturin torch
-
-# Build and install the Python extension
-export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
-.venv/bin/maturin develop
+# Create .venv, install deps, and build the extension (rebuilds when Rust changes)
+uv sync
 
 # Run binding tests
-.venv/bin/python python/test_bindings.py
+uv run python python/test_bindings.py
 
 # Launch the interactive ML notebook
-.venv/bin/marimo edit notebooks/7wonders_ml.py
+uv run marimo edit notebooks/7wonders_ml.py
 ```
 
 ## Crates
@@ -148,11 +145,11 @@ notebooks/
 
 ## Key Design Notes
 
-- Coins for neighbor purchases go to the BANK, not the neighbor.
-- Production is a capability — not consumed when paying.
-- Science scoring: sum of squares of symbol counts (no per-set bonus); wildcards assigned optimally.
+- Coins for neighbour purchases go to the NEIGHBOUR; card/wonder coin costs go to the bank.
+- Production is a per-turn capability — available once per round, refreshed next round, no carry-over.
+- Science scoring: sum of squares of symbol counts plus 7 per complete set; wildcards assigned optimally.
 - Deterministic RNG: xoshiro256** with Lemire range method.
-- `PaymentPlan` uses `FreeReason` enum (`Paid`, `Chain`, `Credit`).
+- `PaymentPlan` uses `FreeReason` enum (`Paid`, `Chain`, `Wonder`, `Discard`).
 - Effect application is two-phase per turn: structural phase first, then coin phase (`CoinsPer` resolved against post-build state).
 
 ## License

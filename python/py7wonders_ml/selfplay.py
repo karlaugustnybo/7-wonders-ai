@@ -130,8 +130,10 @@ def play_self_play_game(
         players_this_turn = []
 
         for p in range(players):
-            obs = observation_tensor_for_model(model, env, p)
             legal = env.legal_actions(player=p)
+            if not legal:  # seat sits this step out
+                continue
+            obs = observation_tensor_for_model(model, env, p)
             num_legal = len(legal)
 
             if num_legal <= 1:
@@ -165,10 +167,14 @@ def play_self_play_game(
             players_this_turn.append(p)
 
         # Convert action indices to actual action tuples
+        index_by_player = dict(zip(players_this_turn, action_indices))
         chosen_actions = []
         for p in range(players):
             legal = env.legal_actions(player=p)
-            idx = min(action_indices[p], len(legal) - 1)
+            if not legal:  # seat sits this step out
+                chosen_actions.append(None)
+                continue
+            idx = min(index_by_player[p], len(legal) - 1)
             chosen_actions.append(legal[idx])
 
         env.step(chosen_actions)

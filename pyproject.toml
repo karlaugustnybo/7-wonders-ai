@@ -1,12 +1,27 @@
 [build-system]
-requires = ["maturin>=1.0,<2.0"]
+requires = ["maturin>=1.16,<2.0"]
 build-backend = "maturin"
 
 [project]
 name = "py7wonders"
 version = "0.1.0"
 description = "Python bindings for the 7 Wonders Rust engine"
-requires-python = ">=3.8"
+requires-python = ">=3.11"
+
+[dependency-groups]
+dev = ["maturin>=1.16", "pytest>=8"]
+ml = ["torch>=2.0", "numpy>=1.24", "matplotlib>=3.7", "marimo"]
+
+[tool.uv]
+default-groups = ["dev", "ml"]
+# Rebuild the extension on `uv sync`/`uv run` when the Rust sources change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/*.rs" },
+    { file = "crates/**/Cargo.toml" },
+]
 
 [tool.maturin]
 manifest-path = "crates/py7wonders/Cargo.toml"

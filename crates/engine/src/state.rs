@@ -37,6 +37,10 @@ pub struct GameConfig {
     /// If `None`, wonders are drawn at random during setup.
     pub forced_wonders: Option<Vec<WonderId>>,
 
+    /// Which side of each randomly dealt Wonder board is played. Ignored
+    /// when `forced_wonders` is set, since a `WonderId` names one side.
+    pub wonder_sides: WonderSidePolicy,
+
     /// If set, force the seed rather than taking it from `Game::new`.
     pub seed: Option<Seed>,
 }
@@ -57,6 +61,7 @@ impl GameConfig {
             players,
             starting_coins: 3,
             forced_wonders: None,
+            wonder_sides: WonderSidePolicy::Day,
             seed: None,
         }
     }
@@ -69,13 +74,24 @@ impl GameConfig {
         if !(3..=7).contains(&self.players) {
             return Err(format!("players must be 3..=7, got {}", self.players));
         }
-        if let Some(w) = &self.forced_wonders {
-            if w.len() != self.players as usize {
-                return Err("forced_wonders length must equal players".into());
-            }
+        if let Some(w) = &self.forced_wonders
+            && w.len() != self.players as usize
+        {
+            return Err("forced_wonders length must equal players".into());
         }
         Ok(())
     }
+}
+
+/// How setup chooses the side of each dealt Wonder board. The rulebook lets
+/// the players choose, recommending Day for first games.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum WonderSidePolicy {
+    Day,
+    /// Night where the board has a Night side, Day otherwise.
+    Night,
+    /// Each seat flips a coin; boards without a Night side play Day.
+    Random,
 }
 
 /// What the engine is currently doing.
@@ -87,8 +103,13 @@ pub enum GamePhase {
     LeaderDraft,
     /// Leaders expansion: recruiting a leader before an Age.
     LeaderRecruitment { age: Age },
-    /// Players are drafting and choosing actions within `age`/`turn`.
+    /// Players are drafting and choosing actions within `age`/`turn`. Turn
+    /// `turns_for_age + 1` is Babylon (Night)'s extra turn: only players
+    /// still holding a card act.
     Drafting { age: Age, turn: Turn },
+    /// End of `turn`: players with a pending Halikarnassos power each build
+    /// one card from the discard pile for free.
+    DiscardBuild { age: Age, turn: Turn },
     /// Military conflict is being resolved at the end of `age`.
     MilitaryResolution { age: Age },
     /// Armada: naval conflict resolution after military, at end of age.
@@ -154,13 +175,22 @@ pub struct PlayerState {
     /// evaluated at game end against the final table state.
     pub pending_vp_effects: Vec<Effect>,
 
-    /// Whether the player may play their final drafted card (Babylon B side
-    /// effect). Reserved; base A side does not use it.
+    /// Babylon (Night): plays the last card of each Age instead of
+    /// discarding it.
     pub can_play_last_card: bool,
 
-    /// Number of free-build chain credits available (reserved; not used in
-    /// base game, but kept for future wonder effects).
-    pub free_build_credits: u8,
+    /// Olympia (Day): the first card of each colour is free.
+    pub free_first_of_color: bool,
+    /// Olympia (Night): the first card built each Age is free.
+    pub free_first_of_age: bool,
+    /// Olympia (Night): the card played on the last turn of each Age is free.
+    pub free_last_of_age: bool,
+    /// Whether the player has built a card this Age (for `free_first_of_age`).
+    pub built_card_this_age: bool,
+
+    /// Halikarnassos: a free build from the discard pile is owed at the end
+    /// of this turn.
+    pub discard_build_pending: bool,
 
     // ---- Leaders expansion state ----
     /// Leaders in hand (not yet recruited). Drafted at game start.
@@ -268,7 +298,8 @@ impl PlayerState {
             wonder,
             wonder_stages: StageState::new(num_stages),
             built_cards: CardSet::new(),
-            built_names: Vec::new(),
+            // Room for a full game's builds, so building does not reallocate.
+            built_names: Vec::with_capacity(24),
             coins,
             military_strength: 0,
             military_tokens: 0,
@@ -279,7 +310,11 @@ impl PlayerState {
             flat_vp: 0,
             pending_vp_effects: Vec::new(),
             can_play_last_card: false,
-            free_build_credits: 0,
+            free_first_of_color: false,
+            free_first_of_age: false,
+            free_last_of_age: false,
+            built_card_this_age: false,
+            discard_build_pending: false,
             leader_hand: Vec::new(),
             recruited_leaders: Vec::new(),
             free_leader_recruitment: false,
@@ -350,8 +385,8 @@ pub struct GameState {
     /// unplayed card of each age.
     pub discarded: Vec<CardId>,
 
-    /// The last card of each age's draft that was not claimed by any player
-    /// (kept for "play last card" effects and replay).
+    /// The leftover card of each age's draft that was discarded at Age end
+    /// (kept for replay; the cards are also in `discarded`).
     pub last_age_unclaimed: Vec<CardId>,
 
     /// Reproducible RNG state.

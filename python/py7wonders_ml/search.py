@@ -178,6 +178,9 @@ class MCTSAgent:
             chosen = []
             for p in range(env.num_players):
                 p_legal = env.legal_actions(player=p)
+                if not p_legal:  # seat sits this step out
+                    chosen.append(None)
+                    continue
                 if p == player:
                     idx = min(action_idx, len(p_legal) - 1)
                 else:
@@ -192,6 +195,9 @@ class MCTSAgent:
                 chosen = []
                 for p in range(env.num_players):
                     p_legal = env.legal_actions(player=p)
+                    if not p_legal:  # seat sits this step out
+                        chosen.append(None)
+                        continue
                     idx = int(rng.integers(len(p_legal)))
                     chosen.append(p_legal[idx])
                 env.step(chosen)
@@ -293,6 +299,9 @@ def evaluate_mcts_vs_neural_vs_random(
             chosen = []
             for p in range(players):
                 legal = env.legal_actions(player=p)
+                if not legal:  # seat sits this step out
+                    chosen.append(None)
+                    continue
                 if p == mcts_seat:
                     idx = mcts_agent.choose_action(env, p)
                 elif p == neural_seat and neural_agent:

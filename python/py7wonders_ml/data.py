@@ -76,6 +76,9 @@ def play_and_collect(
             chosen = []
             for p in range(players):
                 legal = env.legal_actions(player=p)
+                if not legal:  # seat sits this step out
+                    chosen.append(None)
+                    continue
                 obs = observation_tensor(
                     env, p,
                     leaders=leaders, cities=cities, armada=armada,

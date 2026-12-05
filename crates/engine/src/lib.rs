@@ -23,6 +23,7 @@ pub mod resources;
 pub mod rng;
 pub mod rules;
 pub mod schema;
+pub mod schema_v3;
 pub mod science;
 pub mod scoring;
 pub mod state;
@@ -30,7 +31,8 @@ pub mod types;
 pub mod wonders;
 
 pub use actions::{
-    action_mask, legal_actions, resolve_actions, Action, ActionMask, JointAction, PlayerAction,
+    Action, ActionMask, JointAction, PlayerAction, action_mask, legal_actions, legal_actions_into,
+    resolve_actions,
 };
 pub use apply::{count_category, points_per_value};
 pub use babel::{
@@ -42,15 +44,15 @@ pub use effects::Effect;
 pub use error::GameError;
 pub use leaders::{LeaderDefinition, LeaderEffect, LeaderRegistry};
 pub use military::resolve_conflict;
-pub use observation::{observation, Observation, PublicPlayerView};
+pub use observation::{Observation, PublicPlayerView, observation};
 pub use payment::{
-    can_pay, cheapest_payment, payment_options, FreeReason, PaymentPlan, ResourceCounts,
+    FreeReason, PaymentPlan, ResourceCounts, can_pay, cheapest_payment, payment_options,
 };
 pub use resources::{Choice, Cost, Discount, Production, ResourceSet};
 pub use rng::RngState;
-pub use rules::{advance, setup, TURNS_PER_AGE};
+pub use rules::{TURNS_PER_AGE, advance, setup};
 pub use science::science_score;
-pub use scoring::{final_ranks, final_rewards, final_score, score_breakdown, ScoreBreakdown};
+pub use scoring::{ScoreBreakdown, final_ranks, final_rewards, final_score, score_breakdown};
 pub use state::{GameConfig, GamePhase, GameState, PlayerState, ScienceState};
 pub use types::{
     Age, CardCategory, CardColor, CardId, Direction, Edition, ExpansionSet, GameId, LeaderId,

@@ -16,19 +16,28 @@ pub struct WonderStage {
     pub effects: Vec<Effect>,
 }
 
-/// A full wonder definition.
+/// Which face of a Wonder board is in play. Second Edition calls the faces
+/// Day (the old side A) and Night (side B).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum WonderSide {
+    Day,
+    Night,
+}
+
+/// One side of one Wonder board. Each side is registered as its own
+/// definition, so a board with both sides has two ids sharing a `name`.
 #[derive(Clone, Debug)]
 pub struct WonderDefinition {
     pub id: WonderId,
     pub name: &'static str,
-    /// Side A of the wonder board (base game). Side B is an alternative layout
-    /// with different stage costs/effects; for v0.1 we always use side A.
+    pub side: WonderSide,
+    /// Content module the board ships in: `""` for the base game, otherwise
+    /// the expansion name (`"leaders"`, `"cities"`, ...).
+    pub expansion: &'static str,
     pub stages: Vec<WonderStage>,
     /// Free-build chains from this wonder (reserved; base wonders don't chain).
     pub chains_to: &'static [&'static str],
-    /// Optional starting resources granted at game setup (none for base A side
-    /// beyond stage effects; this is reserved for wonders whose first stage is
-    /// free and grants a resource).
+    /// Resource printed on the board, produced from the start of the game.
     pub base_resource: Option<crate::types::Resource>,
 }
 
@@ -61,6 +70,8 @@ impl WonderRegistry {
                 WonderDefinition {
                     id: WonderId(0),
                     name: "",
+                    side: WonderSide::Day,
+                    expansion: "",
                     stages: Vec::new(),
                     chains_to: &[],
                     base_resource: None,
@@ -84,6 +95,14 @@ impl WonderRegistry {
 
     pub fn count(&self) -> usize {
         self.defs.len()
+    }
+
+    /// The id of `side` of the board named `name`, if registered.
+    pub fn find(&self, name: &str, side: WonderSide) -> Option<WonderId> {
+        self.defs
+            .iter()
+            .find(|d| d.name == name && d.side == side)
+            .map(|d| d.id)
     }
 }
 

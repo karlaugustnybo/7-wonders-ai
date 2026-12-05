@@ -7,12 +7,9 @@
 #     "matplotlib>=3.7",
 # ]
 # ///
-# NOTE: `py7wonders` (the Rust/PyO3 engine) is NOT a pip dependency — it must be
-# built locally first:
-#     export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
-#     .venv/bin/maturin develop
-# Then run this notebook from the project root:
-#     marimo edit notebooks/7wonders_ml.py
+# NOTE: `py7wonders` (the Rust/PyO3 engine) is NOT a PyPI dependency — build it
+# locally with `uv sync`, then run this notebook from the project root:
+#     uv run marimo edit notebooks/7wonders_ml.py
 
 import marimo
 

@@ -172,6 +172,9 @@ class DecisionRecorder:
 
             for p in range(players):
                 legal = env.legal_actions(player=p)
+                if not legal:  # seat sits this step out
+                    chosen.append(None)
+                    continue
                 num_legal = len(legal)
                 hand = env.hand(p)
                 policy, value = self._policy_and_value(env, p, num_legal)
@@ -389,6 +392,9 @@ class CounterfactualAnalyzer:
         joint = []
         for p in range(n):
             p_legal = env.legal_actions(player=p)
+            if not p_legal:  # seat sits this step out
+                joint.append(None)
+                continue
             if p == player:
                 joint.append(action_for_player)
             else:
@@ -399,6 +405,9 @@ class CounterfactualAnalyzer:
             joint = []
             for p in range(n):
                 p_legal = env.legal_actions(player=p)
+                if not p_legal:  # seat sits this step out
+                    joint.append(None)
+                    continue
                 joint.append(p_legal[int(rng.integers(len(p_legal)))])
             env.step(joint)
         res = env.result()

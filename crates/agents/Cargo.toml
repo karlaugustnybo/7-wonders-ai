@@ -11,4 +11,6 @@ path = "src/lib.rs"
 
 [dependencies]
 engine = { workspace = true }
+
+[dev-dependencies]
 content = { workspace = true }

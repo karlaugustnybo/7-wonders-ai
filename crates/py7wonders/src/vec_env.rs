@@ -1,0 +1,368 @@
+//! `VecEnv`: many base-game tables stepped together for training.
+//!
+//! Every seat of every table decides at once, so one `observe()` returns a row
+//! per (table, seat). Arrays cross into Python as raw native-endian bytes that
+//! `numpy.frombuffer` reads without a copy:
+//!
+//! ```python
+//! venv = py7wonders.VecEnv(num_envs=64, players=3, seed=0)
+//! obs, feats, ids, counts, a_max = venv.observe()
+//! obs   = np.frombuffer(obs, np.float32).reshape(E * P, venv.observation_size)
+//! feats = np.frombuffer(feats, np.float32).reshape(E * P, a_max, venv.action_size)
+//! ids   = np.frombuffer(ids, np.int32).reshape(E * P, a_max)       # 0 = padding
+//! counts = np.frombuffer(counts, np.int32)                        # 0 = sits out
+//! done, rank_score, scores = venv.step(choices.astype(np.int32).tobytes())
+//! ```
+//!
+//! A finished table reports its result from `step` and starts the next deal at
+//! once (seeds `seed, seed + 1, …` in the order tables finish after the first
+//! `num_envs`), so callers never call `reset`.
+
+use std::sync::Arc;
+
+use content::BaseContent;
+use engine::actions::{Action, PlayerAction, legal_actions_into};
+use engine::cards::CardRegistry;
+use engine::rules::{advance, setup};
+use engine::schema_v3::{
+    ACTION_FEATURES_V3, OBSERVATION_SIZE_V3, action_card_id_v3, card_vocab_size_v3,
+    encode_action_v3, encode_observation_v3,
+};
+use engine::scoring::{final_ranks, final_score};
+use engine::state::{GameConfig, GamePhase, GameState};
+use engine::types::{PlayerId, Seed};
+use engine::wonders::WonderRegistry;
+
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+/// Upper bound on tables per `VecEnv`, so buffers stay far below the 4 GB
+/// budget (1024 × 7 seats × ~90 actions × 46 floats ≈ 120 MB worst case).
+const NUM_ENVS_MAX: usize = 1024;
+
+#[pyclass(name = "VecEnv")]
+pub struct PyVecEnv {
+    config: GameConfig,
+    cards: Arc<CardRegistry>,
+    wonders: Arc<WonderRegistry>,
+    envs: Vec<GameState>,
+    /// Seed each table's current game was dealt from.
+    seeds: Vec<u64>,
+    next_seed: u64,
+    /// Legal actions per (table, seat) from the last `observe`; `step`
+    /// indexes into these.
+    legal: Vec<Vec<Action>>,
+    observed: bool,
+}
+
+#[pymethods]
+impl PyVecEnv {
+    #[new]
+    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day"))]
+    fn new(num_envs: usize, players: u8, seed: u64, wonder_sides: &str) -> PyResult<Self> {
+        if num_envs == 0 || num_envs > NUM_ENVS_MAX {
+            return Err(PyValueError::new_err(format!(
+                "num_envs must be in 1..={NUM_ENVS_MAX}, got {num_envs}"
+            )));
+        }
+        if !(3..=7).contains(&players) {
+            return Err(PyValueError::new_err(format!(
+                "players must be in 3..=7, got {players}"
+            )));
+        }
+        let content = BaseContent::build();
+        let mut config = GameConfig::standard(players);
+        config.wonder_sides = crate::parse_wonder_sides(wonder_sides)?;
+        let mut venv = PyVecEnv {
+            config,
+            cards: content.cards,
+            wonders: content.wonders,
+            envs: Vec::with_capacity(num_envs),
+            seeds: Vec::with_capacity(num_envs),
+            next_seed: seed,
+            legal: vec![Vec::new(); num_envs * players as usize],
+            observed: false,
+        };
+        for _ in 0..num_envs {
+            let (state, deal_seed) = venv.deal()?;
+            venv.envs.push(state);
+            venv.seeds.push(deal_seed);
+        }
+        Ok(venv)
+    }
+
+    #[getter]
+    fn num_envs(&self) -> usize {
+        self.envs.len()
+    }
+
+    #[getter]
+    fn players(&self) -> usize {
+        self.config.players as usize
+    }
+
+    #[getter]
+    fn observation_size(&self) -> usize {
+        OBSERVATION_SIZE_V3
+    }
+
+    #[getter]
+    fn action_size(&self) -> usize {
+        ACTION_FEATURES_V3
+    }
+
+    #[getter]
+    fn card_vocab_size(&self) -> usize {
+        card_vocab_size_v3(&self.envs[0])
+    }
+
+    /// Seed each table's current game was dealt from.
+    fn seeds(&self) -> Vec<u64> {
+        self.seeds.clone()
+    }
+
+    /// Encode every (table, seat). Returns `(obs, features, card_ids, counts,
+    /// a_max)`; see the module docs for shapes. `a_max` is the largest legal
+    /// action count this step (at least 1).
+    fn observe<'py>(
+        &mut self,
+        py: Python<'py>,
+    ) -> (
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        usize,
+    ) {
+        let players = self.players();
+        let envs = &self.envs;
+        let legal = &mut self.legal;
+        let (obs, features, ids, counts, a_max) = py.detach(move || {
+            for (row, actions) in legal.iter_mut().enumerate() {
+                let state = &envs[row / players];
+                legal_actions_into(state, (row % players) as PlayerId, actions);
+            }
+            let a_max = legal.iter().map(Vec::len).max().unwrap_or(0).max(1);
+            let rows = legal.len();
+            let mut obs = vec![0.0f32; rows * OBSERVATION_SIZE_V3];
+            let mut features = vec![0.0f32; rows * a_max * ACTION_FEATURES_V3];
+            let mut ids = vec![0i32; rows * a_max];
+            let mut counts = vec![0i32; rows];
+            for (row, actions) in legal.iter().enumerate() {
+                let state = &envs[row / players];
+                let seat = (row % players) as PlayerId;
+                counts[row] = actions.len() as i32;
+                if actions.is_empty() {
+                    continue;
+                }
+                encode_observation_v3(
+                    state,
+                    seat,
+                    &mut obs[row * OBSERVATION_SIZE_V3..(row + 1) * OBSERVATION_SIZE_V3],
+                );
+                let base = row * a_max;
+                for (slot, action) in actions.iter().enumerate() {
+                    let at = (base + slot) * ACTION_FEATURES_V3;
+                    encode_action_v3(
+                        state,
+                        seat,
+                        action,
+                        &mut features[at..at + ACTION_FEATURES_V3],
+                    );
+                    ids[base + slot] = action_card_id_v3(action) as i32;
+                }
+            }
+            (obs, features, ids, counts, a_max)
+        });
+        self.observed = true;
+        (
+            f32_bytes(py, &obs),
+            f32_bytes(py, &features),
+            i32_bytes(py, &ids),
+            i32_bytes(py, &counts),
+            a_max,
+        )
+    }
+
+    /// The heuristic agent's choice per (table, seat) for the last `observe`,
+    /// as int32 bytes; -1 for a seat that sits out. Deterministic.
+    fn heuristic_choices<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        self.require_observed()?;
+        let players = self.players();
+        let choices: Vec<i32> = py.detach(|| {
+            let mut agent = agents::make_agent("heuristic", 0);
+            self.legal
+                .iter()
+                .enumerate()
+                .map(|(row, actions)| {
+                    if actions.is_empty() {
+                        return -1;
+                    }
+                    let state = &self.envs[row / players];
+                    let chosen = agent.choose(state, (row % players) as PlayerId, actions);
+                    let index = actions.iter().position(|a| *a == chosen);
+                    index.expect("agent chose a legal action") as i32
+                })
+                .collect()
+        });
+        Ok(i32_bytes(py, &choices))
+    }
+
+    /// Apply one choice per (table, seat): int32 bytes indexing the last
+    /// `observe`'s actions, -1 exactly for seats that sit out. Returns
+    /// `(done, rank_score, scores)`: uint8 `[E]`, float32 `[E, P]` (share of
+    /// opponents beaten, ties half) and float32 `[E, P]` final scores, both
+    /// zero for tables still playing. Finished tables are re-dealt.
+    fn step<'py>(
+        &mut self,
+        py: Python<'py>,
+        choices: &[u8],
+    ) -> PyResult<(
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+    )> {
+        self.require_observed()?;
+        let players = self.players();
+        let rows = self.legal.len();
+        if choices.len() != rows * 4 {
+            return Err(PyValueError::new_err(format!(
+                "expected {rows} int32 choices ({} bytes), got {} bytes",
+                rows * 4,
+                choices.len()
+            )));
+        }
+        let choices: Vec<i32> = choices
+            .chunks_exact(4)
+            .map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        validate_choices(&self.legal, &choices)?;
+
+        let num_envs = self.envs.len();
+        let mut done = vec![0u8; num_envs];
+        let mut rank_score = vec![0.0f32; num_envs * players];
+        let mut scores = vec![0.0f32; num_envs * players];
+        let envs = &mut self.envs;
+        let legal = &self.legal;
+        let advanced: Result<(), String> = py.detach(|| {
+            for (e, state) in envs.iter_mut().enumerate() {
+                let joint: Vec<PlayerAction> = (0..players)
+                    .filter_map(|seat| {
+                        let row = e * players + seat;
+                        let choice = usize::try_from(choices[row]).ok()?;
+                        Some(PlayerAction {
+                            player: seat as PlayerId,
+                            action: legal[row][choice].clone(),
+                        })
+                    })
+                    .collect();
+                advance(state, &joint).map_err(|err| format!("table {e}: {err:?}"))?;
+                if matches!(state.phase, GamePhase::GameOver) {
+                    done[e] = 1;
+                    write_result(
+                        state,
+                        &mut rank_score[e * players..(e + 1) * players],
+                        &mut scores[e * players..(e + 1) * players],
+                    );
+                }
+            }
+            Ok(())
+        });
+        advanced.map_err(PyRuntimeError::new_err)?;
+        for e in 0..num_envs {
+            if done[e] == 1 {
+                let (state, deal_seed) = self.deal()?;
+                self.envs[e] = state;
+                self.seeds[e] = deal_seed;
+            }
+        }
+        self.observed = false;
+        Ok((
+            PyBytes::new(py, &done),
+            f32_bytes(py, &rank_score),
+            f32_bytes(py, &scores),
+        ))
+    }
+}
+
+impl PyVecEnv {
+    /// Deal a fresh game from the next seed.
+    fn deal(&mut self) -> PyResult<(GameState, u64)> {
+        let seed = self.next_seed;
+        self.next_seed = self.next_seed.wrapping_add(1);
+        let state = setup(
+            self.config.clone(),
+            self.cards.clone(),
+            self.wonders.clone(),
+            Seed(seed),
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("{e:?}")))?;
+        Ok((state, seed))
+    }
+
+    fn require_observed(&self) -> PyResult<()> {
+        if self.observed {
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("call observe() before this"))
+        }
+    }
+}
+
+fn validate_choices(legal: &[Vec<Action>], choices: &[i32]) -> PyResult<()> {
+    for (row, (actions, &choice)) in legal.iter().zip(choices).enumerate() {
+        if actions.is_empty() {
+            if choice != -1 {
+                return Err(PyValueError::new_err(format!(
+                    "row {row} sits out this step; its choice must be -1, got {choice}"
+                )));
+            }
+        } else if choice < 0 || choice as usize >= actions.len() {
+            return Err(PyValueError::new_err(format!(
+                "row {row}: choice {choice} out of range 0..{}",
+                actions.len()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Rank score per seat: the share of opponents it finished ahead of, ties
+/// counting half. Same measure as the strength arena.
+fn write_result(state: &GameState, rank_score: &mut [f32], scores: &mut [f32]) {
+    let ranks = final_ranks(state);
+    let n = ranks.len();
+    assert_eq!(n, rank_score.len());
+    for p in 0..n {
+        let mut beaten = 0.0f32;
+        for q in 0..n {
+            if q == p {
+                continue;
+            }
+            if ranks[p] < ranks[q] {
+                beaten += 1.0;
+            } else if ranks[p] == ranks[q] {
+                beaten += 0.5;
+            }
+        }
+        rank_score[p] = beaten / (n - 1) as f32;
+        scores[p] = final_score(state, p as PlayerId) as f32;
+    }
+}
+
+fn f32_bytes<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyBytes> {
+    let mut bytes = Vec::with_capacity(values.len() * 4);
+    for v in values {
+        bytes.extend_from_slice(&v.to_ne_bytes());
+    }
+    PyBytes::new(py, &bytes)
+}
+
+fn i32_bytes<'py>(py: Python<'py>, values: &[i32]) -> Bound<'py, PyBytes> {
+    let mut bytes = Vec::with_capacity(values.len() * 4);
+    for v in values {
+        bytes.extend_from_slice(&v.to_ne_bytes());
+    }
+    PyBytes::new(py, &bytes)
+}

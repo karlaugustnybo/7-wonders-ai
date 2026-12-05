@@ -10,6 +10,7 @@ use engine::resources::Cost;
 use engine::types::{Age, ScienceSymbol};
 
 use crate::base::RawWonder;
+use engine::wonders::WonderSide;
 
 #[allow(clippy::too_many_arguments)]
 fn cost(coins: u16, w: u8, s: u8, cl: u8, o: u8, g: u8, p: u8, l: u8) -> Cost {
@@ -200,11 +201,15 @@ pub fn edifice_wonders() -> Vec<RawWonder> {
     vec![
         RawWonder {
             name: "Ur",
+            side: WonderSide::Day,
+            expansion: "edifice",
             stages: UR_A,
             base_resource: None,
         },
         RawWonder {
             name: "Carthage",
+            side: WonderSide::Day,
+            expansion: "edifice",
             stages: CARTHAGE_A,
             base_resource: None,
         },

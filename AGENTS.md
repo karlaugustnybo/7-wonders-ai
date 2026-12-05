@@ -1,8 +1,38 @@
 # 7 Wonders AI — Build & Test Guide
 
+## Training runs on molab, always
+
+All model training runs on molab (https://molab.marimo.io, RTX Pro 6000)
+through `notebooks/train_molab.py`, never on this machine. Push the code
+first: the notebook clones the repo from GitHub at a chosen ref, builds the
+engine, trains, and offers the checkpoints for download. Local work stays
+small: builds, tests, the speed benchmark, and judging downloaded checkpoints
+with the strength arena. A few-iteration trainer smoke test locally is fine.
+
+## Resource budget (hard limit)
+
+Every command an agent runs here, whether build, test, benchmark or training, may use
+at most **2 CPU cores and 4 GB of memory**. The machine is shared; exceeding
+this slows down or freezes everything else.
+
+- Cargo is capped at 2 jobs in `.cargo/config.toml`. Don't override `-j`.
+- Run one heavy process at a time: no parallel training runs, no training
+  alongside a full benchmark.
+- Python entry points call `py7wonders_ml.resources.apply_limits()` first.
+  It caps torch and BLAS at 2 threads and aborts the process (exit 137) when
+  its memory footprint passes 4 GB. Add the call to any new training or
+  eval script, and keep DataLoader `num_workers=0`.
+- **Watch hidden memory.** macOS compresses and swaps memory without
+  warning, so RSS in Activity Monitor or `ps` can look fine while gigabytes
+  sit in the compressor or swap. Measure the physical footprint instead:
+  `resources.footprint_mb()`, `/usr/bin/time -l` ("peak memory footprint"),
+  or `footprint <pid>`. Check `sysctl vm.swapusage` before and after a long
+  run. Size replay buffers, batch sizes and MCTS trees to stay well under
+  4 GB.
+
 ## Prerequisites
 
-- Rust toolchain (stable, >= 1.75). Install via `rustup`.
+- Rust toolchain (stable, >= 1.85, edition 2024). Install via `rustup`.
 - On macOS if `cargo` is not on PATH, prepend the toolchain bin:
   ```
   export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"
@@ -37,27 +67,28 @@ cargo fmt --all -- --check          # formatting check
 
 ## Benchmark
 
+See **BENCHMARK.md** for the protocol: speed with a correctness fingerprint,
+and strength measured in a seat-rotated arena with a leaderboard.
+
 ```sh
 cargo build --release -p simulator
-./target/release/benchmark --games 100000 --players 7 --seed 1 --tournament-games 0
-./target/release/benchmark --games 50000 --players 3 --seed 1 --tournament-games 0
-./target/release/benchmark --games 1000 --players 7 --tournament-games 200  # with tournament
-./target/release/benchmark --games 1000 --players 7 --leaders --cities
+./target/release/perf --quick                       # speed vs bench/perf-baseline.json
+cd python && uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --suite quick
+cd python && uv run python -m py7wonders_ml.benchmark leaderboard
 ```
+
+The older `./target/release/benchmark --games N --players 7 [--leaders ...]`
+still reports raw throughput for one configuration.
 
 ## Python Bindings
 
 ```sh
-# Create venv and install maturin
-python3 -m venv .venv
-.venv/bin/pip install maturin
-
-# Build and install the Python extension (PyO3)
-export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1  # needed for Python 3.14+
-.venv/bin/maturin develop
+# Create .venv, install dev + ML deps, and build the PyO3 extension.
+# uv rebuilds the extension automatically when crates/**/*.rs changes.
+uv sync
 
 # Run Python tests
-.venv/bin/python python/test_bindings.py
+uv run python python/test_bindings.py
 ```
 
 Usage:
@@ -84,49 +115,44 @@ batch.play()
 results = batch.results()
 ```
 
-## ML Training (Phase 11)
+## Training
+
+One trainer, `python/py7wonders_ml/trainer.py`, trains the action-scoring
+policy (`action_net.py`: each legal action is scored from its schema-v3
+features and a card embedding, so the network never indexes action
+*positions*). It plays on `VecEnv`, a batched Rust environment.
+
+Run it on molab (see the top of this file). The notebook runs, in order:
 
 ```sh
-# Install PyTorch (CPU)
-.venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-
-# Supervised bootstrap: generate games and train a policy network
-PYTHONPATH=python .venv/bin/python -m py7wonders_ml.train --games 200 --players 7 --epochs 20 --mode policy
-
-# Policy + value network
-PYTHONPATH=python .venv/bin/python -m py7wonders_ml.train --games 200 --players 7 --epochs 20 --mode policy_value
+# 1. Imitate the heuristic (online DAgger).
+python -m py7wonders_ml.trainer imitate --out checkpoints_action/imitate
+# 2. PPO against heuristic opponents and itself, from the imitation checkpoint.
+python -m py7wonders_ml.trainer selfplay --init checkpoints_action/imitate/best.pt \
+    --out checkpoints_action/ppo
 ```
 
-## Self-Play Training (Phase 12)
+`--device` defaults to CUDA when present. On molab the notebook sets
+`PY7W_RESOURCE_LIMITS=off`, the only switch that lifts the 2-core/4 GB
+watchdog; never set it on this machine.
 
-```sh
-# Train via self-play with REINFORCE + value head
-cd python && ../.venv/bin/python -m py7wonders_ml.selfplay_train --players 3 --games-per-iter 16 --iterations 30 --eval-every 10 --eval-games 30
+Both modes keep `best.pt` by quick-arena strength. Accept a model only after
+the standard suite and `benchmark compare NEW BEST` says `A stronger` (see
+BENCHMARK.md).
 
-# Evaluate a checkpoint against random baseline
-cd python && ../.venv/bin/python -c "
-import torch
-from py7wonders_ml.model import PolicyValueNetwork
-from py7wonders_ml.evaluate import evaluate_neural_vs_baseline
-model = PolicyValueNetwork(); model.load_state_dict(torch.load('checkpoints/best_model.pt', weights_only=False)['model_state_dict'])
-r = evaluate_neural_vs_baseline(model, players=3, num_games=100, seed=999)
-print(f'Win rate: {r[\"win_rate\"]:.3f}')
-"
+`VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
+GIL while stepping, and re-deals finished tables:
+
+```python
+venv = py7wonders.VecEnv(num_envs=64, players=7, seed=0)
+obs, features, ids, counts, a_max = venv.observe()   # [E*P, ...] buffers
+done, rank_score, scores = venv.step(choices.astype(np.int32).tobytes())  # -1 = seat sits out
 ```
 
-## Search Prototype (Phase 14)
-
-```sh
-# Evaluate MCTS (perfect info) vs neural vs random
-cd python && ../.venv/bin/python -c "
-import torch
-from py7wonders_ml.model import PolicyValueNetwork
-from py7wonders_ml.search import evaluate_mcts_vs_neural_vs_random
-model = PolicyValueNetwork(); model.load_state_dict(torch.load('checkpoints/best_model.pt', weights_only=False)['model_state_dict'])
-r = evaluate_mcts_vs_neural_vs_random(model, players=3, num_games=30, seed=777, mcts_simulations=50)
-print(f'MCTS: {r[\"mcts_win_rate\"]:.3f}  Neural: {r[\"neural_win_rate\"]:.3f}  Random: {r[\"random_win_rate\"]:.3f}')
-"
-```
+The older positional-head scripts (`train.py`, `selfplay_train.py`,
+`curriculum.py`, `search.py`) remain only because the notebook uses them.
+Retired networks live in `legacy.py` so their checkpoints still load; their
+trainers are archived in `.retired/`.
 
 ## Workspace Layout
 
@@ -137,21 +163,27 @@ crates/
   agents/     — baseline agents (random, greedy, heuristic)
   simulator/  — game runner, tournament, benchmark binary
   py7wonders/ — Python bindings (PyO3/maturin)
+bench/        — perf baseline + history, strength history (see BENCHMARK.md)
 docs/
-  rules/      — saved expansion rulebooks (Leaders, Cities, Armada, Edifice, Babel)
+  rules/official/ — CANON: official rulebooks (2nd ed.; Babel 1st ed.), fetched by fetch.py
+  rules/      — third-party rule summaries (mostly 1st ed.; orientation only)
   references.md — catalog of all rules sources
 references/
   7wonders-cpp/ — C++ reference implementation (differential testing oracle)
 python/
   test_bindings.py — Python binding smoke tests
-  py7wonders_ml/   — ML training (data gen, model, train loop)
+  py7wonders_ml/   — trainer.py + action_net.py (the model and its trainer),
+                     benchmark.py (strength arena), resources.py (2-core/4 GB limits),
+                     legacy.py (old checkpoint classes), older notebook modules
 ```
 
 ## Key Design Notes
 
-- Coins for neighbor purchases go to the BANK, not the neighbor.
-- Production is a capability — not consumed when paying.
-- Science scoring: sum of squares of symbol counts (no per-set bonus); wildcards assigned optimally.
+- Coins for neighbour purchases go to the NEIGHBOUR; card/wonder coin costs go to the bank.
+- Production is a per-turn capability — available once per round, refreshed next round, no carry-over.
+- Science scoring: sum of squares of symbol counts plus 7 per complete set; wildcards assigned optimally.
 - Deterministic RNG: xoshiro256** with Lemire range method.
-- `PaymentPlan` uses `FreeReason` enum (`Paid`, `Chain`, `Credit`).
+- `PaymentPlan` uses `FreeReason` enum (`Paid`, `Chain`, `Wonder`, `Discard`).
+- A seat with no legal actions sits a step out (Babylon's extra turn, Halikarnassos' discard build). `advance` takes exactly the acting seats; Python passes `None` for the others.
+- Card and board data is Second Edition. Each base Wonder has Day and Night sides; `GameConfig.wonder_sides` picks them.
 - Effect application is two-phase per turn: structural phase first, then coin phase (`CoinsPer` resolved against post-build state).

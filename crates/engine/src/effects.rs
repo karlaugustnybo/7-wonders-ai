@@ -50,23 +50,30 @@ pub enum Effect {
         multiplier: i8,
     },
 
-    /// Build any one free structure from a previous age (chain/free-build).
-    /// Reserved for guild / wonder effects; not used by base free-build which
-    /// is handled via `chain_from` on cards.
-    FreeBuildAnyPreviousAge,
-
-    /// Copy a purple guild's effect (Scientists Guild-style wildcards are
-    /// `Science` effects; this is reserved for future guild copy effects).
-    CopyGuild,
-
     /// Grant a free science symbol choice (wildcard). The player picks any
     /// one of the three symbols at game end.
     WildcardScience,
 
-    /// Reduce coin cost of building a card by... (reserved, not used in base).
-    FreeBuild {
-        category: Option<crate::types::CardColor>,
-    },
+    /// Victory points scored at game end only if every stage of the player's
+    /// Wonder is built (Decorators Guild).
+    VictoryPointsIfWonderComplete(i16),
+
+    /// Babylon (Night): play the card normally discarded at the end of each
+    /// Age as an extra turn after everyone else's last card.
+    PlayLastCard,
+
+    /// Halikarnassos: at the end of the turn this enters play, build one card
+    /// from the discard pile for free.
+    BuildFromDiscard,
+
+    /// Olympia (Day): the first card of each colour the player builds is free.
+    FreeFirstCardOfEachColor,
+
+    /// Olympia (Night): the first card the player builds in each Age is free.
+    FreeFirstCardOfEachAge,
+
+    /// Olympia (Night): the card played on the last turn of each Age is free.
+    FreeLastCardOfEachAge,
 
     // ---- Cities expansion (Phase 18) ----
     /// Force all opponents to pay `amount` coins to the bank, taking debt

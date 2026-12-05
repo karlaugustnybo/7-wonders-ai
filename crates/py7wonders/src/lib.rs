@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 use content::BaseContent;
 use engine::actions::{
-    leader_legal_actions, legal_actions, Action, JointAction, LeaderJointAction,
-    LeaderPlayerAction, LeaderRecruitAction, PlayerAction,
+    Action, JointAction, LeaderJointAction, LeaderPlayerAction, LeaderRecruitAction, PlayerAction,
+    leader_legal_actions, legal_actions,
 };
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
@@ -33,15 +33,17 @@ use engine::leaders::LeaderRegistry;
 use engine::observation::observation;
 use engine::rules::{advance, advance_leader_recruitment, setup_with_leaders};
 use engine::scoring::{final_ranks, final_rewards, final_score, score_breakdown};
-use engine::state::{GameConfig, GamePhase, GameState, PlayerState};
+use engine::state::{GameConfig, GamePhase, GameState, PlayerState, WonderSidePolicy};
 use engine::types::{Age, CardId, ExpansionSet, LeaderId, PlayerId, Seed, WonderId};
 use engine::wonders::WonderRegistry;
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
+mod vec_env;
+
 /// Convert a Rust `Action` into a Python tuple.
-fn action_to_py(py: Python, action: &Action) -> PyObject {
+fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
     match action {
         Action::BuildCard { card, payment } => ("build", card.0, payment_to_py(py, payment))
             .into_pyobject(py)
@@ -71,7 +73,7 @@ fn action_to_py(py: Python, action: &Action) -> PyObject {
 }
 
 /// Convert a Rust `LeaderRecruitAction` into a Python tuple.
-fn leader_action_to_py(py: Python, action: &LeaderRecruitAction) -> PyObject {
+fn leader_action_to_py(py: Python, action: &LeaderRecruitAction) -> Py<PyAny> {
     match action {
         LeaderRecruitAction::Recruit { leader } => ("recruit", leader.0)
             .into_pyobject(py)
@@ -100,16 +102,29 @@ fn leader_action_to_py(py: Python, action: &LeaderRecruitAction) -> PyObject {
     }
 }
 
+/// Parse the `wonder_sides` constructor option.
+fn parse_wonder_sides(value: &str) -> PyResult<WonderSidePolicy> {
+    match value {
+        "day" => Ok(WonderSidePolicy::Day),
+        "night" => Ok(WonderSidePolicy::Night),
+        "random" => Ok(WonderSidePolicy::Random),
+        other => Err(PyRuntimeError::new_err(format!(
+            "wonder_sides must be \"day\", \"night\" or \"random\", got {other:?}"
+        ))),
+    }
+}
+
 /// Convert a `PaymentPlan` into a Python tuple.
-fn payment_to_py(py: Python, p: &engine::payment::PaymentPlan) -> PyObject {
+fn payment_to_py(py: Python, p: &engine::payment::PaymentPlan) -> Py<PyAny> {
     let left: Vec<u8> = p.left.to_vec();
     let right: Vec<u8> = p.right.to_vec();
     let free = match p.free {
         engine::payment::FreeReason::Paid => "paid",
         engine::payment::FreeReason::Chain => "chain",
-        engine::payment::FreeReason::Credit => "credit",
+        engine::payment::FreeReason::Wonder => "wonder",
+        engine::payment::FreeReason::Discard => "discard",
     };
-    (left, right, p.coins, free)
+    (left, right, p.coins, p.coins_left, p.coins_right, free)
         .into_pyobject(py)
         .unwrap()
         .into_any()
@@ -119,7 +134,7 @@ fn payment_to_py(py: Python, p: &engine::payment::PaymentPlan) -> PyObject {
 /// Convert a Python object into a Rust `Action`.
 fn py_to_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
     let tuple: &Bound<'_, pyo3::types::PyTuple> = obj
-        .downcast()
+        .cast()
         .map_err(|_| PyRuntimeError::new_err("action must be a tuple"))?;
 
     let kind: String = tuple
@@ -169,7 +184,7 @@ fn py_to_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
 /// Convert a Python object into a Rust `LeaderRecruitAction`.
 fn py_to_leader_action(obj: &Bound<'_, PyAny>) -> PyResult<LeaderRecruitAction> {
     let tuple: &Bound<'_, pyo3::types::PyTuple> = obj
-        .downcast()
+        .cast()
         .map_err(|_| PyRuntimeError::new_err("leader action must be a tuple"))?;
 
     let kind: String = tuple
@@ -208,17 +223,34 @@ fn py_to_leader_action(obj: &Bound<'_, PyAny>) -> PyResult<LeaderRecruitAction> 
 
 fn py_to_payment(obj: &Bound<'_, PyAny>) -> PyResult<engine::payment::PaymentPlan> {
     let tuple: &Bound<'_, pyo3::types::PyTuple> = obj
-        .downcast()
+        .cast()
         .map_err(|_| PyRuntimeError::new_err("payment must be a tuple"))?;
     let left: Vec<u8> = tuple.get_item(0)?.extract()?;
     let right: Vec<u8> = tuple.get_item(1)?.extract()?;
     let coins: u16 = tuple.get_item(2)?.extract()?;
-    let free_str: String = tuple.get_item(3)?.extract()?;
+    let len = tuple.len();
+    let coins_left: u16 = if len > 4 {
+        tuple.get_item(3)?.extract()?
+    } else {
+        0
+    };
+    let coins_right: u16 = if len > 5 {
+        tuple.get_item(4)?.extract()?
+    } else {
+        0
+    };
+    let free_idx = if len > 4 { 5 } else { 3 };
+    let free_str: String = tuple.get_item(free_idx)?.extract()?;
     let free = match free_str.as_str() {
         "paid" => engine::payment::FreeReason::Paid,
         "chain" => engine::payment::FreeReason::Chain,
-        "credit" => engine::payment::FreeReason::Credit,
-        _ => engine::payment::FreeReason::Paid,
+        "wonder" => engine::payment::FreeReason::Wonder,
+        "discard" => engine::payment::FreeReason::Discard,
+        other => {
+            return Err(PyRuntimeError::new_err(format!(
+                "unknown free reason {other:?}"
+            )));
+        }
     };
     let mut left_arr = [0u8; 7];
     let mut right_arr = [0u8; 7];
@@ -230,6 +262,8 @@ fn py_to_payment(obj: &Bound<'_, PyAny>) -> PyResult<engine::payment::PaymentPla
         left: left_arr,
         right: right_arr,
         coins,
+        coins_left,
+        coins_right,
         free,
     })
 }
@@ -246,7 +280,7 @@ fn player_view_to_dict(
     py: Python,
     view: &engine::observation::PublicPlayerView,
     ps: &PlayerState,
-) -> PyObject {
+) -> Py<PyAny> {
     let built: Vec<u32> = view.built_cards.iter().map(|c| c.0).collect();
     let recruited: Vec<u32> = ps.recruited_leaders.iter().map(|l| l.0).collect();
     let debt = -(ps.debt_tokens_1 as i16) - 5 * (ps.debt_tokens_5 as i16);
@@ -327,8 +361,9 @@ impl PyEnv {
     ///     armada: Enable the Armada expansion.
     ///     edifice: Enable the Edifice expansion.
     ///     babel: Enable the Babel expansion (includes Great Projects).
+    ///     wonder_sides: "day", "night" or "random" (one draw per board).
     #[new]
-    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false))]
+    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, wonder_sides="day"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         players: u8,
@@ -339,6 +374,7 @@ impl PyEnv {
         armada: bool,
         edifice: bool,
         babel: bool,
+        wonder_sides: &str,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
         let expansions = ExpansionSet {
@@ -351,6 +387,7 @@ impl PyEnv {
         };
         let mut config = GameConfig::standard(players);
         config.expansions = expansions;
+        config.wonder_sides = parse_wonder_sides(wonder_sides)?;
         if leaders {
             config.starting_coins = 6;
         }
@@ -381,7 +418,7 @@ impl PyEnv {
     }
 
     /// Reset the game to the initial state. Returns the per-player observation list.
-    fn reset(&mut self, py: Python) -> PyResult<PyObject> {
+    fn reset(&mut self, py: Python) -> PyResult<Py<PyAny>> {
         let state = setup_with_leaders(
             self.config.clone(),
             self.cards.clone(),
@@ -448,7 +485,7 @@ impl PyEnv {
     ///     ("recruit", leader_id)
     ///     ("discard_leader", leader_id)
     ///     ("wonder_leader", leader_id, stage, (left, right, coins, free_reason))
-    fn legal_actions(&self, py: Python, player: u8) -> PyResult<Vec<PyObject>> {
+    fn legal_actions(&self, py: Python, player: u8) -> PyResult<Vec<Py<PyAny>>> {
         let state = self
             .state
             .as_ref()
@@ -462,13 +499,45 @@ impl PyEnv {
         }
     }
 
+    /// Index into `legal_actions(player)` that built-in `agent` ("random",
+    /// "greedy" or "heuristic") would choose now. Lets Rust baselines play
+    /// individual seats in mixed games; `seed` only affects "random".
+    #[pyo3(signature = (agent, player, seed=0))]
+    fn builtin_action_index(&self, agent: &str, player: u8, seed: u64) -> PyResult<usize> {
+        if !matches!(agent, "random" | "greedy" | "heuristic") {
+            return Err(PyRuntimeError::new_err(format!("unknown agent {agent:?}")));
+        }
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
+        let mut a = agents::make_agent(agent, seed);
+        let p = player as PlayerId;
+        if matches!(state.phase, GamePhase::LeaderRecruitment { .. }) {
+            let legal = leader_legal_actions(state, p);
+            let chosen = a.choose_leader_action(state, p, &legal);
+            Ok(legal.iter().position(|x| *x == chosen).unwrap_or(0))
+        } else {
+            let legal = legal_actions(state, p);
+            if legal.is_empty() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "player {player} has no action this step"
+                )));
+            }
+            let chosen = a.choose(state, p, &legal);
+            Ok(legal.iter().position(|x| *x == chosen).unwrap_or(0))
+        }
+    }
+
     /// Advance the game one turn by submitting all players' actions simultaneously.
     ///
     /// Args:
-    ///     actions: A list of action tuples, one per player, in seat order.
+    ///     actions: A list with one entry per seat, in seat order: an action
+    ///              tuple, or None for a seat whose `legal_actions` is empty
+    ///              (it sits this step out, e.g. during a discard build).
     ///              If `agents` were specified, pass None to let agents choose.
     #[pyo3(signature = (actions=None))]
-    fn step(&mut self, py: Python, actions: Option<Vec<PyObject>>) -> PyResult<bool> {
+    fn step(&mut self, py: Python, actions: Option<Vec<Option<Py<PyAny>>>>) -> PyResult<bool> {
         let state = self
             .state
             .as_mut()
@@ -491,6 +560,11 @@ impl PyEnv {
                 }
                 let mut joint = Vec::with_capacity(n);
                 for (p, obj) in acts.iter().enumerate() {
+                    let Some(obj) = obj else {
+                        return Err(PyRuntimeError::new_err(format!(
+                            "player {p} must recruit or discard a leader"
+                        )));
+                    };
                     let action = py_to_leader_action(obj.bind(py))?;
                     joint.push(LeaderPlayerAction {
                         player: p as PlayerId,
@@ -512,8 +586,8 @@ impl PyEnv {
                         action,
                     });
                 }
-                for i in 0..n {
-                    self.agent_seeds[i] = self.agent_seeds[i].wrapping_add(1);
+                for seed in self.agent_seeds.iter_mut().take(n) {
+                    *seed = seed.wrapping_add(1);
                 }
                 joint
             } else {
@@ -536,6 +610,7 @@ impl PyEnv {
             }
             let mut joint = Vec::with_capacity(n);
             for (p, obj) in acts.iter().enumerate() {
+                let Some(obj) = obj else { continue };
                 let action = py_to_action(obj.bind(py))?;
                 joint.push(PlayerAction {
                     player: p as PlayerId,
@@ -552,6 +627,10 @@ impl PyEnv {
             let mut joint = Vec::with_capacity(n);
             for (p, agent) in agent_objs.iter_mut().enumerate().take(n) {
                 let legal = legal_actions(state, p as PlayerId);
+                // A seat with nothing to do this step sits it out.
+                if legal.is_empty() {
+                    continue;
+                }
                 let action = agent.choose(state, p as PlayerId, &legal);
                 joint.push(PlayerAction {
                     player: p as PlayerId,
@@ -559,8 +638,8 @@ impl PyEnv {
                 });
             }
             // Update agent seeds for next turn determinism
-            for i in 0..n {
-                self.agent_seeds[i] = self.agent_seeds[i].wrapping_add(1);
+            for seed in self.agent_seeds.iter_mut().take(n) {
+                *seed = seed.wrapping_add(1);
             }
             joint
         } else {
@@ -598,7 +677,7 @@ impl PyEnv {
     /// Returns a dict with:
     ///     age, turn, num_players, viewer, hand,
     ///     self, left, right, others
-    fn observation(&self, py: Python, player: u8) -> PyResult<PyObject> {
+    fn observation(&self, py: Python, player: u8) -> PyResult<Py<PyAny>> {
         let state = self
             .state
             .as_ref()
@@ -608,7 +687,7 @@ impl PyEnv {
     }
 
     /// Get observations for all players.
-    fn observations(&self, py: Python) -> PyResult<Vec<PyObject>> {
+    fn observations(&self, py: Python) -> PyResult<Vec<Py<PyAny>>> {
         let state = self
             .state
             .as_ref()
@@ -631,7 +710,7 @@ impl PyEnv {
     ///     rewards: list of float rewards (1.0 for win, 0.5 for tie, 0.0 for loss)
     ///     breakdown: list of per-category score dicts
     /// Returns None if the game is not over.
-    fn result(&self, py: Python) -> PyResult<Option<PyObject>> {
+    fn result(&self, py: Python) -> PyResult<Option<Py<PyAny>>> {
         let state = self.state.as_ref();
         if state.is_none() {
             return Ok(None);
@@ -702,7 +781,7 @@ impl PyEnv {
     }
 
     /// Get all card names mapped to their IDs.
-    fn card_names(&self, py: Python) -> PyResult<PyObject> {
+    fn card_names(&self, py: Python) -> PyResult<Py<PyAny>> {
         let dict = pyo3::types::PyDict::new(py);
         for def in self.cards.all() {
             if !def.name.is_empty() {
@@ -713,7 +792,7 @@ impl PyEnv {
     }
 
     /// Get all wonder names mapped to their IDs.
-    fn wonder_names(&self, py: Python) -> PyResult<PyObject> {
+    fn wonder_names(&self, py: Python) -> PyResult<Py<PyAny>> {
         let dict = pyo3::types::PyDict::new(py);
         for i in 0..self.wonders.count() {
             let wid = WonderId(i as u8);
@@ -739,7 +818,7 @@ impl PyEnv {
 
     /// Snapshot the current game state for search/MCTS.
     /// Returns an opaque object that can be passed to `restore()`.
-    fn snapshot(&self, py: Python) -> PyResult<PyObject> {
+    fn snapshot(&self, py: Python) -> PyResult<Py<PyAny>> {
         let state = self
             .state
             .as_ref()
@@ -751,7 +830,7 @@ impl PyEnv {
     /// Restore a previously snapshotted game state.
     fn restore(&mut self, snapshot: &Bound<'_, PyAny>) -> PyResult<()> {
         let gs: &Bound<'_, PyGameState> = snapshot
-            .downcast()
+            .cast()
             .map_err(|_| PyRuntimeError::new_err("invalid snapshot; use snapshot() first"))?;
         self.state = Some(gs.borrow().0.clone());
         Ok(())
@@ -781,7 +860,7 @@ impl PyEnv {
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
         let p = player as PlayerId;
-        let tensor = py.allow_threads(move || engine::schema::observation_tensor_v2(state, p));
+        let tensor = py.detach(move || engine::schema::observation_tensor_v2(state, p));
         Ok(tensor)
     }
 
@@ -795,7 +874,7 @@ impl PyEnv {
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
         let p = player as PlayerId;
         let actions = legal_actions(state, p);
-        let tensors: Vec<Vec<f32>> = py.allow_threads(move || {
+        let tensors: Vec<Vec<f32>> = py.detach(move || {
             actions
                 .iter()
                 .map(|a| engine::schema::action_tensor_v2(a, state))
@@ -816,13 +895,51 @@ impl PyEnv {
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
         let p = player as PlayerId;
         let actions = leader_legal_actions(state, p);
-        let tensors: Vec<Vec<f32>> = py.allow_threads(move || {
+        let tensors: Vec<Vec<f32>> = py.detach(move || {
             actions
                 .iter()
                 .map(|a| engine::schema::leader_action_tensor_v2(a, state))
                 .collect()
         });
         Ok(tensors)
+    }
+
+    /// Observation tensor v3 for `player` (see `engine::schema_v3`).
+    fn observation_tensor_v3(&self, py: Python, player: u8) -> PyResult<Vec<f32>> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
+        Ok(py.detach(|| engine::schema_v3::observation_tensor_v3(state, player as PlayerId)))
+    }
+
+    /// Action features v3 for `player`'s legal actions, in `legal_actions`
+    /// order: `(features, card_ids)` with `features` flat, row-major
+    /// `[len(legal_actions), action_size_v3()]` and ids `card id + 1`.
+    fn action_features_v3(&self, py: Python, player: u8) -> PyResult<(Vec<f32>, Vec<u32>)> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
+        Ok(py.detach(|| {
+            let actions = legal_actions(state, player as PlayerId);
+            engine::schema_v3::action_tensors_v3(state, player as PlayerId, &actions)
+        }))
+    }
+
+    #[staticmethod]
+    fn observation_size_v3() -> usize {
+        engine::schema_v3::OBSERVATION_SIZE_V3
+    }
+
+    #[staticmethod]
+    fn action_size_v3() -> usize {
+        engine::schema_v3::ACTION_FEATURES_V3
+    }
+
+    /// Size of the card-id vocabulary emitted by `action_features_v3`.
+    fn card_vocab_size_v3(&self) -> usize {
+        self.cards.len() + 1
     }
 
     /// Get the legal-action mask (all True for legal actions).
@@ -922,7 +1039,7 @@ fn observation_to_py(
     py: Python,
     state: &GameState,
     obs: &engine::observation::Observation,
-) -> PyObject {
+) -> Py<PyAny> {
     let viewer = obs.viewer;
     let left = state.left(viewer);
     let right = state.right(viewer);
@@ -985,7 +1102,7 @@ struct PyBatch {
 impl PyBatch {
     /// Create `num_envs` independent environments.
     #[new]
-    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false))]
+    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, wonder_sides="day"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
@@ -997,6 +1114,7 @@ impl PyBatch {
         armada: bool,
         edifice: bool,
         babel: bool,
+        wonder_sides: &str,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
         let cards = content.cards;
@@ -1015,6 +1133,7 @@ impl PyBatch {
         };
         let mut config = GameConfig::standard(players);
         config.expansions = expansions;
+        config.wonder_sides = parse_wonder_sides(wonder_sides)?;
         if leaders {
             config.starting_coins = 6;
         }
@@ -1042,7 +1161,7 @@ impl PyBatch {
     }
 
     /// Reset all environments. Returns a list of per-env observation lists.
-    fn reset(&mut self, py: Python) -> PyResult<Vec<PyObject>> {
+    fn reset(&mut self, py: Python) -> PyResult<Vec<Py<PyAny>>> {
         let mut out = Vec::with_capacity(self.envs.len());
         for env in &mut self.envs {
             out.push(env.reset(py)?);
@@ -1059,7 +1178,7 @@ impl PyBatch {
     }
 
     /// Get results for all environments. Returns a list of result dicts (or None).
-    fn results(&self, py: Python) -> PyResult<Vec<PyObject>> {
+    fn results(&self, py: Python) -> PyResult<Vec<Py<PyAny>>> {
         let mut out = Vec::with_capacity(self.envs.len());
         for env in &self.envs {
             out.push(env.result(py)?.unwrap_or_else(|| py.None()));
@@ -1083,6 +1202,7 @@ struct PyGameState(engine::state::GameState);
 fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEnv>()?;
     m.add_class::<PyBatch>()?;
+    m.add_class::<vec_env::PyVecEnv>()?;
     m.add_class::<PyGameState>()?;
     Ok(())
 }

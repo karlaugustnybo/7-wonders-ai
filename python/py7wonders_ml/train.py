@@ -204,6 +204,9 @@ def train_policy_value(
 
 
 def main():
+    from .resources import apply_limits
+
+    apply_limits()  # 2 cores, 4 GB: see AGENTS.md
     parser = argparse.ArgumentParser(description="7 Wonders supervised bootstrap")
     parser.add_argument("--games", type=int, default=200, help="Number of games to generate")
     parser.add_argument("--players", type=int, default=7, help="Players per game")

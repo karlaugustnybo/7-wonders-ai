@@ -1,0 +1,60 @@
+{
+  "commit": "df8ae5a",
+  "dirty": true,
+  "quick": false,
+  "repeats": 5,
+  "schema": 1,
+  "unix_time": 1796513385,
+  "workloads": {
+    "heuristic/base/7p": {
+      "decisions": 126381,
+      "decisions_per_sec": 1495622.8171822198,
+      "fingerprint": "e78745886d0c0bd5",
+      "games": 1000,
+      "games_per_sec": 11834.237877388372,
+      "max_secs": 0.084851625,
+      "median_secs": 0.084500583,
+      "min_secs": 0.08439725
+    },
+    "random/all/7p": {
+      "decisions": 504301,
+      "decisions_per_sec": 2561878.059042328,
+      "fingerprint": "fbdec5ee1395a8c2",
+      "games": 3000,
+      "games_per_sec": 15240.172391343629,
+      "max_secs": 0.197236,
+      "median_secs": 0.196848167,
+      "min_secs": 0.196358958
+    },
+    "random/base/3p": {
+      "decisions": 541959,
+      "decisions_per_sec": 1852485.5349072106,
+      "fingerprint": "826d0f22c943d117",
+      "games": 10000,
+      "games_per_sec": 34181.28557524113,
+      "max_secs": 0.293461792,
+      "median_secs": 0.29255775,
+      "min_secs": 0.291274459
+    },
+    "random/base/7p": {
+      "decisions": 631880,
+      "decisions_per_sec": 1830711.7482959668,
+      "fingerprint": "d29fb34a253216c9",
+      "games": 5000,
+      "games_per_sec": 14486.229571247442,
+      "max_secs": 0.345548209,
+      "median_secs": 0.345155375,
+      "min_secs": 0.344588417
+    },
+    "rollout/base/7p": {
+      "decisions": 350529,
+      "decisions_per_sec": 1668798.6483592177,
+      "fingerprint": "26c104947e52cae5",
+      "games": 5000,
+      "games_per_sec": 23804.00264113979,
+      "max_secs": 0.210414541,
+      "median_secs": 0.210048708,
+      "min_secs": 0.209965625
+    }
+  }
+}

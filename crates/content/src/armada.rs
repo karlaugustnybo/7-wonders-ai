@@ -8,6 +8,7 @@ use engine::resources::Cost;
 use engine::types::{Age, CardColor, Direction, ExtendedDirection, IslandLevel, ScienceSymbol};
 
 use crate::base::{RawCard, RawWonder};
+use engine::wonders::WonderSide;
 
 #[allow(clippy::too_many_arguments)]
 fn c(coins: u16, w: u8, s: u8, cl: u8, o: u8, g: u8, p: u8, l: u8) -> Cost {
@@ -383,6 +384,8 @@ const E_ADVANCE_FLEET: Effect = Effect::AdvanceFleet { color: None };
 pub fn armada_wonders() -> Vec<RawWonder> {
     vec![RawWonder {
         name: "Siracusa",
+        side: WonderSide::Day,
+        expansion: "armada",
         stages: SIRACUSA_A,
         base_resource: None,
     }]

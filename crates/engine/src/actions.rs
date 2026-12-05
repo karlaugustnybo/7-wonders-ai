@@ -7,8 +7,9 @@
 
 use crate::apply::{apply_deferred, apply_immediate};
 use crate::error::GameError;
-use crate::payment::{payment_options, FreeReason, PaymentPlan};
-use crate::state::GameState;
+
+use crate::payment::{FreeReason, PaymentContext, PaymentPlan, payment_options};
+use crate::state::{GamePhase, GameState};
 use crate::types::{CardId, LeaderId, PlayerId, StageIndex};
 
 /// A single player action (spec section 17).
@@ -58,96 +59,158 @@ pub const DISCARD_COIN_REWARD: u16 = 3;
 ///
 /// The returned actions are guaranteed resolvable. Distinct payment plans
 /// (including left vs right purchases) are distinct actions, per the spec.
+/// An empty list means the player sits this step out: their hand is empty
+/// (Babylon's extra turn) or they owe no discard build.
 pub fn legal_actions(state: &GameState, player: PlayerId) -> Vec<Action> {
     let mut out = Vec::new();
-    let hand: Vec<CardId> = state.hands[player as usize].clone();
+    legal_actions_into(state, player, &mut out);
+    out
+}
+
+/// [`legal_actions`] into a reused buffer: `out` is cleared, then filled.
+/// Hot loops should keep one buffer, since the list often has hundreds of
+/// entries.
+pub fn legal_actions_into(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
+    out.clear();
+    match state.phase {
+        GamePhase::Drafting { .. } => hand_actions(state, player, out),
+        GamePhase::DiscardBuild { .. } => discard_build_actions(state, player, out),
+        _ => {}
+    }
+}
+
+/// Drafting turn: every way to play each card in the hand.
+fn hand_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
     let p = state.player(player);
+    let hand = &state.hands[player as usize];
+    let payments = PaymentContext::new(state, player);
+    // Per-thread scratch for payment plans, so pricing does not allocate.
+    // pool[..stage_end] holds the wonder-stage plans; each card's plans
+    // follow them.
+    let mut pool = PLAN_POOL.take();
+    pool.clear();
+    // The next wonder stage costs the same whichever card is buried.
+    let stage_idx = p.wonder_stages.next_stage_index();
+    if let Some(stage) = state.wonder_def(p.wonder).stage(stage_idx as usize) {
+        payments.options_into(&stage.cost, &mut pool);
+    }
+    let stage_end = pool.len();
+    let babel = state.config.expansions.babel;
 
-    for card in hand {
-        let def = state.card_def(card);
-
+    out.reserve(hand.len() * (3 + stage_end));
+    for &card in hand {
         // Discard is always legal.
         out.push(Action::Discard { card });
 
-        // Build structure — forbidden if the player already built this card.
-        let already_built = p.built_cards.contains(card);
-        if !already_built {
-            // Chain free-build: a built card links to this one.
-            if is_chainable_from(state, player, def) {
+        // Build structure — forbidden if the player already built a card
+        // with this name (the Age I and Age II grey cards share names).
+        if !p.has_built_name(state.card_def(card).name) {
+            // One free build at most: a chain, else an Olympia power. Paying
+            // stays legal alongside it.
+            if is_chainable_from(state, player, card) {
                 out.push(Action::BuildCard {
                     card,
                     payment: PaymentPlan::free(),
                 });
-            }
-            // Wonder-credit free-build.
-            if p.free_build_credits > 0 {
+            } else if !state.card_def(card).cost.is_free() && is_wonder_free(state, player, card) {
                 out.push(Action::BuildCard {
                     card,
-                    payment: PaymentPlan::credit(),
+                    payment: PaymentPlan::wonder(),
                 });
             }
             // Paid builds: one action per feasible payment plan.
-            for plan in payment_options(state, player, &def.cost) {
-                out.push(Action::BuildCard {
-                    card,
-                    payment: plan,
-                });
-            }
+            pool.truncate(stage_end);
+            payments.options_into(&state.card_def(card).cost, &mut pool);
+            out.extend(
+                pool[stage_end..]
+                    .iter()
+                    .map(|&payment| Action::BuildCard { card, payment }),
+            );
         }
 
         // Build wonder stage — always allowed (burying a duplicate is legal),
         // provided the wonder is not complete.
-        let stage_idx = p.wonder_stages.next_stage_index();
-        if (stage_idx as usize) < state.wonder_def(p.wonder).num_stages() {
-            let stage = state
-                .wonder_def(p.wonder)
-                .stage(stage_idx as usize)
-                .unwrap();
-            for plan in payment_options(state, player, &stage.cost) {
-                out.push(Action::BuildWonder {
+        out.extend(
+            pool[..stage_end]
+                .iter()
+                .map(|&payment| Action::BuildWonder {
                     card,
                     stage: stage_idx,
-                    payment: plan,
-                });
-            }
-        }
+                    payment,
+                }),
+        );
 
         // Babel expansion: discard card to build a Babel tile.
-        if state.config.expansions.babel {
+        if babel {
             for &tile in &p.babel_tiles {
                 out.push(Action::BuildBabelTile { card, tile });
             }
         }
     }
-
-    out
+    PLAN_POOL.set(pool);
 }
 
-/// Whether `player` may build `def` for free via chaining: either one of the
-/// player's built cards lists `def.name` in its `chains_to`, or `def.chains_from`
-/// contains a name the player has built.
-fn is_chainable_from(
-    state: &GameState,
-    player: PlayerId,
-    def: &crate::cards::CardDefinition,
-) -> bool {
+/// Halikarnassos step: one free build per distinct card name in the discard
+/// pile that the player has not built yet.
+fn discard_build_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
     let p = state.player(player);
-    // Forward: this card's `chains_from` names a built card.
-    for name in def.chains_from {
-        if p.has_built_name(name) {
-            return true;
-        }
+    if !p.discard_build_pending {
+        return;
     }
-    // Reverse: a built card's `chains_to` names this card.
-    for built_id in p.built_cards.iter() {
-        let built = state.card_def(built_id);
-        for name in built.chains_to {
-            if *name == def.name {
-                return true;
-            }
+    let mut seen: Vec<&'static str> = Vec::new();
+    for &card in &state.discarded {
+        let name = state.card_def(card).name;
+        if p.has_built_name(name) || seen.contains(&name) {
+            continue;
         }
+        seen.push(name);
+        out.push(Action::BuildCard {
+            card,
+            payment: PaymentPlan::discard(),
+        });
+    }
+}
+
+/// Whether `player` has any card in the discard pile they could build.
+pub(crate) fn has_discard_build(state: &GameState, player: PlayerId) -> bool {
+    let p = state.player(player);
+    state
+        .discarded
+        .iter()
+        .any(|&card| !p.has_built_name(state.card_def(card).name))
+}
+
+/// Whether an Olympia power makes `card` free for `player` this turn.
+fn is_wonder_free(state: &GameState, player: PlayerId, card: CardId) -> bool {
+    let p = state.player(player);
+    if p.free_first_of_age && !p.built_card_this_age {
+        return true;
+    }
+    if p.free_last_of_age && state.turn == crate::rules::turns_for_age(&state.config) {
+        return true;
+    }
+    if p.free_first_of_color {
+        let color = state.card_def(card).color;
+        return !p
+            .built_cards
+            .iter()
+            .any(|id| state.card_def(id).color == color);
     }
     false
+}
+
+thread_local! {
+    static PLAN_POOL: std::cell::Cell<Vec<PaymentPlan>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Whether `player` may build `card` for free via chaining: either one of the
+/// player's built cards lists its name in `chains_to`, or its `chains_from`
+/// names a card the player has built.
+fn is_chainable_from(state: &GameState, player: PlayerId, card: CardId) -> bool {
+    state
+        .cards
+        .chain_sources(card)
+        .intersects(&state.player(player).built_cards)
 }
 
 /// Validate that `plan` is feasible for `player` to pay `cost` in `state`.
@@ -158,7 +221,8 @@ fn validate_payment(
     plan: &PaymentPlan,
 ) -> bool {
     match plan.free {
-        FreeReason::Chain | FreeReason::Credit => true, // cost waived
+        // Free builds are checked by the caller, which knows the reason.
+        FreeReason::Chain | FreeReason::Wonder | FreeReason::Discard => true,
         FreeReason::Paid => {
             let p = state.player(player);
             if plan.coins > p.coins {
@@ -192,6 +256,10 @@ fn validate_payment(
 /// `CoinsPer` effects see every card built this turn.
 pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(), GameError> {
     // ---- Phase 0: validate every action against the pre-turn state. -------
+    // Exactly the seats holding cards act, once each.
+    check_seats(state, joint, |state, player| {
+        !state.hands[player as usize].is_empty()
+    })?;
     for pa in joint {
         let hand = &state.hands[pa.player as usize];
         let card = pa.action.card();
@@ -204,29 +272,26 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
         match &pa.action {
             Action::BuildCard { card, payment } => {
                 let p = state.player(pa.player);
-                if p.built_cards.contains(*card) {
+                if p.has_built_name(state.card_def(*card).name) {
                     return Err(GameError::AlreadyBuilt {
                         player: pa.player,
                         card: *card,
                     });
                 }
+                let free_valid = match payment.free {
+                    FreeReason::Paid => true,
+                    FreeReason::Chain => is_chainable_from(state, pa.player, *card),
+                    FreeReason::Wonder => is_wonder_free(state, pa.player, *card),
+                    FreeReason::Discard => false,
+                };
+                if !free_valid {
+                    return Err(GameError::InvalidFreeBuild {
+                        player: pa.player,
+                        card: *card,
+                    });
+                }
                 match payment.free {
-                    FreeReason::Chain => {
-                        if !is_chainable_from(state, pa.player, state.card_def(*card)) {
-                            return Err(GameError::InvalidFreeBuild {
-                                player: pa.player,
-                                card: *card,
-                            });
-                        }
-                    }
-                    FreeReason::Credit => {
-                        if state.player(pa.player).free_build_credits == 0 {
-                            return Err(GameError::InvalidFreeBuild {
-                                player: pa.player,
-                                card: *card,
-                            });
-                        }
-                    }
+                    FreeReason::Chain | FreeReason::Wonder | FreeReason::Discard => {}
                     FreeReason::Paid => {
                         let cost = state.card_def(*card).cost.clone();
                         if !validate_payment(state, pa.player, &cost, payment) {
@@ -251,13 +316,7 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
                     return Err(GameError::WonderComplete { player: pa.player });
                 }
                 match payment.free {
-                    FreeReason::Chain => {
-                        return Err(GameError::InvalidFreeBuild {
-                            player: pa.player,
-                            card: *card,
-                        });
-                    }
-                    FreeReason::Credit => {
+                    FreeReason::Chain | FreeReason::Wonder | FreeReason::Discard => {
                         return Err(GameError::InvalidFreeBuild {
                             player: pa.player,
                             card: *card,
@@ -301,53 +360,21 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
         match &pa.action {
             Action::BuildCard { card, payment } => {
                 apply_payment(state, pa.player, payment);
-                let (name, effects, color) = {
-                    let def = state.card_def(*card);
-                    (def.name, def.effects.clone(), def.color)
-                };
-                let mut deferred = Vec::new();
-                for eff in &effects {
-                    if let Some(deferred_eff) = apply_immediate(state, pa.player, eff) {
-                        deferred.push(deferred_eff);
-                    }
-                }
-                {
-                    let p = state.player_mut(pa.player);
-                    p.built_cards.insert(*card);
-                    p.built_names.push(name);
-                }
-                // Babel expansion: Great Project participation.
-                try_great_project_participate(state, pa.player, color);
-                // Armada expansion: advance the matching fleet when building a
-                // Red/Yellow/Blue/Green card (simplified — no naval
-                // construction cost payment for now).
-                if state.config.expansions.armada {
-                    let fleet_idx = match color {
-                        crate::types::CardColor::Red => Some(0),
-                        crate::types::CardColor::Yellow => Some(1),
-                        crate::types::CardColor::Blue => Some(2),
-                        crate::types::CardColor::Green => Some(3),
-                        _ => None,
-                    };
-                    if let Some(idx) = fleet_idx {
-                        let p = state.player_mut(pa.player);
-                        if p.fleet_positions[idx] < 6 {
-                            p.fleet_positions[idx] += 1;
-                        }
-                    }
-                }
+                let deferred = build_card(state, pa.player, *card);
                 if !deferred.is_empty() {
                     deferred_coins.push((pa.player, deferred));
                 }
             }
             Action::BuildWonder { stage, payment, .. } => {
                 apply_payment(state, pa.player, payment);
-                let stage_effects = {
-                    let w = state.wonder_def(state.player(pa.player).wonder);
-                    w.stage(*stage as usize).unwrap().effects.clone()
-                };
+                let wonders = std::sync::Arc::clone(&state.wonders);
+                let stage_effects = &wonders
+                    .get(state.player(pa.player).wonder)
+                    .stage(*stage as usize)
+                    .unwrap()
+                    .effects;
                 let mut deferred = Vec::new();
-                for eff in &stage_effects {
+                for eff in stage_effects {
                     if let Some(deferred_eff) = apply_immediate(state, pa.player, eff) {
                         deferred.push(deferred_eff);
                     }
@@ -400,14 +427,142 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
     Ok(())
 }
 
-/// Subtract coins for a paid plan (chain/credit builds cost nothing).
-fn apply_payment(state: &mut GameState, player: PlayerId, plan: &PaymentPlan) {
+/// Resolve the Halikarnassos step: each player owing a discard build takes
+/// one card from the discard pile and builds it for free.
+pub fn resolve_discard_build(state: &mut GameState, joint: &JointAction) -> Result<(), GameError> {
+    check_seats(state, joint, |state, player| {
+        state.player(player).discard_build_pending
+    })?;
+    for pa in joint {
+        let Action::BuildCard { card, payment } = &pa.action else {
+            return Err(GameError::WrongPhase);
+        };
+        if payment.free != FreeReason::Discard {
+            return Err(GameError::InvalidFreeBuild {
+                player: pa.player,
+                card: *card,
+            });
+        }
+        if !state.discarded.contains(card) {
+            return Err(GameError::CardNotInHand {
+                player: pa.player,
+                card: *card,
+            });
+        }
+        if state
+            .player(pa.player)
+            .has_built_name(state.card_def(*card).name)
+        {
+            return Err(GameError::AlreadyBuilt {
+                player: pa.player,
+                card: *card,
+            });
+        }
+    }
+    let mut deferred_coins = Vec::new();
+    for pa in joint {
+        let card = pa.action.card();
+        // Only one Halikarnassos is ever in play, so two players never race
+        // for the same discarded copy.
+        let pos = state.discarded.iter().position(|&c| c == card);
+        let pos = pos.expect("validated: card is in the discard pile");
+        state.discarded.remove(pos);
+        state.player_mut(pa.player).discard_build_pending = false;
+        deferred_coins.push((pa.player, build_card(state, pa.player, card)));
+    }
+    for (player, effects) in deferred_coins {
+        for eff in &effects {
+            apply_deferred(state, player, eff);
+        }
+    }
+    Ok(())
+}
+
+/// Check that `joint` holds one action for every seat where `must_act` holds
+/// and none for any other seat.
+fn check_seats(
+    state: &GameState,
+    joint: &JointAction,
+    must_act: impl Fn(&GameState, PlayerId) -> bool,
+) -> Result<(), GameError> {
+    let mut acted = [false; 8];
+    for pa in joint {
+        let seat = pa.player as usize;
+        if seat >= state.num_players() || !must_act(state, pa.player) {
+            return Err(GameError::IllegalAction { player: pa.player });
+        }
+        if acted[seat] {
+            return Err(GameError::DuplicateAction { player: pa.player });
+        }
+        acted[seat] = true;
+    }
+    for player in 0..state.num_players() as PlayerId {
+        if !acted[player as usize] && must_act(state, player) {
+            return Err(GameError::MissingAction { player });
+        }
+    }
+    Ok(())
+}
+
+/// Put `card` into `player`'s city and apply its immediate effects. Returns
+/// the effects deferred to the coin phase.
+fn build_card(
+    state: &mut GameState,
+    player: PlayerId,
+    card: CardId,
+) -> Vec<crate::effects::Effect> {
+    // Borrow the definition from a registry handle so effects can mutate the
+    // state without cloning them.
+    let cards = std::sync::Arc::clone(&state.cards);
+    let def = cards.get(card);
+    let mut deferred = Vec::new();
+    for eff in &def.effects {
+        if let Some(deferred_eff) = apply_immediate(state, player, eff) {
+            deferred.push(deferred_eff);
+        }
+    }
+    let p = state.player_mut(player);
+    p.built_cards.insert(card);
+    p.built_names.push(def.name);
+    p.built_card_this_age = true;
+    // Babel expansion: Great Project participation.
+    try_great_project_participate(state, player, def.color);
+    // Armada expansion: advance the matching fleet when building a
+    // Red/Yellow/Blue/Green card (simplified — no naval construction cost
+    // payment for now).
+    if state.config.expansions.armada {
+        let fleet_idx = match def.color {
+            crate::types::CardColor::Red => Some(0),
+            crate::types::CardColor::Yellow => Some(1),
+            crate::types::CardColor::Blue => Some(2),
+            crate::types::CardColor::Green => Some(3),
+            _ => None,
+        };
+        if let Some(idx) = fleet_idx {
+            let p = state.player_mut(player);
+            if p.fleet_positions[idx] < 6 {
+                p.fleet_positions[idx] += 1;
+            }
+        }
+    }
+    deferred
+}
+
+/// Subtract coins for a paid plan (free builds cost nothing).
+/// Purchase coins go to the respective neighbours; the card/wonder coin cost
+/// goes to the bank.
+pub(crate) fn apply_payment(state: &mut GameState, player: PlayerId, plan: &PaymentPlan) {
     if plan.free == FreeReason::Paid {
-        let p = state.player_mut(player);
-        p.coins = p.coins.saturating_sub(plan.coins);
-    } else if plan.free == FreeReason::Credit {
-        let p = state.player_mut(player);
-        p.free_build_credits = p.free_build_credits.saturating_sub(1);
+        let left = state.left(player);
+        let right = state.right(player);
+        state.player_mut(player).coins = state.player(player).coins.saturating_sub(plan.coins);
+        if plan.coins_left > 0 {
+            state.player_mut(left).coins = state.player(left).coins.saturating_add(plan.coins_left);
+        }
+        if plan.coins_right > 0 {
+            state.player_mut(right).coins =
+                state.player(right).coins.saturating_add(plan.coins_right);
+        }
     }
 }
 
@@ -501,16 +656,16 @@ fn try_edifice_participate(state: &mut GameState, player: PlayerId) {
 
     // If all pawns taken, the edifice is constructed — grant rewards to all
     // participants immediately.
-    if state.edifice_pawns_remaining[age_idx] == 0 {
-        if let Some(edifice_id) = state.edifice_cards[age_idx] {
-            let reward = state.edifice.get(edifice_id).reward.clone();
-            for p in 0..state.num_players() {
-                let pid = p as PlayerId;
-                let pawns = state.player(pid).edifice_pawns;
-                for _ in 0..pawns {
-                    for eff in &reward {
-                        apply_immediate(state, pid, eff);
-                    }
+    if state.edifice_pawns_remaining[age_idx] == 0
+        && let Some(edifice_id) = state.edifice_cards[age_idx]
+    {
+        let reward = state.edifice.get(edifice_id).reward.clone();
+        for p in 0..state.num_players() {
+            let pid = p as PlayerId;
+            let pawns = state.player(pid).edifice_pawns;
+            for _ in 0..pawns {
+                for eff in &reward {
+                    apply_immediate(state, pid, eff);
                 }
             }
         }

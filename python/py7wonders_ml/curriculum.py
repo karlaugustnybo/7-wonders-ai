@@ -244,6 +244,9 @@ def train_curriculum(
 
 
 def main():
+    from .resources import apply_limits
+
+    apply_limits()  # 2 cores, 4 GB: see AGENTS.md
     parser = argparse.ArgumentParser(description="7 Wonders expansion curriculum training")
     parser.add_argument("--players", type=int, default=7)
     parser.add_argument("--games-per-stage", type=int, default=32)

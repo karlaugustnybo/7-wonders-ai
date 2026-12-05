@@ -3,6 +3,13 @@
 This document catalogs all rules sources used for implementing 7 Wonders and its
 expansions. Saved here for future iterations.
 
+> **Canon:** the official Repos Production rulebooks in
+> [`docs/rules/official/`](rules/official/README.md) take precedence: Second Edition
+> for the base game and Leaders, Cities, Armada and Edifice, and First Edition
+> for Babel. The third-party summaries below (`ubg-*`, `fandom-*`, `meoples-*`,
+> `vpcincy-*`, `bgg-*`) mostly describe **First Edition**. Use them for
+> orientation only, never for card or Wonder data.
+
 ---
 
 ## Base Game

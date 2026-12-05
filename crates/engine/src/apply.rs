@@ -4,7 +4,7 @@
 //! resolution (spec section 19):
 //!
 //! 1. **Structural phase** — production, science, shields, discounts, flat VPs,
-//!    pending `PointsPer` effects, free-build credits and wildcards are applied
+//!    pending `PointsPer` effects, Wonder powers and wildcards are applied
 //!    immediately. `CoinsPer` effects are *deferred* (collected), because they
 //!    count other players' cards and must see the full set of cards built this
 //!    turn.
@@ -62,21 +62,33 @@ pub fn apply_immediate(state: &mut GameState, player: PlayerId, effect: &Effect)
             });
             None
         }
-        Effect::PointsPer { .. } => {
+        Effect::PointsPer { .. } | Effect::VictoryPointsIfWonderComplete(_) => {
             p.pending_vp_effects.push(effect.clone());
             None
         }
         Effect::CoinsPer { .. } => Some(effect.clone()),
-        Effect::FreeBuild { .. } => {
-            p.free_build_credits = p.free_build_credits.saturating_add(1);
-            None
-        }
         Effect::WildcardScience => {
             p.science.add_wildcard();
             None
         }
-        Effect::CopyGuild | Effect::FreeBuildAnyPreviousAge => {
-            // Reserved for later expansions / unusual mechanics (spec section 16).
+        Effect::PlayLastCard => {
+            p.can_play_last_card = true;
+            None
+        }
+        Effect::BuildFromDiscard => {
+            p.discard_build_pending = true;
+            None
+        }
+        Effect::FreeFirstCardOfEachColor => {
+            p.free_first_of_color = true;
+            None
+        }
+        Effect::FreeFirstCardOfEachAge => {
+            p.free_first_of_age = true;
+            None
+        }
+        Effect::FreeLastCardOfEachAge => {
+            p.free_last_of_age = true;
             None
         }
 
@@ -153,7 +165,7 @@ pub fn apply_immediate(state: &mut GameState, player: PlayerId, effect: &Effect)
             let max_idx = counts
                 .iter()
                 .enumerate()
-                .max_by_key(|(_, &c)| c)
+                .max_by_key(|&(_, c)| *c)
                 .map(|(i, _)| i)
                 .unwrap_or(0);
             p.science
@@ -195,7 +207,7 @@ pub fn target_seats(state: &GameState, viewer: PlayerId, target: Target) -> Vec<
         Target::Left => vec![state.left(viewer)],
         Target::Right => vec![state.right(viewer)],
         Target::Neighbours => vec![state.left(viewer), state.right(viewer)],
-        Target::AllPlayers => (0..state.num_players() as u8).collect(),
+        Target::SelfAndNeighbours => vec![viewer, state.left(viewer), state.right(viewer)],
     }
 }
 
@@ -296,22 +308,28 @@ fn apply_pirate_tax(state: &mut GameState, player: PlayerId, _effect: &Effect) {
     }
 }
 
-/// Compute the victory points contributed by a `PointsPer` effect at game end.
+/// Compute the victory points contributed by a conditional end-game effect
+/// (`PointsPer` or `VictoryPointsIfWonderComplete`).
 pub fn points_per_value(state: &GameState, player: PlayerId, effect: &Effect) -> i16 {
-    if let Effect::PointsPer {
-        target,
-        category,
-        multiplier,
-    } = effect
-    {
-        let seats = target_seats(state, player, *target);
-        let mut total: i32 = 0;
-        for seat in seats {
-            total += count_category(state, seat, *category) as i32;
+    match effect {
+        Effect::PointsPer {
+            target,
+            category,
+            multiplier,
+        } => {
+            let seats = target_seats(state, player, *target);
+            let mut total: i32 = 0;
+            for seat in seats {
+                total += count_category(state, seat, *category) as i32;
+            }
+            (total * (*multiplier as i32)) as i16
         }
-        (total * (*multiplier as i32)) as i16
-    } else {
-        0
+        Effect::VictoryPointsIfWonderComplete(n)
+            if state.player(player).wonder_stages.is_complete() =>
+        {
+            *n
+        }
+        _ => 0,
     }
 }
 

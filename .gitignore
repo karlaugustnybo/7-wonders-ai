@@ -33,3 +33,10 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# Official rulebooks (copyrighted; fetch with docs/rules/official/fetch.py)
+/docs/rules/official/pdf/
+
+# Retired experiments (archived source, not part of the build)
+/.retired
+/python/checkpoints*/

@@ -124,6 +124,9 @@ def collect_discovery_data(
                 chosen = []
                 for p in range(players):
                     legal = env.legal_actions(player=p)
+                    if not legal:  # seat sits this step out
+                        chosen.append(None)
+                        continue
                     ag = agents[p] if isinstance(agents, (list, tuple)) else agents
                     if hasattr(ag, "choose_action"):
                         idx = ag.choose_action(env, p, explore=False)
@@ -135,6 +138,9 @@ def collect_discovery_data(
                 chosen = []
                 for p in range(players):
                     legal = env.legal_actions(player=p)
+                    if not legal:  # seat sits this step out
+                        chosen.append(None)
+                        continue
                     chosen.append(legal[int(rng.integers(len(legal)))])
 
             env.step(chosen)
@@ -339,6 +345,9 @@ class StrategyDiscovery:
 
 
 def main():
+    from .resources import apply_limits
+
+    apply_limits()  # 2 cores, 4 GB: see AGENTS.md
     parser = argparse.ArgumentParser(description="7 Wonders strategy discovery")
     parser.add_argument("--games", type=int, default=500)
     parser.add_argument("--players", type=int, default=7)

@@ -8,9 +8,10 @@
 use engine::actions::{Action, LeaderRecruitAction};
 use engine::effects::Effect;
 use engine::leaders::LeaderEffect;
+use engine::payment::PaymentPlan;
 use engine::rng::RngState;
 use engine::state::GameState;
-use engine::types::{Age, CardColor, PlayerId};
+use engine::types::{Age, CardColor, CardId, PlayerId};
 
 /// An agent picks one legal action for `player` given the current state.
 pub trait Agent: Send {
@@ -77,7 +78,7 @@ impl Agent for RandomAgent {
 // ---- Value estimation helpers (shared by greedy / heuristic) -------------
 
 /// Estimated immediate victory-point value of building `card` for `player`.
-fn card_value(state: &GameState, player: PlayerId, card: engine::types::CardId) -> f32 {
+fn card_value(state: &GameState, player: PlayerId, card: CardId) -> f32 {
     let p = state.player(player);
     let def = state.card_def(card);
     let mut v = 0.0f32;
@@ -131,7 +132,11 @@ fn wonder_stage_value(state: &GameState, player: PlayerId) -> f32 {
                 Effect::VictoryPoints(n) => v += *n as f32,
                 Effect::Coins(n) => v += *n as f32 / 3.0,
                 Effect::Military(n) => v += *n as f32 * 0.8,
-                Effect::FreeBuild { .. } => v += 3.0,
+                Effect::BuildFromDiscard
+                | Effect::PlayLastCard
+                | Effect::FreeFirstCardOfEachColor
+                | Effect::FreeFirstCardOfEachAge
+                | Effect::FreeLastCardOfEachAge => v += 3.0,
                 Effect::Produce(_) | Effect::ProduceChoice(_) => v += 1.0,
                 Effect::WildcardScience => v += 4.0,
                 _ => {}
@@ -145,19 +150,11 @@ fn wonder_stage_value(state: &GameState, player: PlayerId) -> f32 {
 fn action_value(state: &GameState, player: PlayerId, action: &Action) -> f32 {
     match action {
         Action::BuildCard { card, payment, .. } => {
-            let mut v = card_value(state, player, *card);
             // Discount the value by coins spent (opportunity cost).
-            if !payment.is_free() {
-                v -= payment.coins as f32 / 3.0;
-            }
-            v
+            net_of_payment(card_value(state, player, *card), payment)
         }
         Action::BuildWonder { payment, .. } => {
-            let mut v = wonder_stage_value(state, player);
-            if !payment.is_free() {
-                v -= payment.coins as f32 / 3.0;
-            }
-            v
+            net_of_payment(wonder_stage_value(state, player), payment)
         }
         Action::Discard { .. } => 1.0, // 3 coins ~ 1 VP
         Action::BuildBabelTile { .. } => {
@@ -278,79 +275,115 @@ pub struct HeuristicAgent;
 impl HeuristicAgent {
     fn value(&self, state: &GameState, player: PlayerId, action: &Action) -> f32 {
         let base = action_value(state, player, action);
-        let age = state.age;
-        let p = state.player(player);
-        let mut bonus = 0.0f32;
-
-        match action {
-            Action::BuildCard { card, .. } => {
-                let def = state.card_def(*card);
-                // Resource foundation is valuable early.
-                match def.color {
-                    CardColor::Brown | CardColor::Grey => {
-                        bonus += match age {
-                            Age::I => 1.8,
-                            Age::II => 0.6,
-                            Age::III => -0.3,
-                        };
-                    }
-                    CardColor::Green => {
-                        // Science synergy: commit once symbols accumulate.
-                        let total: u8 = p.science.counts.iter().sum();
-                        if total >= 1 {
-                            bonus += 2.0 + total as f32 * 0.5;
-                        } else {
-                            bonus += 0.5;
-                        }
-                    }
-                    CardColor::Red => {
-                        let left = state.player(state.left(player)).military_strength;
-                        let right = state.player(state.right(player)).military_strength;
-                        let max_neighbor = left.max(right);
-                        if p.military_strength < max_neighbor {
-                            bonus += 1.6; // catch up
-                        } else {
-                            bonus += 0.3;
-                        }
-                    }
-                    CardColor::Yellow => {
-                        bonus += match age {
-                            Age::I => 1.2, // trading posts / economy
-                            _ => 0.5,
-                        };
-                    }
-                    CardColor::Blue | CardColor::Purple => {
-                        bonus += match age {
-                            Age::III => 0.8,
-                            _ => 0.2,
-                        };
-                    }
-                    _ => {}
-                }
-            }
-            Action::BuildWonder { payment, .. } => {
-                // Wonder stages are valuable if affordable.
-                if payment.is_free() || payment.coins <= p.coins {
-                    bonus += 0.7;
-                }
-            }
-            Action::Discard { .. } => {
-                // Only discard if nothing better; small bonus to keep coins flowing.
-                bonus += 0.1;
-            }
-            Action::BuildBabelTile { .. } => {
-                // Building a Babel tile is valuable — end-game VP + rule modification.
-                bonus += 1.5;
-            }
-        }
+        let bonus = match action {
+            Action::BuildCard { card, .. } => card_bonus(state, player, *card),
+            Action::BuildWonder { payment, .. } => wonder_bonus(state, player, payment),
+            // Only discard if nothing better; small bonus to keep coins flowing.
+            Action::Discard { .. } => 0.1,
+            // Building a Babel tile is valuable — end-game VP + rule modification.
+            Action::BuildBabelTile { .. } => 1.5,
+        };
         base + bonus
     }
 }
 
+/// Heuristic bonus for building `card`, on top of its [`card_value`].
+fn card_bonus(state: &GameState, player: PlayerId, card: CardId) -> f32 {
+    let age = state.age;
+    let p = state.player(player);
+    // Resource foundation is valuable early.
+    match state.card_def(card).color {
+        CardColor::Brown | CardColor::Grey => match age {
+            Age::I => 1.8,
+            Age::II => 0.6,
+            Age::III => -0.3,
+        },
+        CardColor::Green => {
+            // Science synergy: commit once symbols accumulate.
+            let total: u8 = p.science.counts.iter().sum();
+            if total >= 1 {
+                2.0 + total as f32 * 0.5
+            } else {
+                0.5
+            }
+        }
+        CardColor::Red => {
+            let left = state.player(state.left(player)).military_strength;
+            let right = state.player(state.right(player)).military_strength;
+            if p.military_strength < left.max(right) {
+                1.6 // catch up
+            } else {
+                0.3
+            }
+        }
+        CardColor::Yellow => match age {
+            Age::I => 1.2, // trading posts / economy
+            _ => 0.5,
+        },
+        CardColor::Blue | CardColor::Purple => match age {
+            Age::III => 0.8,
+            _ => 0.2,
+        },
+        _ => 0.0,
+    }
+}
+
+/// Heuristic bonus for a wonder stage: valuable if affordable.
+fn wonder_bonus(state: &GameState, player: PlayerId, payment: &PaymentPlan) -> f32 {
+    if payment.is_free() || payment.coins <= state.player(player).coins {
+        0.7
+    } else {
+        0.0
+    }
+}
+
+/// `value - coins / 3` for a paid action, the same arithmetic as
+/// [`action_value`].
+fn net_of_payment(value: f32, payment: &PaymentPlan) -> f32 {
+    if payment.is_free() {
+        value
+    } else {
+        value - payment.coins as f32 / 3.0
+    }
+}
+
 impl Agent for HeuristicAgent {
+    /// Same choice as maximizing [`HeuristicAgent::value`], but payment
+    /// variants share everything except the coin term, and `legal_actions`
+    /// lists a card's variants together, so each card and the wonder stage
+    /// are valued once.
     fn choose(&mut self, state: &GameState, player: PlayerId, legal: &[Action]) -> Action {
-        let me = self;
-        pick_best(state, player, legal, |a| me.value(state, player, a))
+        let mut card_memo: Option<(CardId, f32, f32)> = None;
+        let mut stage_value = None;
+        let mut best = 0;
+        let mut best_v = f32::NEG_INFINITY;
+        for (i, a) in legal.iter().enumerate() {
+            let v = match a {
+                Action::BuildCard { card, payment, .. } => {
+                    let (value, bonus) = match card_memo {
+                        Some((c, value, bonus)) if c == *card => (value, bonus),
+                        _ => {
+                            let value = card_value(state, player, *card);
+                            let bonus = card_bonus(state, player, *card);
+                            card_memo = Some((*card, value, bonus));
+                            (value, bonus)
+                        }
+                    };
+                    net_of_payment(value, payment) + bonus
+                }
+                Action::BuildWonder { payment, .. } => {
+                    let value =
+                        *stage_value.get_or_insert_with(|| wonder_stage_value(state, player));
+                    net_of_payment(value, payment) + wonder_bonus(state, player, payment)
+                }
+                _ => self.value(state, player, a),
+            };
+            if v > best_v {
+                best_v = v;
+                best = i;
+            }
+        }
+        legal[best].clone()
     }
     fn name(&self) -> &'static str {
         "heuristic"
@@ -402,16 +435,16 @@ fn pick_best(
     legal: &[Action],
     value: impl Fn(&Action) -> f32,
 ) -> Action {
-    let mut best = legal[0].clone();
+    let mut best = 0;
     let mut best_v = f32::NEG_INFINITY;
-    for a in legal {
+    for (i, a) in legal.iter().enumerate() {
         let v = value(a);
         if v > best_v {
             best_v = v;
-            best = a.clone();
+            best = i;
         }
     }
-    best
+    legal[best].clone()
 }
 
 /// Convenience: build a boxed default agent by name.

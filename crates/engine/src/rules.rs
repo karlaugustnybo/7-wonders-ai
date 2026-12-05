@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use crate::actions::{
-    resolve_actions, Action, JointAction, LeaderJointAction, PlayerAction, DISCARD_COIN_REWARD,
+    Action, DISCARD_COIN_REWARD, JointAction, LeaderJointAction, PlayerAction, has_discard_build,
+    resolve_actions, resolve_discard_build,
 };
 use crate::apply::apply_leader_effect;
 use crate::babel::{BabelTileRegistry, GreatProjectRegistry};
@@ -20,9 +21,9 @@ use crate::edifice::EdificeRegistry;
 use crate::error::GameError;
 use crate::leaders::LeaderRegistry;
 use crate::military::resolve_conflict;
-use crate::state::{GameConfig, GamePhase, GameState, PlayerState};
+use crate::state::{GameConfig, GamePhase, GameState, PlayerState, WonderSidePolicy};
 use crate::types::{Age, CardColor, CardId, Direction, LeaderId, PlayerId, Seed, WonderId};
-use crate::wonders::WonderRegistry;
+use crate::wonders::{WonderRegistry, WonderSide};
 
 /// Turns per age in the base game (each player starts with 7 cards and plays
 /// one per turn; the 7th is discarded).
@@ -71,11 +72,7 @@ pub fn setup_with_leaders(
     // Assign wonders (forced or random subset).
     let wonder_ids: Vec<WonderId> = match &config.forced_wonders {
         Some(w) => w.clone(),
-        None => {
-            let mut all: Vec<WonderId> = (0..wonders.count() as u8).map(WonderId).collect();
-            rng.shuffle(&mut all);
-            all.into_iter().take(n).collect()
-        }
+        None => deal_wonders(&wonders, &config, &mut rng),
     };
     if wonder_ids.len() != n {
         return Err(GameError::Setup(format!(
@@ -87,8 +84,15 @@ pub fn setup_with_leaders(
 
     let mut players = Vec::with_capacity(n);
     for wid in &wonder_ids {
-        let stages = wonders.get(*wid).num_stages() as u8;
-        players.push(PlayerState::new(*wid, stages, config.starting_coins));
+        let Some(def) = wonders.try_get(*wid) else {
+            return Err(GameError::Setup(format!("unknown wonder id {}", wid.0)));
+        };
+        let mut player = PlayerState::new(*wid, def.num_stages() as u8, config.starting_coins);
+        // The resource printed on the board is produced from the start.
+        if let Some(resource) = def.base_resource {
+            player.production.add_fixed(resource, 1);
+        }
+        players.push(player);
     }
 
     let mut state = GameState {
@@ -98,8 +102,10 @@ pub fn setup_with_leaders(
         phase: GamePhase::Setup,
         players,
         hands: vec![Vec::new(); n],
-        discarded: Vec::new(),
-        last_age_unclaimed: Vec::new(),
+        // Sized for a whole game so turns do not reallocate: at most every
+        // card is discarded, and one card per seat is left over each age.
+        discarded: Vec::with_capacity(n * 7 * 3),
+        last_age_unclaimed: Vec::with_capacity(n * 3),
         rng,
         cards,
         wonders,
@@ -157,6 +163,41 @@ pub fn setup_with_leaders(
         };
     }
     Ok(state)
+}
+
+/// Deal one distinct Wonder board per seat from the boards of the enabled
+/// modules, then pick each board's side by `config.wonder_sides`.
+fn deal_wonders(
+    wonders: &WonderRegistry,
+    config: &GameConfig,
+    rng: &mut crate::rng::RngState,
+) -> Vec<WonderId> {
+    // Every board has a Day side, so Day ids enumerate the boards.
+    let mut boards: Vec<WonderId> = wonders
+        .all()
+        .iter()
+        .filter(|d| {
+            !d.name.is_empty()
+                && d.side == WonderSide::Day
+                && is_expansion_enabled(d.expansion, &config.expansions)
+        })
+        .map(|d| d.id)
+        .collect();
+    rng.shuffle(&mut boards);
+    boards.truncate(config.players as usize);
+    for id in boards.iter_mut() {
+        let night = match config.wonder_sides {
+            WonderSidePolicy::Day => false,
+            WonderSidePolicy::Night => true,
+            WonderSidePolicy::Random => rng.range(2) == 1,
+        };
+        if night {
+            let name = wonders.get(*id).name;
+            // Boards without a transcribed Night side stay on Day.
+            *id = wonders.find(name, WonderSide::Night).unwrap_or(*id);
+        }
+    }
+    boards
 }
 
 /// Draft leader cards: deal 4 per player, then simulate the pick-one-pass
@@ -255,8 +296,9 @@ fn cards_per_player(config: &GameConfig) -> usize {
     }
 }
 
-/// Turns per age: base game = 6, Cities expansion = 7.
-fn turns_for_age(config: &GameConfig) -> u8 {
+/// Turns per age: base game = 6, Cities expansion = 7. Babylon (Night)
+/// adds one more turn for its owner (see [`advance`]).
+pub(crate) fn turns_for_age(config: &GameConfig) -> u8 {
     if config.expansions.cities || config.expansions.armada {
         7
     } else {
@@ -309,9 +351,21 @@ fn great_project_debt_penalty(age: Age) -> i16 {
 fn deal_age(state: &mut GameState, age: Age) {
     let n = state.num_players();
     let cpp = cards_per_player(&state.config);
-    let mut deck = state.cards.age_deck(age, n as u8);
-    // Filter out expansion cards when the expansion is not enabled.
-    deck.retain(|&id| is_expansion_enabled(state.card_def(id).expansion, &state.config.expansions));
+    // The age's copies for this player count, minus disabled expansions.
+    let mut deck = Vec::with_capacity(cpp * n + 2 * n);
+    for def in state.cards.all() {
+        if def.name.is_empty()
+            || def.age != age
+            || !is_expansion_enabled(def.expansion, &state.config.expansions)
+        {
+            continue;
+        }
+        for &marker in def.copies {
+            if marker as usize <= n {
+                deck.push(def.id);
+            }
+        }
+    }
 
     // Cities: randomly select exactly N black cards (one per player).
     if state.config.expansions.cities {
@@ -339,6 +393,19 @@ fn deal_age(state: &mut GameState, age: Age) {
         deck.extend(armada);
     }
 
+    // Age III: N + 2 guilds drawn at random from the enabled modules' guilds.
+    if age == Age::III {
+        let mut guilds: Vec<CardId> = deck
+            .iter()
+            .filter(|&&id| state.card_def(id).color == CardColor::Purple)
+            .copied()
+            .collect();
+        deck.retain(|&id| state.card_def(id).color != CardColor::Purple);
+        state.rng.shuffle(&mut guilds);
+        guilds.truncate(n + 2);
+        deck.extend(guilds);
+    }
+
     state.rng.shuffle(&mut deck);
     debug_assert!(
         deck.len() >= cpp * n,
@@ -349,16 +416,16 @@ fn deal_age(state: &mut GameState, age: Age) {
         n,
         cpp * n
     );
-    state.hands = vec![Vec::with_capacity(cpp); n];
-    let mut idx = 0;
-    for _ in 0..cpp {
-        for p in 0..n {
-            state.hands[p].push(deck[idx]);
-            idx += 1;
-        }
+    state.hands.resize_with(n, Vec::new);
+    for (p, hand) in state.hands.iter_mut().enumerate() {
+        hand.clear();
+        hand.extend(deck.iter().skip(p).step_by(n).take(cpp));
     }
     state.age = age;
     state.turn = 1;
+    for p in state.players.iter_mut() {
+        p.built_card_this_age = false;
+    }
 }
 
 /// Whether a card whose `expansion` field is `exp` should be included given
@@ -378,67 +445,103 @@ fn is_expansion_enabled(exp: &str, set: &crate::types::ExpansionSet) -> bool {
 
 /// Rotate hands in the current age's passing direction.
 fn rotate_hands(state: &mut GameState) {
-    let n = state.num_players();
-    let dir = state.age.pass_direction();
-    let mut old = std::mem::take(&mut state.hands);
-    let mut new: Vec<Vec<CardId>> = vec![Vec::new(); n];
-    for i in 0..n {
-        let target = match dir {
-            Direction::Left => (i + 1) % n,
-            Direction::Right => (i + n - 1) % n,
-        };
-        new[target] = std::mem::take(&mut old[i]);
+    // Passing left moves hand i to seat i + 1.
+    match state.age.pass_direction() {
+        Direction::Left => state.hands.rotate_right(1),
+        Direction::Right => state.hands.rotate_left(1),
     }
-    state.hands = new;
 }
 
-/// Drive one drafting turn: resolve the joint action, rotate hands, advance
-/// the turn/age, resolve military at age end, and end the game after Age III.
+/// Drive one step of an Age: a drafting turn or a Halikarnassos discard
+/// build. Resolves the joint action, then advances the turn / age / military
+/// / end-of-game bookkeeping.
+///
+/// A seat with no legal actions sits the step out and must not appear in
+/// `joint`; every other seat acts exactly once.
 ///
 /// Returns `true` when the game has ended (phase == `GameOver`).
 pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameError> {
-    let (age, turn) = match state.phase {
-        GamePhase::Drafting { age, turn } => (age, turn),
-        GamePhase::GameOver => return Err(GameError::GameOver),
-        _ => return Err(GameError::WrongPhase),
-    };
+    match state.phase {
+        GamePhase::Drafting { age, turn } => {
+            resolve_actions(state, joint)?;
 
-    resolve_actions(state, joint)?;
+            // Babel expansion: reset per-turn Great Project participation flags.
+            if state.config.expansions.babel {
+                for p in 0..state.num_players() {
+                    state.players[p].great_project_participated = false;
+                }
+                // Apply active Babel tile rule modifications.
+                apply_babel_tiles(state);
+            }
 
-    // Babel expansion: reset per-turn Great Project participation flags.
-    if state.config.expansions.babel {
+            rotate_hands(state);
+            end_turn(state, age, turn)
+        }
+        GamePhase::DiscardBuild { age, turn } => {
+            resolve_discard_build(state, joint)?;
+            next_turn_or_age_end(state, age, turn)
+        }
+        GamePhase::GameOver => Err(GameError::GameOver),
+        _ => Err(GameError::WrongPhase),
+    }
+}
+
+/// Bookkeeping after a drafting turn resolves and hands rotate.
+fn end_turn(state: &mut GameState, age: Age, turn: u8) -> Result<bool, GameError> {
+    if turn == turns_for_age(&state.config) {
+        // Age end: everyone discards the card they were passed, except a
+        // Babylon (Night) owner, who plays it in an extra turn.
         for p in 0..state.num_players() {
-            state.players[p].great_project_participated = false;
+            if state.players[p].can_play_last_card {
+                continue;
+            }
+            if let Some(card) = state.hands[p].pop() {
+                state.discarded.push(card);
+                state.last_age_unclaimed.push(card);
+            }
+            debug_assert!(state.hands[p].is_empty());
         }
     }
 
-    // Babel expansion: apply active Babel tile rule modifications.
-    if state.config.expansions.babel {
-        apply_babel_tiles(state);
+    // Halikarnassos: a stage built this turn owes a build from the discard
+    // pile. With nothing buildable there, the power is lost.
+    let mut discard_build = false;
+    for p in 0..state.num_players() as PlayerId {
+        if !state.player(p).discard_build_pending {
+            continue;
+        }
+        if has_discard_build(state, p) {
+            discard_build = true;
+        } else {
+            state.player_mut(p).discard_build_pending = false;
+        }
     }
+    if discard_build {
+        state.phase = GamePhase::DiscardBuild { age, turn };
+        return Ok(false);
+    }
+    next_turn_or_age_end(state, age, turn)
+}
 
-    rotate_hands(state);
-
-    let next_turn = turn + 1;
-    let max_turns = turns_for_age(&state.config);
-    if next_turn <= max_turns {
-        state.turn = next_turn;
+/// Move to the next drafting turn, Babylon's extra turn, or the Age end.
+fn next_turn_or_age_end(state: &mut GameState, age: Age, turn: u8) -> Result<bool, GameError> {
+    let last_turn = turns_for_age(&state.config);
+    let extra_turn = turn == last_turn && state.hands.iter().any(|h| !h.is_empty());
+    if turn < last_turn || extra_turn {
+        state.turn = turn + 1;
         state.phase = GamePhase::Drafting {
             age,
-            turn: next_turn,
+            turn: turn + 1,
         };
         return Ok(false);
     }
+    debug_assert!(state.hands.iter().all(|h| h.is_empty()));
+    end_age(state, age)
+}
 
-    // Age end: discard the single remaining card in each hand.
-    for p in 0..state.num_players() {
-        if let Some(card) = state.hands[p].pop() {
-            state.discarded.push(card);
-            state.last_age_unclaimed.push(card);
-        }
-        state.hands[p].clear();
-    }
-
+/// Resolve the end of `age`: expansion projects, conflicts, then deal the
+/// next Age or end the game.
+fn end_age(state: &mut GameState, age: Age) -> Result<bool, GameError> {
     // Edifice expansion: resolve edifice before military conflict.
     if state.config.expansions.edifice {
         resolve_edifice(state, age);
@@ -730,9 +833,8 @@ fn resolve_leader_recruitment(
             crate::actions::LeaderRecruitAction::BuildWonderWithLeader {
                 stage, payment, ..
             } => {
-                // Pay for the wonder stage.
-                let p = state.player_mut(pa.player);
-                p.coins = p.coins.saturating_sub(payment.coins);
+                // Pay for the wonder stage (purchase coins go to neighbours).
+                crate::actions::apply_payment(state, pa.player, payment);
                 // Apply wonder stage effects.
                 let stage_effects = state
                     .wonder_def(state.player(pa.player).wonder)

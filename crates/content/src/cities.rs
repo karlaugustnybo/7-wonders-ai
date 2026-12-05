@@ -397,6 +397,7 @@ pub fn cities_cards() -> Vec<RawCard> {
 // ──────────────────────────────────────────────────────────────────────────
 
 use crate::base::RawWonder;
+use engine::wonders::WonderSide;
 
 static PETRA_A: &[(Cost, &[Effect])] = &[
     (FREE_COST, &[E_VP3]),
@@ -428,11 +429,15 @@ pub fn cities_wonders() -> Vec<RawWonder> {
     vec![
         RawWonder {
             name: "Petra",
+            side: WonderSide::Day,
+            expansion: "cities",
             stages: PETRA_A,
             base_resource: None,
         },
         RawWonder {
             name: "Byzantium",
+            side: WonderSide::Day,
+            expansion: "cities",
             stages: BYZANTIUM_A,
             base_resource: None,
         },

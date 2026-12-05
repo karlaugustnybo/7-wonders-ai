@@ -70,14 +70,17 @@ def evaluate_neural_vs_baseline(
         players: Number of players per game.
         num_games: Number of evaluation games.
         seed: Base RNG seed.
-        neural_seats: Number of seats using the neural agent (default: 1).
-            The rest use the baseline agent. None = all neural.
+        neural_seats: ``players`` or None seats the network everywhere (the
+            baseline is then unused); any other value seats one network,
+            rotating with the deal, against the baseline.
         leaders, cities, armada, edifice, babel: expansion flags forwarded to
             the environment when enabled.
 
     Returns:
         Dict with win_rate, avg_rank, avg_score for the neural agent.
     """
+    if baseline not in ("random", "greedy", "heuristic"):
+        raise ValueError(f"unknown baseline {baseline!r}")
     device = device or torch.device("cpu")
     if neural_seats is None:
         neural_seats = players
@@ -120,11 +123,14 @@ def evaluate_neural_vs_baseline(
             chosen = []
             for p in range(players):
                 legal = env.legal_actions(player=p)
+                if not legal:  # seat sits this step out
+                    chosen.append(None)
+                    continue
                 if p == neural_seat or neural_seats == players:
                     idx = agent.choose_action(env, p, explore=False)
                     chosen.append(legal[idx])
                 else:
-                    idx = int(rng.integers(len(legal)))
+                    idx = env.builtin_action_index(baseline, p, int(rng.integers(2**63)))
                     chosen.append(legal[idx])
             env.step(chosen)
 

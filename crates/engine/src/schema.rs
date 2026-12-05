@@ -33,7 +33,7 @@
 //! An alternative `score` reward uses the raw final score.
 
 use crate::actions::{Action, LeaderRecruitAction};
-use crate::observation::{observation, PublicPlayerView};
+use crate::observation::{PublicPlayerView, observation};
 use crate::payment::FreeReason;
 use crate::state::GameState;
 use crate::types::{Age, CardColor, ExpansionSet, PlayerId, ScienceSymbol};
@@ -318,7 +318,7 @@ pub fn action_tensor_v1(action: &Action, state: &GameState) -> Vec<f32> {
             out.push(1.0);
             encode_card_info(&mut out, *card, state);
             out.push(0.0); // stage
-                           // No payment for discard.
+            // No payment for discard.
             out.extend(std::iter::repeat_n(0.0, 18));
         }
         Action::BuildBabelTile { card, .. } => {
@@ -463,7 +463,8 @@ fn encode_payment(out: &mut Vec<f32>, payment: &crate::payment::PaymentPlan) {
             out.push(1.0);
             out.push(0.0);
         }
-        FreeReason::Credit => {
+        // Both are free by a Wonder power; one slot keeps the width stable.
+        FreeReason::Wonder | FreeReason::Discard => {
             out.push(0.0);
             out.push(0.0);
             out.push(1.0);
@@ -543,6 +544,8 @@ mod tests {
             wreg.register(WonderDefinition {
                 id: WonderId(i),
                 name: "w",
+                side: crate::wonders::WonderSide::Day,
+                expansion: "",
                 stages: vec![
                     WonderStage {
                         cost: Cost::free(),

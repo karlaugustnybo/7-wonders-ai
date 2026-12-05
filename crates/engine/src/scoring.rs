@@ -5,7 +5,8 @@
 //! - civilian VPs (blue cards, flat wonder VPs, flat VP effects),
 //! - military tokens (accumulated across the three conflicts),
 //! - treasury: 1 VP per 3 coins,
-//! - science: sum of squares of symbol counts (wildcards assigned optimally),
+//! - science: sum of squares of symbol counts plus 7 per complete set
+//!   (wildcards assigned optimally),
 //! - commercial/guild conditional VPs (`PointsPer` effects, scored against the
 //!   final table state).
 //!
@@ -86,7 +87,11 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
     let guild = 0i16;
     for eff in &p.pending_vp_effects {
         let v = points_per_value(state, player, eff);
-        if let crate::effects::Effect::PointsPer { .. } = eff {
+        if matches!(
+            eff,
+            crate::effects::Effect::PointsPer { .. }
+                | crate::effects::Effect::VictoryPointsIfWonderComplete(_)
+        ) {
             commercial += v;
         }
     }
@@ -169,13 +174,11 @@ fn mask_science_bonus(state: &GameState, player: PlayerId, masks: u8) -> i16 {
         let mut best_gain = 0i16;
         for &sym in &available {
             let sym_idx = sym.index();
-            let before = counts[0] as i32 * counts[0] as i32
-                + counts[1] as i32 * counts[1] as i32
-                + counts[2] as i32 * counts[2] as i32;
+            let before =
+                crate::science::raw_score(counts[0] as i32, counts[1] as i32, counts[2] as i32);
             counts[sym_idx] += 1;
-            let after = counts[0] as i32 * counts[0] as i32
-                + counts[1] as i32 * counts[1] as i32
-                + counts[2] as i32 * counts[2] as i32;
+            let after =
+                crate::science::raw_score(counts[0] as i32, counts[1] as i32, counts[2] as i32);
             counts[sym_idx] -= 1;
             let gain = (after - before) as i16;
             if gain > best_gain {
