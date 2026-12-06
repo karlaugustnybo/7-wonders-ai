@@ -122,6 +122,38 @@ def _(HF_REPO, REPO, REPO_URL, build_button, mo, ref, subprocess, sys):
 
 @app.cell
 def _(mo):
+    worker_button = mo.ui.run_button(label="Start queue worker")
+    worker_button
+    return (worker_button,)
+
+
+@app.cell
+def _(HF_REPO, REPO, RUNS, built, mo, os, subprocess, sys, worker_button):
+    # The worker starts and stops runs listed in queue.txt in the HF repo, so an
+    # agent can drive experiments from its own machine without this browser.
+    mo.stop(not worker_button.value, mo.md(f"Built `{built}`. Press **Start queue worker** to run `{HF_REPO}/queue.txt`."))
+    worker_pid_file = RUNS / "worker.pid"
+    if trainer_pid(worker_pid_file) is not None:
+        worker_note = f"The queue worker is already running (pid {worker_pid_file.read_text()})."
+    elif not os.environ.get("HF_TOKEN"):
+        worker_note = "Add `HF_TOKEN` in the Secrets panel first."
+    else:
+        RUNS.mkdir(parents=True, exist_ok=True)
+        worker = subprocess.Popen(
+            [sys.executable, "-m", "py7wonders_ml.molab_queue", "--repo", HF_REPO],
+            cwd=REPO / "python",
+            stdout=open(RUNS / "worker.out", "w"),  # noqa: SIM115 - owned by the worker for its lifetime
+            stderr=subprocess.STDOUT,
+            start_new_session=True,  # survives this cell being re-run
+        )
+        worker_pid_file.write_text(str(worker.pid))
+        worker_note = f"Queue worker started (pid {worker.pid}); it logs to `{HF_REPO}/queue/worker.log`."
+    mo.md(worker_note)
+    return
+
+
+@app.cell
+def _(mo):
     # A form submits every field together with the click. Separate widgets plus a
     # run button raced: a click could launch before typed text reached the kernel.
     start_form = (
@@ -198,7 +230,12 @@ def _(HF_REPO, REPO, RUNS, RUNS_MAX, built, mo, os, start_form, subprocess, sys,
             # Raises if the file is not in the repo: never start from the wrong weights.
             init_path = hf_hub_download(HF_REPO, form["init"].strip(), local_dir=RUNS.parent / "init")
             trainer += ["--init", init_path]
-        trainer += form["extra"].split()
+        # An extra argument `hf:PATH` names a file in the HF repo, e.g.
+        # `--opponent hf:champion-2e1/best.pt`; it is downloaded and passed as a local path.
+        trainer += [
+            hf_hub_download(HF_REPO, arg.removeprefix("hf:"), local_dir=RUNS.parent / "init") if arg.startswith("hf:") else arg
+            for arg in form["extra"].split()
+        ]
         command = [sys.executable, "-m", "py7wonders_ml.hub_sync", "--repo", HF_REPO, "--dir", str(run_dir), "--", *trainer]
         run_dir.mkdir(parents=True)
         (run_dir / "command.txt").write_text(f"commit: {built}\n{' '.join(trainer[1:])}\n")

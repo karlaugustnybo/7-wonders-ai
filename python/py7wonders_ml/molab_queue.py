@@ -1,0 +1,199 @@
+"""Start and stop molab training runs from a queue file in the Hugging Face repo.
+
+Driving the notebook through a browser is slow and error-prone, so the notebook
+starts this worker once and then gets out of the way. Every ``--poll-s``
+seconds it downloads ``queue.txt`` from the HF repo and acts on it:
+
+    # comment
+    NAME REF MODE ARGS...     start run NAME: trainer MODE at git REF with ARGS
+    stop NAME                 stop run NAME (SIGTERM; hub_sync uploads once more)
+
+An argument ``hf:PATH`` is downloaded from the repo and replaced by its local
+path, e.g. ``--init hf:champion-2e1/best.pt``. Each run gets its own git
+worktree at REF, so later commits never change a running trainer's code, and
+its own ``hub_sync`` mirror to ``<repo>/NAME/``. A run starts once: a name that
+already has a run directory here, or a folder in the repo from an earlier
+server, is skipped. At most ``--slots`` runs train at once; the rest wait in
+queue order. Events go to ``queue/worker.log`` in the repo.
+
+    python -m py7wonders_ml.molab_queue --repo USER/7-wonders-checkpoints
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from huggingface_hub import HfApi, hf_hub_download
+from huggingface_hub.errors import EntryNotFoundError
+
+REPO = Path(__file__).resolve().parents[2]
+QUEUE_FILE = "queue.txt"
+WORKER_LOG = "queue/worker.log"
+
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    ref: str
+    mode: str
+    args: tuple[str, ...]
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    assert os.environ.get("HF_TOKEN"), "HF_TOKEN is required: runs must leave the machine"
+    assert args.slots >= 1
+    api = HfApi()
+    args.runs.mkdir(parents=True, exist_ok=True)
+    log_path = args.runs / "worker.log"
+    live: dict[str, subprocess.Popen] = {}
+    stopped: set[str] = set()
+    last_error: str | None = None
+    deadline = time.monotonic() + args.hours * 3600
+    log(api, args, log_path, f"worker up at {git('log', '-1', '--format=%h %s')}, slots={args.slots}")
+    # Bounded on purpose: molab ends every session after 12 hours anyway.
+    while time.monotonic() < deadline:
+        for name in [n for n, p in live.items() if p.poll() is not None]:
+            log(api, args, log_path, f"{name} exited with {live.pop(name).returncode}")
+        try:
+            starts, stops = parse_queue(fetch_queue(args.repo))
+            hub_runs = {f.split("/", 1)[0] for f in api.list_repo_files(args.repo) if "/" in f}
+        except Exception as error:  # noqa: BLE001 - a network failure or bad line is retried next poll
+            if repr(error) != last_error:
+                log(api, args, log_path, f"queue read failed, retrying every poll: {error!r}")
+                last_error = repr(error)
+            time.sleep(args.poll_s)
+            continue
+        last_error = None
+        for name in stops - stopped:
+            if name in live:
+                # hub_sync leads its own session: the trainer stops, the final upload runs.
+                os.killpg(live[name].pid, signal.SIGTERM)
+                log(api, args, log_path, f"{name} stopping")
+            stopped.add(name)
+        pending = [e for e in starts if not (args.runs / e.name).exists() and e.name not in hub_runs]
+        for entry in pending[: max(0, args.slots - len(live))]:
+            try:
+                live[entry.name] = start(api, args, entry)
+                log(api, args, log_path, f"{entry.name} started: {entry.ref} {entry.mode} {' '.join(entry.args)}")
+            except Exception as error:  # noqa: BLE001 - a bad entry must not stop the queue
+                fail(api, args, entry, error)
+                log(api, args, log_path, f"{entry.name} failed to start: {error}")
+        time.sleep(args.poll_s)
+    log(api, args, log_path, f"worker stopping after {args.hours} h; {len(live)} runs keep going")
+    return 0
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="py7wonders_ml.molab_queue")
+    parser.add_argument("--repo", required=True, help="Hugging Face repo holding queue.txt and the runs")
+    parser.add_argument("--runs", type=Path, default=Path.home() / "runs", help="local run directories")
+    parser.add_argument("--worktrees", type=Path, default=Path.home() / "worktrees", help="one checkout per run")
+    parser.add_argument("--slots", type=int, default=os.cpu_count() or 1, help="runs training at once")
+    parser.add_argument("--poll-s", type=float, default=60.0, help="seconds between queue reads")
+    parser.add_argument("--hours", type=float, default=12.0, help="worker lifetime")
+    return parser.parse_args(argv)
+
+
+def fetch_queue(repo: str) -> str:
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            path = hf_hub_download(repo, QUEUE_FILE, local_dir=scratch, force_download=True)
+        except EntryNotFoundError:
+            return ""
+        return Path(path).read_text()
+
+
+def parse_queue(text: str) -> tuple[list[Entry], set[str]]:
+    """Start entries in file order, and the names to stop. Malformed lines raise."""
+    starts: list[Entry] = []
+    stops: set[str] = set()
+    for number, line in enumerate(text.splitlines(), 1):
+        words = line.split("#", 1)[0].split()
+        if not words:
+            continue
+        if words[0] == "stop":
+            assert len(words) == 2, f"queue line {number}: stop takes one run name"
+            stops.add(words[1])
+            continue
+        assert len(words) >= 3, f"queue line {number}: expected NAME REF MODE ARGS..."
+        name, ref, mode, *rest = words
+        assert "/" not in name and name != "stop", f"queue line {number}: bad run name {name!r}"
+        assert mode in ("imitate", "selfplay"), f"queue line {number}: unknown mode {mode!r}"
+        starts.append(Entry(name, ref, mode, tuple(rest)))
+    return starts, stops
+
+
+def start(api: HfApi, args: argparse.Namespace, entry: Entry) -> subprocess.Popen:
+    run_dir = args.runs / entry.name
+    run_dir.mkdir(parents=True)
+    source = args.worktrees / entry.name
+    git("fetch", "origin", entry.ref)
+    git("worktree", "add", "--detach", "--force", str(source), "FETCH_HEAD")
+    commit = git("log", "-1", "--format=%h %s", cwd=source)
+    # Installs this ref's engine; a cache hit takes seconds (see molab_build).
+    subprocess.run(
+        [sys.executable, "-m", "py7wonders_ml.molab_build", "--repo", args.repo],
+        cwd=source / "python",
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    downloads = args.runs.parent / "init"
+    trainer_args = [
+        hf_hub_download(args.repo, a.removeprefix("hf:"), local_dir=downloads) if a.startswith("hf:") else a
+        for a in entry.args
+    ]
+    trainer = [sys.executable, "-m", "py7wonders_ml.trainer", entry.mode, "--out", str(run_dir), *trainer_args]
+    (run_dir / "command.txt").write_text(f"commit: {commit}\n{' '.join(trainer[1:])}\n")
+    command = [sys.executable, "-m", "py7wonders_ml.hub_sync", "--repo", args.repo, "--dir", str(run_dir), "--", *trainer]
+    with open(run_dir / "train.log", "w") as log_file:
+        return subprocess.Popen(
+            command,
+            cwd=source / "python",
+            # One CPU thread per run so parallel runs do not oversubscribe the
+            # cores; the network's work happens on the GPU.
+            env={**os.environ, "PY7W_RESOURCE_LIMITS": "off", "PYTHONUNBUFFERED": "1", "OMP_NUM_THREADS": "1"},
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+
+def fail(api: HfApi, args: argparse.Namespace, entry: Entry, error: Exception) -> None:
+    """Leave the failure in the run's folder so it is visible from HF and never retried."""
+    run_dir = args.runs / entry.name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    detail = getattr(error, "stderr", None) or ""
+    (run_dir / "train.log").write_text(f"failed to start: {error!r}\n{detail}\n")
+    try:
+        api.upload_file(path_or_fileobj=str(run_dir / "train.log"), path_in_repo=f"{entry.name}/train.log", repo_id=args.repo)
+    except Exception as upload_error:  # noqa: BLE001 - the worker log still records it
+        print(f"failure upload failed: {upload_error!r}", file=sys.stderr, flush=True)
+
+
+def log(api: HfApi, args: argparse.Namespace, log_path: Path, message: str) -> None:
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} {message}"
+    print(line, flush=True)
+    with open(log_path, "a") as f:
+        f.write(line + "\n")
+    try:
+        api.upload_file(path_or_fileobj=str(log_path), path_in_repo=WORKER_LOG, repo_id=args.repo)
+    except Exception as error:  # noqa: BLE001 - the local log keeps the line
+        print(f"worker log upload failed: {error!r}", file=sys.stderr, flush=True)
+
+
+def git(*args: str, cwd: Path = REPO) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

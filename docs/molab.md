@@ -35,7 +35,29 @@ the secret, so never train from it.
      repo_id='Hourglass4566/7-wonders-checkpoints')"
    ```
 
-## Running a job
+## The queue: drive runs from here (preferred)
+
+Press **Build**, then **Start queue worker**, once per molab server. The
+worker (`py7wonders_ml.molab_queue`) reads `queue.txt` from the HF repo every
+minute, so after that no browser is needed:
+
+```text
+# NAME REF MODE ARGS...   (an argument hf:PATH is downloaded from the repo)
+ppo-a main selfplay --init hf:champion-2e1/best.pt --iterations 200
+ppo-b main selfplay --init hf:champion-2e1/best.pt --opponent hf:champion-2e1/best.pt
+stop ppo-a
+```
+
+Edit the file locally and upload it as `queue.txt` (same `upload_file` call
+as above). Each run gets its own git worktree at REF, so push first and later
+commits never touch a running trainer. A name starts once: it is skipped when
+`runs/NAME` exists or the repo already has a `NAME/` folder, so pick a fresh
+name to rerun. Runs beyond one per CPU core wait in file order. Starts, exits,
+stops and errors go to `queue/worker.log` in the repo; a run that fails to
+start leaves the error in `NAME/train.log`. The worker exits after 12 hours,
+molab's session cap; a new server needs Build and Start queue worker again.
+
+## Running a job by hand
 
 The notebook's cells, top to bottom: setup, intro, **Git ref + Build**, the
 build log, the **start form**, the pid helpers, the start cell, the **Run +
