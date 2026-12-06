@@ -127,7 +127,8 @@ def parse_queue(text: str) -> tuple[list[Entry], set[str]]:
         assert len(words) >= 3, f"queue line {number}: expected NAME REF MODE ARGS..."
         name, ref, mode, *rest = words
         assert "/" not in name and name != "stop", f"queue line {number}: bad run name {name!r}"
-        assert mode in ("imitate", "selfplay"), f"queue line {number}: unknown mode {mode!r}"
+        # The mode is not checked here: it belongs to the trainer at REF, which
+        # may be newer than this worker, and rejects a bad one into train.log.
         starts.append(Entry(name, ref, mode, tuple(rest)))
     return starts, stops
 
