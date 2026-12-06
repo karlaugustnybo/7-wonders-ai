@@ -9,6 +9,13 @@ engine, trains, and offers the checkpoints for download. Local work stays
 small: builds, tests, the speed benchmark, and judging downloaded checkpoints
 with the strength arena. A few-iteration trainer smoke test locally is fine.
 
+Open the notebook from the molab workspace (it is synced there, linked to
+GitHub), not as a temporary GitHub session, whose files vanish on restart.
+Each run writes to its own `runs/<name>/` beside the notebook, the only
+directory that persists: `best.pt`, `latest.pt`, `train.log`, and
+`command.txt` with the commit. molab stops servers idle for 90 minutes and
+caps every session at 12 hours, so download a run's checkpoints when it ends.
+
 ## Resource budget (hard limit)
 
 Every command an agent runs here, whether build, test, benchmark or training, may use

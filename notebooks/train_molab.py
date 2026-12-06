@@ -14,6 +14,11 @@ Clones the repo from GitHub, builds the Rust engine (`py7wonders`), and runs
 re-runs. Download the checkpoints at the bottom and judge them locally with
 the standard arena (see BENCHMARK.md); this notebook only trains.
 
+Open it from your molab workspace ("Sync to workspace"), not as a temporary
+GitHub session: only the notebook's own directory persists, and every run
+writes its checkpoints and log to `runs/<name>/` there. The clone and build
+live in the home directory and are redone after a server restart.
+
 The 2-core/4 GB budget in AGENTS.md protects the shared development machine,
 so it is switched off here with PY7W_RESOURCE_LIMITS=off.
 """
@@ -30,6 +35,7 @@ def _():
     import shutil
     import subprocess
     import sys
+    import time
     from pathlib import Path
 
     import marimo as mo
@@ -37,8 +43,13 @@ def _():
     REPO_URL = "https://github.com/karlaugustnybo/7-wonders-ai.git"
     REPO = Path.home() / "7-wonders-ai"
     CARGO_BIN = Path.home() / ".cargo" / "bin"
-    LOG = REPO / "python" / "checkpoints_action" / "train.log"
-    return CARGO_BIN, LOG, Path, REPO, REPO_URL, mo, os, shutil, subprocess, sys
+    # Persistent: survives server restarts in a workspace notebook.
+    RUNS = mo.notebook_dir() / "runs"
+    CURRENT_RUN = RUNS / "current.txt"
+    # Ephemeral on purpose: a pid from a dead server could be reused by an
+    # unrelated process on the next one.
+    PID_FILE = Path.home() / "train.pid"
+    return CARGO_BIN, CURRENT_RUN, PID_FILE, REPO, REPO_URL, RUNS, mo, os, shutil, subprocess, sys, time
 
 
 @app.cell
@@ -48,7 +59,8 @@ def _(mo):
 
     1. **Build** clones the repo at the chosen ref and compiles the engine
        (first build: a few minutes for Rust).
-    2. **Start** runs the trainer in the background; the log refreshes below.
+    2. **Start** runs the trainer in the background into `runs/<name>/`,
+       which persists across server restarts; the log refreshes below.
     3. **Download** the checkpoints and evaluate them locally with
        `benchmark strength --suite standard --log`.
     """)
@@ -112,11 +124,11 @@ def _(mo):
     # A form submits every field together with the click. Separate widgets plus a
     # run button raced: a click could launch before typed text reached the kernel.
     start_form = (
-        mo.md("{mode} {out} {init}\n\n{extra}")
+        mo.md("{mode} {name} {init}\n\n{extra}")
         .batch(
             mode=mo.ui.dropdown(["imitate", "selfplay"], value="imitate", label="Mode"),
-            out=mo.ui.text(value="checkpoints_action/imitate", label="Output dir (under python/)"),
-            init=mo.ui.text(value="", label="--init checkpoint (selfplay)"),
+            name=mo.ui.text(value="", label="Run name (blank: mode and time)"),
+            init=mo.ui.text(value="", label="--init, under runs/ (e.g. imitate-20261206-0100/best.pt)"),
             extra=mo.ui.text_area(
                 value="--iterations 200 --eval-every 10 --num-envs 256 --minibatch-slots 131072",
                 label="Extra trainer arguments",
@@ -153,18 +165,24 @@ def trainer_pid(pid_file):
 
 
 @app.cell
-def _(LOG, REPO, built, mo, os, start_form, subprocess, sys):
+def _(CURRENT_RUN, PID_FILE, REPO, RUNS, built, mo, os, start_form, subprocess, sys, time):
     mo.stop(start_form.value is None, mo.md(f"Ready on `{built}`. Fill in the form and press **Start training**."))
-    PID_FILE = LOG.with_name("train.pid")
     running = trainer_pid(PID_FILE)
     mo.stop(running is not None, mo.md(f"Trainer pid {running} is still running. Stop it first."))
     form = start_form.value
-    command = [sys.executable, "-m", "py7wonders_ml.trainer", form["mode"], "--out", form["out"].strip()]
+    name = form["name"].strip() or f"{form['mode']}-{time.strftime('%Y%m%d-%H%M', time.gmtime())}"
+    run_dir = RUNS / name
+    # A fresh directory per run: never let a new run overwrite an old run's best.pt.
+    mo.stop(run_dir.exists(), mo.md(f"`runs/{name}` already exists. Pick another run name."))
+    command = [sys.executable, "-m", "py7wonders_ml.trainer", form["mode"], "--out", str(run_dir)]
     if form["init"].strip():
-        command += ["--init", form["init"].strip()]
+        init_path = RUNS / form["init"].strip()
+        mo.stop(not init_path.is_file(), mo.md(f"No checkpoint at `runs/{form['init'].strip()}`."))
+        command += ["--init", str(init_path)]
     command += form["extra"].split()
-    LOG.parent.mkdir(parents=True, exist_ok=True)
-    log_file = open(LOG, "w")  # noqa: SIM115 - owned by the child process for its lifetime
+    run_dir.mkdir(parents=True)
+    (run_dir / "command.txt").write_text(f"commit: {built}\n{' '.join(command[1:])}\n")
+    log_file = open(run_dir / "train.log", "w")  # noqa: SIM115 - owned by the child process for its lifetime
     process = subprocess.Popen(
         command,
         cwd=REPO / "python",
@@ -174,14 +192,15 @@ def _(LOG, REPO, built, mo, os, start_form, subprocess, sys):
         start_new_session=True,  # survives this cell being re-run
     )
     PID_FILE.write_text(str(process.pid))
-    mo.md(f"Started pid {process.pid}: `{' '.join(command[1:])}`")
+    CURRENT_RUN.write_text(name)
+    mo.md(f"Started pid {process.pid} into `runs/{name}`: `{' '.join(command[1:])}`")
     return
 
 
 @app.cell
-def _(LOG, mo, os, stop_button):
+def _(PID_FILE, mo, os, stop_button):
     mo.stop(not stop_button.value)
-    stopped = trainer_pid(LOG.with_name("train.pid"))
+    stopped = trainer_pid(PID_FILE)
     if stopped is not None:
         os.killpg(stopped, 15)  # the trainer leads its own session, so this stops only it
     mo.md(f"Stopped pid {stopped}." if stopped is not None else "No trainer is running.")
@@ -196,20 +215,27 @@ def _(mo):
 
 
 @app.cell
-def _(LOG, mo, refresh):
+def _(CURRENT_RUN, RUNS, mo, refresh):
     refresh
-    log_tail = "\n".join(LOG.read_text().splitlines()[-40:]) if LOG.exists() else "(no log yet)"
-    mo.md(f"```\n{log_tail}\n```")
+    current = CURRENT_RUN.read_text().strip() if CURRENT_RUN.exists() else None
+    log = RUNS / current / "train.log" if current else None
+    log_tail = "\n".join(log.read_text().splitlines()[-40:]) if log and log.exists() else "(no log yet)"
+    mo.md(f"`runs/{current}`\n```\n{log_tail}\n```" if current else "No run started yet.")
     return
 
 
 @app.cell
-def _(REPO, mo, refresh):
+def _(RUNS, mo, refresh):
     refresh
-    checkpoints = sorted((REPO / "python" / "checkpoints_action").glob("**/*.pt"))
+    files = sorted([*RUNS.glob("*/*.pt"), *RUNS.glob("*/train.log")])
+    # Read lazily: a byte payload would re-send every checkpoint on each refresh.
     downloads = [
-        mo.download(data=path.read_bytes(), filename=f"{path.parent.name}-{path.name}", label=str(path.relative_to(REPO)))
-        for path in checkpoints
+        mo.download(
+            data=lambda path=path: path.read_bytes(),
+            filename=f"{path.parent.name}-{path.name}",
+            label=str(path.relative_to(RUNS.parent)),
+        )
+        for path in files
     ]
     mo.vstack(downloads) if downloads else mo.md("No checkpoints yet.")
     return

@@ -77,6 +77,9 @@ class ActionScoringNet(nn.Module):
 
 def save(model: ActionScoringNet, path: Path, **extra) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Write then rename: a training server can die mid-save, and a torn file
+    # would replace the last good checkpoint.
+    partial = path.with_name(path.name + ".partial")
     torch.save(
         {
             "architecture": ARCHITECTURE,
@@ -85,8 +88,9 @@ def save(model: ActionScoringNet, path: Path, **extra) -> None:
             "model_state_dict": model.state_dict(),
             **extra,
         },
-        path,
+        partial,
     )
+    partial.replace(path)
 
 
 def load(path: str | Path) -> ActionScoringNet:
