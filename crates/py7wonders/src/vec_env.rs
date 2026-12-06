@@ -1,16 +1,20 @@
 //! `VecEnv`: many base-game tables stepped together for training.
 //!
-//! Every seat of every table decides at once, so one `observe()` returns a row
-//! per (table, seat). Arrays cross into Python as raw native-endian bytes that
-//! `numpy.frombuffer` reads without a copy:
+//! Every seat of every table decides at once. `observe()` returns each
+//! (table, seat) row's legal-action count, and encodes the rows that act and
+//! that the caller asked for (all by default), with their actions back to back
+//! rather than padded to the widest row: one payment-split spike would otherwise
+//! pad every row to hundreds of slots. Arrays cross into Python as raw
+//! native-endian bytes that `numpy.frombuffer` reads without a copy:
 //!
 //! ```python
 //! venv = py7wonders.VecEnv(num_envs=64, players=3, seed=0)
-//! obs, feats, ids, counts, a_max = venv.observe()
-//! obs   = np.frombuffer(obs, np.float32).reshape(E * P, venv.observation_size)
-//! feats = np.frombuffer(feats, np.float32).reshape(E * P, a_max, venv.action_size)
-//! ids   = np.frombuffer(ids, np.int32).reshape(E * P, a_max)       # 0 = padding
-//! counts = np.frombuffer(counts, np.int32)                        # 0 = sits out
+//! counts, obs, feats, ids = venv.observe()        # or observe(mask.astype(np.uint8).tobytes())
+//! counts = np.frombuffer(counts, np.int32)        # [E * P], 0 = sits out
+//! rows = np.nonzero(counts > 0)[0]                # encoded rows (& mask), in order
+//! obs   = np.frombuffer(obs, np.float32).reshape(len(rows), venv.observation_size)
+//! feats = np.frombuffer(feats, np.float32).reshape(counts[rows].sum(), venv.action_size)
+//! ids   = np.frombuffer(ids, np.int32)            # card id + 1 per action
 //! done, rank_score, scores = venv.step(choices.astype(np.int32).tobytes())
 //! ```
 //!
@@ -40,6 +44,14 @@ use pyo3::types::PyBytes;
 /// Upper bound on tables per `VecEnv`, so buffers stay far below the 4 GB
 /// budget (1024 × 7 seats × ~90 actions × 46 floats ≈ 120 MB worst case).
 const NUM_ENVS_MAX: usize = 1024;
+
+/// `observe`'s result: counts, obs, features and card ids as raw bytes.
+type Observation<'py> = (
+    Bound<'py, PyBytes>,
+    Bound<'py, PyBytes>,
+    Bound<'py, PyBytes>,
+    Bound<'py, PyBytes>,
+);
 
 #[pyclass(name = "VecEnv")]
 pub struct PyVecEnv {
@@ -122,67 +134,70 @@ impl PyVecEnv {
         self.seeds.clone()
     }
 
-    /// Encode every (table, seat). Returns `(obs, features, card_ids, counts,
-    /// a_max)`; see the module docs for shapes. `a_max` is the largest legal
-    /// action count this step (at least 1).
+    /// Legal actions for every (table, seat), and the encoding of the rows
+    /// that act and that `encode` selects. Returns `(counts, obs, features,
+    /// card_ids)`; see the module docs for shapes. `encode` is one uint8 per
+    /// row, nonzero to encode it; `None` encodes every row. `step` and
+    /// `agent_choices` work on every row either way.
+    #[pyo3(signature = (encode=None))]
     fn observe<'py>(
         &mut self,
         py: Python<'py>,
-    ) -> (
-        Bound<'py, PyBytes>,
-        Bound<'py, PyBytes>,
-        Bound<'py, PyBytes>,
-        Bound<'py, PyBytes>,
-        usize,
-    ) {
+        encode: Option<&[u8]>,
+    ) -> PyResult<Observation<'py>> {
+        let rows = self.legal.len();
+        if let Some(mask) = encode
+            && mask.len() != rows
+        {
+            return Err(PyValueError::new_err(format!(
+                "encode takes one byte per row ({rows}), got {}",
+                mask.len()
+            )));
+        }
         let players = self.players();
         let envs = &self.envs;
         let legal = &mut self.legal;
-        let (obs, features, ids, counts, a_max) = py.detach(move || {
+        let (counts, obs, features, ids) = py.detach(move || {
             for (row, actions) in legal.iter_mut().enumerate() {
-                let state = &envs[row / players];
-                legal_actions_into(state, (row % players) as PlayerId, actions);
+                legal_actions_into(&envs[row / players], (row % players) as PlayerId, actions);
             }
-            let a_max = legal.iter().map(Vec::len).max().unwrap_or(0).max(1);
-            let rows = legal.len();
-            let mut obs = vec![0.0f32; rows * OBSERVATION_SIZE_V3];
-            let mut features = vec![0.0f32; rows * a_max * ACTION_FEATURES_V3];
-            let mut ids = vec![0i32; rows * a_max];
-            let mut counts = vec![0i32; rows];
-            for (row, actions) in legal.iter().enumerate() {
+            let counts: Vec<i32> = legal.iter().map(|a| a.len() as i32).collect();
+            let selected: Vec<usize> = (0..rows)
+                .filter(|&row| !legal[row].is_empty() && encode.is_none_or(|m| m[row] != 0))
+                .collect();
+            let actions_total: usize = selected.iter().map(|&row| legal[row].len()).sum();
+            let mut obs = vec![0.0f32; selected.len() * OBSERVATION_SIZE_V3];
+            let mut features = vec![0.0f32; actions_total * ACTION_FEATURES_V3];
+            let mut ids = Vec::with_capacity(actions_total);
+            for (k, &row) in selected.iter().enumerate() {
                 let state = &envs[row / players];
                 let seat = (row % players) as PlayerId;
-                counts[row] = actions.len() as i32;
-                if actions.is_empty() {
-                    continue;
-                }
                 encode_observation_v3(
                     state,
                     seat,
-                    &mut obs[row * OBSERVATION_SIZE_V3..(row + 1) * OBSERVATION_SIZE_V3],
+                    &mut obs[k * OBSERVATION_SIZE_V3..(k + 1) * OBSERVATION_SIZE_V3],
                 );
-                let base = row * a_max;
-                for (slot, action) in actions.iter().enumerate() {
-                    let at = (base + slot) * ACTION_FEATURES_V3;
+                for action in &legal[row] {
+                    let at = ids.len() * ACTION_FEATURES_V3;
                     encode_action_v3(
                         state,
                         seat,
                         action,
                         &mut features[at..at + ACTION_FEATURES_V3],
                     );
-                    ids[base + slot] = action_card_id_v3(action) as i32;
+                    ids.push(action_card_id_v3(action) as i32);
                 }
             }
-            (obs, features, ids, counts, a_max)
+            debug_assert_eq!(ids.len(), actions_total);
+            (counts, obs, features, ids)
         });
         self.observed = true;
-        (
+        Ok((
+            i32_bytes(py, &counts),
             f32_bytes(py, &obs),
             f32_bytes(py, &features),
             i32_bytes(py, &ids),
-            i32_bytes(py, &counts),
-            a_max,
-        )
+        ))
     }
 
     /// Built-in `agent`'s choice per (table, seat) for the last `observe`, as
@@ -358,17 +373,16 @@ fn write_result(state: &GameState, rank_score: &mut [f32], scores: &mut [f32]) {
 }
 
 fn f32_bytes<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyBytes> {
-    let mut bytes = Vec::with_capacity(values.len() * 4);
-    for v in values {
-        bytes.extend_from_slice(&v.to_ne_bytes());
-    }
-    PyBytes::new(py, &bytes)
+    // SAFETY: f32 has no padding or invalid bit patterns, u8 needs no alignment,
+    // and the byte slice covers exactly the f32 slice's memory.
+    let bytes =
+        unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
+    PyBytes::new(py, bytes)
 }
 
 fn i32_bytes<'py>(py: Python<'py>, values: &[i32]) -> Bound<'py, PyBytes> {
-    let mut bytes = Vec::with_capacity(values.len() * 4);
-    for v in values {
-        bytes.extend_from_slice(&v.to_ne_bytes());
-    }
-    PyBytes::new(py, &bytes)
+    // SAFETY: as in `f32_bytes`.
+    let bytes =
+        unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
+    PyBytes::new(py, bytes)
 }

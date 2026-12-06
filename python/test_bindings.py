@@ -316,16 +316,36 @@ def test_vec_env_observe_shapes_and_validation():
     import numpy as np
 
     venv = py7wonders.VecEnv(num_envs=2, players=4, seed=3)
-    obs, features, ids, counts, a_max = venv.observe()
     rows = venv.num_envs * venv.players
-    counts = np.frombuffer(counts, np.int32)
-    ids = np.frombuffer(ids, np.int32).reshape(rows, a_max)
-    assert np.frombuffer(obs, np.float32).size == rows * venv.observation_size
-    assert np.frombuffer(features, np.float32).size == rows * a_max * venv.action_size
-    assert counts.max() == a_max
-    # Real actions carry a card id; padding is 0.
-    for r in range(rows):
-        assert (ids[r, : counts[r]] > 0).all() and (ids[r, counts[r] :] == 0).all()
+
+    def unpack(observation):
+        counts, obs, features, ids = observation
+        return (
+            np.frombuffer(counts, np.int32),
+            np.frombuffer(obs, np.float32).reshape(-1, venv.observation_size),
+            np.frombuffer(features, np.float32).reshape(-1, venv.action_size),
+            np.frombuffer(ids, np.int32),
+        )
+
+    counts, obs, features, ids = unpack(venv.observe())
+    assert len(counts) == rows and len(obs) == (counts > 0).sum()
+    assert len(features) == len(ids) == counts.sum()
+    assert (ids > 0).all()  # every action carries a card id; nothing is padding
+
+    # A mask encodes only its rows, identical to the full encoding's.
+    mask = np.arange(rows) % 2 == 0
+    m_counts, m_obs, m_features, m_ids = unpack(venv.observe(mask.astype(np.uint8).tobytes()))
+    assert (m_counts == counts).all()
+    kept = mask[counts > 0]
+    assert (m_obs == obs[kept]).all()
+    action_kept = np.repeat(mask, counts)
+    assert (m_features == features[action_kept]).all() and (m_ids == ids[action_kept]).all()
+    try:
+        venv.observe(bytes(rows - 1))
+        raise AssertionError("a mask of the wrong length must be rejected")
+    except ValueError:
+        pass
+    venv.observe(bytes(rows))  # an empty mask still observes every row's count
 
     def rejected(choices):
         try:

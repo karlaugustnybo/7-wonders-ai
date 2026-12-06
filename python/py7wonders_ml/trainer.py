@@ -281,27 +281,23 @@ class Rows:
         )
 
 
-def rows_from_observation(
-    venv: py7wonders.VecEnv, active, half: bool, observation: tuple | None = None
-) -> tuple[Rows, np.ndarray]:
-    """Rows of the seats ``active(counts)`` keeps, from ``observation`` (a
-    ``venv.observe()`` result) or a fresh one. Returns the rows and the
-    indices (into all table seats) they came from."""
-    obs, features, ids, counts, a_max = observation if observation is not None else venv.observe()
-    seats = venv.num_envs * venv.players
+def observe_rows(venv: py7wonders.VecEnv, encode: np.ndarray | None, half: bool) -> tuple[Rows, np.ndarray]:
+    """Observe ``venv`` and return the rows of acting seats that ``encode``
+    selects ([E * P] bool; ``None`` takes every seat), with their indices into
+    all table seats. Rust encodes only those seats."""
+    mask = None if encode is None else encode.astype(np.uint8).tobytes()
+    counts, obs, features, ids = venv.observe(mask)
     counts = np.frombuffer(counts, np.int32)
-    index = np.nonzero(active(counts))[0]
+    acting = counts > 0
+    index = np.nonzero(acting if encode is None else acting & encode)[0]
     counts_kept = torch.from_numpy(counts[index].astype(np.int64))
-    obs = np.frombuffer(obs, np.float32).reshape(seats, -1)[index]
-    features = np.frombuffer(features, np.float32).reshape(seats, a_max, -1)[index]
-    ids = np.frombuffer(ids, np.int32).reshape(seats, a_max)[index]
-    valid = np.arange(a_max)[None, :] < counts[index][:, None]
-    action_features = torch.from_numpy(features[valid])
+    action_features = torch.from_numpy(np.frombuffer(features, np.float32).reshape(-1, venv.action_size).copy())
+    assert len(action_features) == int(counts_kept.sum()), "observe returned a different action count"
     n = len(index)
     rows = Rows(
-        obs=torch.from_numpy(obs.copy()),
+        obs=torch.from_numpy(np.frombuffer(obs, np.float32).reshape(n, venv.observation_size).copy()),
         action_features=action_features.half() if half else action_features,
-        action_ids=torch.from_numpy(ids[valid].astype(np.int64)),
+        action_ids=torch.from_numpy(np.frombuffer(ids, np.int32).astype(np.int64)),
         offsets=torch.cumsum(counts_kept, 0) - counts_kept,
         counts=counts_kept,
         target=torch.zeros(n, dtype=torch.int64),
@@ -423,7 +419,7 @@ def imitate_iteration(args, iteration, model, optimizer, venvs, state: Imitation
     for venv, pending in zip(venvs, state.pending):
         for _ in range(args.steps):
             with clock("table"):
-                rows, seat_index = rows_from_observation(venv, lambda c: c > 0, half=True)
+                rows, seat_index = observe_rows(venv, None, half=True)
                 labels = np.frombuffer(venv.agent_choices(args.teacher), np.int32)
             rows.target = torch.from_numpy(labels[seat_index].astype(np.int64))
             with clock("act"):
@@ -529,16 +525,20 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
             with clock("book"):
                 seeds = venv.seeds()
                 learner = np.concatenate([learner_seats(s, players, args.self_play_share) for s in seeds])
-            with clock("table"):
-                observation = venv.observe()
-                rows, seat_index = rows_from_observation(venv, lambda c: (c > 0) & learner, False, observation)
-                choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
-            if opponent is not None:
-                with clock("act"):
+                # Seats the checkpoint opponent plays; the teacher plays the rest.
+                ckpt = np.zeros_like(learner)
+                if opponent is not None:
                     table_ckpt = np.concatenate([np.full(players, opponent_table(s, args.opponent_share)) for s in seeds])
-                    opp_rows, opp_index = rows_from_observation(
-                        venv, lambda c: (c > 0) & ~learner & table_ckpt, False, observation
-                    )
+                    ckpt = table_ckpt & ~learner
+            with clock("table"):
+                rows, seat_index = observe_rows(venv, learner | ckpt, False)
+                choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
+            if ckpt.any():
+                with clock("act"):
+                    is_ckpt = ckpt[seat_index]
+                    opp_rows = rows.select(torch.from_numpy(np.nonzero(is_ckpt)[0]))
+                    rows = rows.select(torch.from_numpy(np.nonzero(~is_ckpt)[0]))
+                    opp_index, seat_index = seat_index[is_ckpt], seat_index[~is_ckpt]
                     if len(opp_rows):
                         choices[opp_index] = policy_act(opponent, opp_rows, sample=False)[0].numpy()
             if len(rows):

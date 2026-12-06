@@ -163,11 +163,12 @@ the standard suite and `benchmark compare NEW BEST` says `A stronger` (see
 BENCHMARK.md).
 
 `VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
-GIL while stepping, and re-deals finished tables:
+GIL while stepping, and re-deals finished tables. `observe` returns actions
+back to back (no padding) and encodes only the seats a mask selects:
 
 ```python
 venv = py7wonders.VecEnv(num_envs=64, players=7, seed=0)
-obs, features, ids, counts, a_max = venv.observe()   # [E*P, ...] buffers
+counts, obs, features, ids = venv.observe(mask)   # mask: uint8 bytes per seat, or None for all
 done, rank_score, scores = venv.step(choices.astype(np.int32).tobytes())  # -1 = seat sits out
 ```
 

@@ -94,18 +94,25 @@ Stop run** form, the stop cell, the **Logs** refresh control, and the logs.
 
 ## Experiments: keep the GPU busy
 
-The tables run on the CPU and are cheap (about 1,000 games per second per
-core); the default network (145k parameters) leaves the GPU mostly idle. Each
-iteration logs `seconds table=… act=… book=… update=…` to show where time
+The tables run on the CPU. `observe` used to pad every seat's actions to the
+widest list of the step, and payment splits make that list hundreds long, so
+`table` took about 85 % of each iteration (about 19 s of 22 s with four runs
+side by side). It now returns actions back to back and encodes only the seats
+a network plays, which makes `table` about 2–4 ms per step for 256 seven-player
+tables. The default network (145k parameters) then leaves the GPU mostly idle.
+Each iteration logs `seconds table=… act=… book=… update=…` to show where time
 goes. Two ways to use the GPU:
 
+- **Give the network more to do (first choice).** `--hidden` and `--depth`
+  (linear layers per encoder, default 2) grow the model; matmuls use TF32 on
+  CUDA. A wider model cannot start from a narrower checkpoint, so pair it
+  with an imitate run first. More rows per update (`--games`, `--num-envs`
+  up to 1024, `--minibatch-slots`) and more `--ppo-epochs` (bounded by
+  `--kl-max`) also move work onto the GPU. Watch `act` and `update` grow
+  while `table` stays small.
 - **Run experiments side by side.** Start up to one run per CPU core (4 on
   molab), each with its own name and settings. Each trainer gets one CPU
   thread (`OMP_NUM_THREADS=1`) so they do not fight over cores.
-- **Give the network more to do.** `--hidden` and `--depth` (linear layers
-  per encoder, default 2) grow the model; matmuls use TF32 on CUDA. A wider
-  model cannot start from a narrower checkpoint, so pair it with an imitate
-  run first. More rows per update (`--games`, `--num-envs`) also helps.
 
 A run ends with the log line `done; best quick strength X; checkpoints in ...`.
 Rough timing: 200 selfplay iterations at `--num-envs 256` take about
