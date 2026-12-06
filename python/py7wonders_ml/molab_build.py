@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         wheel = timed("build wheel", lambda: build_wheel(out))
         if api is not None:
             timed("upload wheel to cache", lambda: upload_wheel(api, args.repo, folder, wheel))
-    timed("install wheel", lambda: install_wheel(wheel))
+    timed("install wheel", lambda: install_wheel(wheel, args.target))
     timed("install runtime packages", lambda: install(RUNTIME_PACKAGES))
     print(f"installed {wheel.name} ({folder})")
     return 0
@@ -65,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", required=True, help="Hugging Face repo that holds the wheel cache")
+    parser.add_argument(
+        "--target",
+        type=Path,
+        help="install the engine into this directory (put it on PYTHONPATH) instead of the shared environment",
+    )
     return parser.parse_args(argv)
 
 
@@ -119,8 +124,14 @@ def upload_wheel(api: HfApi, repo: str, folder: str, wheel: Path) -> None:
         print(f"wheel upload failed, not cached: {error}")
 
 
-def install_wheel(wheel: Path) -> None:
-    install(["--force-reinstall", str(wheel)])
+def install_wheel(wheel: Path, target: Path | None) -> None:
+    """Into the shared environment, or into ``target`` so runs at different refs
+    on one server each import their own engine. The wheel has no dependencies."""
+    if target is None:
+        install(["--force-reinstall", str(wheel)])
+        return
+    shutil.rmtree(target, ignore_errors=True)
+    install(["--no-deps", "--target", str(target), str(wheel)])
 
 
 def install(arguments: list[str]) -> None:

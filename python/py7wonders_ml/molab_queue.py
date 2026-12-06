@@ -139,9 +139,12 @@ def start(api: HfApi, args: argparse.Namespace, entry: Entry) -> subprocess.Pope
     git("fetch", "origin", entry.ref)
     git("worktree", "add", "--detach", "--force", str(source), "FETCH_HEAD")
     commit = git("log", "-1", "--format=%h %s", cwd=source)
-    # Installs this ref's engine; a cache hit takes seconds (see molab_build).
+    # Installs this ref's engine into the run's own directory, first on its
+    # PYTHONPATH, so runs at other refs never swap it out from under this one.
+    # A cache hit takes seconds (see molab_build).
+    engine = source / ".engine"
     subprocess.run(
-        [sys.executable, "-m", "py7wonders_ml.molab_build", "--repo", args.repo],
+        [sys.executable, "-m", "py7wonders_ml.molab_build", "--repo", args.repo, "--target", str(engine)],
         cwd=source / "python",
         check=True,
         capture_output=True,
@@ -161,7 +164,13 @@ def start(api: HfApi, args: argparse.Namespace, entry: Entry) -> subprocess.Pope
             cwd=source / "python",
             # One CPU thread per run so parallel runs do not oversubscribe the
             # cores; the network's work happens on the GPU.
-            env={**os.environ, "PY7W_RESOURCE_LIMITS": "off", "PYTHONUNBUFFERED": "1", "OMP_NUM_THREADS": "1"},
+            env={
+                **os.environ,
+                "PYTHONPATH": str(engine),
+                "PY7W_RESOURCE_LIMITS": "off",
+                "PYTHONUNBUFFERED": "1",
+                "OMP_NUM_THREADS": "1",
+            },
             stdout=log_file,
             stderr=subprocess.STDOUT,
             start_new_session=True,

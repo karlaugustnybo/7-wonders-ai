@@ -52,8 +52,10 @@ stop ppo-a
 ```
 
 Edit the file locally and upload it as `queue.txt` (same `upload_file` call
-as above). Each run gets its own git worktree at REF, so push first and later
-commits never touch a running trainer. A name starts once: it is skipped when
+as above). Each run gets its own git worktree at REF and its own copy of
+that ref's engine (first on the run's `PYTHONPATH`), so push first; later
+commits and runs at other refs never touch a running trainer. REF must
+include `molab_build --target` (December 2026 or later). A name starts once: it is skipped when
 `runs/NAME` exists or the repo already has a `NAME/` folder, so pick a fresh
 name to rerun. Runs beyond one per CPU core wait in file order. Starts, exits,
 stops and errors go to `queue/worker.log` in the repo; a run that fails to
