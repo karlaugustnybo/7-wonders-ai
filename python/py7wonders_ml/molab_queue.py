@@ -156,7 +156,7 @@ def start(api: HfApi, args: argparse.Namespace, entry: Entry) -> subprocess.Pope
     (run_dir / "command.txt").write_text(f"commit: {commit}\n{' '.join(trainer[1:])}\n")
     command = [sys.executable, "-m", "py7wonders_ml.hub_sync", "--repo", args.repo, "--dir", str(run_dir), "--", *trainer]
     with open(run_dir / "train.log", "w") as log_file:
-        return subprocess.Popen(
+        process = subprocess.Popen(
             command,
             cwd=source / "python",
             # One CPU thread per run so parallel runs do not oversubscribe the
@@ -166,6 +166,9 @@ def start(api: HfApi, args: argparse.Namespace, entry: Entry) -> subprocess.Pope
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+    # The notebook's logs cell marks a run "running" by this file, as for runs it starts itself.
+    (run_dir / "trainer.pid").write_text(str(process.pid))
+    return process
 
 
 def fail(api: HfApi, args: argparse.Namespace, entry: Entry, error: Exception) -> None:
