@@ -53,6 +53,7 @@ cd python && uv run python -m py7wonders_ml.benchmark env-speed
 cd python
 uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --suite quick   # ~5 s smoke check
 uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --name NAME --log
+uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --suite counts  # 3–7 players; training deals only 3 and 7
 uv run python -m py7wonders_ml.benchmark leaderboard
 uv run python -m py7wonders_ml.benchmark compare NEW_NAME OLD_NAME
 ```

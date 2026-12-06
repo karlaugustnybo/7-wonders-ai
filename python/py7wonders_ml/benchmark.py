@@ -94,6 +94,14 @@ SUITES: dict[str, list[Suite]] = {
         Suite("7p-vs-champion", 7, CHAMPION, 20, True),
         Suite("7p-vs-random", 7, "random", 10, False),
     ],
+    # Training only deals 3 and 7 players; this checks the counts in between.
+    # The champion saw the same counts, so tuned (count-agnostic rules) is the
+    # reference that shows whether an edge carries over or merely tracks the champion.
+    "counts": [
+        Suite(f"{n}p-vs-{name}", n, opponent, deals, opponent == CHAMPION)
+        for n in (3, 4, 5, 6, 7)
+        for name, opponent, deals in (("champion", CHAMPION, 100), ("tuned", "tuned", 60))
+    ],
 }
 
 
