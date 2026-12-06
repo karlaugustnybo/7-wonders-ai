@@ -213,13 +213,8 @@ def agent_identity(spec: str) -> str:
 # ---- Arena -----------------------------------------------------------------
 
 
-def play_game(candidate: Agent, seat: int, suite: Suite, deal: int) -> tuple[float, bool, int, float]:
-    """Play one deal with the candidate in `seat`.
-
-    Returns (rank score, won, score, margin over the mean opponent). Rank score
-    is the fraction of opponents beaten, ties counting half, so a mirror match
-    averages exactly 0.5.
-    """
+def play_game(candidate: Agent, seat: int, suite: Suite, deal: int) -> dict:
+    """Play one deal with the candidate in `seat`; returns the env's result."""
     n = suite.players
     env = py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + deal)
     env.reset()
@@ -234,13 +229,7 @@ def play_game(candidate: Agent, seat: int, suite: Suite, deal: int) -> tuple[flo
             agent = candidate if p == seat else opponent
             joint.append(legal[agent.act(env, p)])
         env.step(joint)
-    r = env.result()
-    scores, ranks = r["scores"], r["ranks"]
-    me = ranks[seat]
-    others = [i for i in range(n) if i != seat]
-    beaten = sum((ranks[i] > me) + 0.5 * (ranks[i] == me) for i in others)
-    margin = scores[seat] - sum(scores[i] for i in others) / len(others)
-    return beaten / (n - 1), me == 1, scores[seat], margin
+    return env.result()
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -254,31 +243,112 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def run_suite(candidate: Agent, suite: Suite) -> dict:
+    games = [(d, seat) for d in range(suite.deals) for seat in range(suite.players)]
+    return _summarise(suite, games, [play_game(candidate, seat, suite, d) for d, seat in games])
+
+
+def run_suite_batched(candidate, opponent, suite: Suite, device) -> dict:
+    """``run_suite`` for two action-scoring networks, every game at once.
+
+    Same deals, seats and greedy argmax as ``run_suite``, but each table step
+    scores all pending decisions of a network in one forward pass on
+    ``device``, instead of one tiny pass per decision. The trainer's eval
+    calls it: one pass per decision made a quick eval take minutes on a busy
+    molab CPU. Results match ``run_suite`` up to float ties in the argmax.
+    """
+    n = suite.players
+    games = [(d, seat) for d in range(suite.deals) for seat in range(n)]
+    envs = [py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + d) for d, _ in games]
+    for env in envs:
+        env.reset()
+    nets = {True: candidate.eval().to(device), False: opponent.eval().to(device)}
+    # Bounded: every game ends after its three ages; a stuck game trips the assert.
+    for _ in range(STEPS_MAX):
+        active = [g for g, env in enumerate(envs) if not env.is_done()]
+        if not active:
+            break
+        legal = {(g, p): envs[g].legal_actions(player=p) for g in active for p in range(n)}
+        choice = {key: 0 for key, actions in legal.items() if len(actions) == 1}
+        for is_candidate, net in nets.items():
+            keys = [k for k, a in legal.items() if len(a) > 1 and (k[1] == games[k[0]][1]) == is_candidate]
+            choice |= _argmax_batch(net, envs, keys, device)
+        for g in active:
+            envs[g].step([legal[g, p][choice[g, p]] if legal[g, p] else None for p in range(n)])
+    assert all(env.is_done() for env in envs), f"{suite.name}: games still running after {STEPS_MAX} steps"
+    return _summarise(suite, games, [env.result() for env in envs])
+
+
+# Table steps per game, far above the ~20 of a real base game (extra turns included).
+STEPS_MAX = 200
+
+
+def _argmax_batch(net, envs, keys, device) -> dict:
+    """Greedy choice for each (game, player) in ``keys``.
+
+    Payment splits make a few action lists hundreds long while most are short,
+    so one padded batch spends most of its work on padding. Rows are grouped by
+    width rounded up to a power of two, one forward pass per group, which keeps
+    padding under half of each group.
+    """
+    encoded = [envs[g].action_features_v3(p) for g, p in keys]
+    groups: dict[int, list[int]] = {}
+    for row, (_, ids) in enumerate(encoded):
+        groups.setdefault(max(1, len(ids) - 1).bit_length(), []).append(row)
+    choices = {}
+    for rows in groups.values():
+        picked = _argmax_group(net, envs, [keys[r] for r in rows], [encoded[r] for r in rows], device)
+        choices.update(zip((keys[r] for r in rows), picked))
+    return choices
+
+
+def _argmax_group(net, envs, keys, encoded, device) -> list[int]:
+    import torch
+
+    width = max(len(ids) for _, ids in encoded)
+    action_size = py7wonders.SevenWondersEnv.action_size_v3()
+    features = np.zeros((len(keys), width, action_size), np.float32)
+    card_ids = np.zeros((len(keys), width), np.int64)  # 0 = padding, masked by the net
+    for row, (flat, ids) in enumerate(encoded):
+        features[row, : len(ids)] = np.asarray(flat, np.float32).reshape(len(ids), action_size)
+        card_ids[row, : len(ids)] = ids
+    obs = np.asarray([envs[g].observation_tensor_v3(p) for g, p in keys], np.float32)
+    with torch.no_grad():
+        logits, _ = net(
+            torch.from_numpy(obs).to(device), torch.from_numpy(features).to(device), torch.from_numpy(card_ids).to(device)
+        )
+    return logits.argmax(dim=1).tolist()
+
+
+def _summarise(suite: Suite, games: list[tuple[int, int]], results: list[dict]) -> dict:
+    """The suite record from finished games, listed deal by deal with every seat.
+
+    Rank score is the fraction of opponents beaten, ties counting half, so a
+    mirror match averages exactly 0.5.
+    """
     n = suite.players
     deal_rank_scores = []
-    wins = games = 0
+    wins = 0
     scores, margins = [], []
-    for d in range(suite.deals):
+    for start in range(0, len(games), n):
         per_deal = []
-        for seat in range(n):
-            rank_score, won, score, margin = play_game(candidate, seat, suite, d)
-            per_deal.append(rank_score)
-            wins += won
-            games += 1
-            scores.append(score)
-            margins.append(margin)
+        for (_, seat), r in zip(games[start : start + n], results[start : start + n]):
+            ranks, points = r["ranks"], r["scores"]
+            others = [i for i in range(n) if i != seat]
+            per_deal.append(sum((ranks[i] > ranks[seat]) + 0.5 * (ranks[i] == ranks[seat]) for i in others) / (n - 1))
+            wins += ranks[seat] == 1
+            scores.append(points[seat])
+            margins.append(points[seat] - sum(points[i] for i in others) / len(others))
         deal_rank_scores.append(float(np.mean(per_deal)))
     rs = np.array(deal_rank_scores)
-    se = float(rs.std(ddof=1) / math.sqrt(len(rs))) if len(rs) > 1 else 0.0
-    lo, hi = wilson(wins, games)
+    lo, hi = wilson(wins, len(games))
     return {
         "players": n,
         "opponent": suite.opponent,
         "deals": suite.deals,
-        "games": games,
+        "games": len(games),
         "rank_score": float(rs.mean()),
-        "rank_score_se": se,
-        "win_rate": wins / games,
+        "rank_score_se": float(rs.std(ddof=1) / math.sqrt(len(rs))) if len(rs) > 1 else 0.0,
+        "win_rate": wins / len(games),
         "win_rate_ci": [lo, hi],
         "avg_score": float(np.mean(scores)),
         "avg_margin": float(np.mean(margins)),

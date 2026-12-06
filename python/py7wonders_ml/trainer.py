@@ -50,7 +50,7 @@ import torch.nn.functional as F  # noqa: E402
 import py7wonders  # noqa: E402
 
 from . import action_net  # noqa: E402
-from .action_net import ActionScoringAgent, ActionScoringNet  # noqa: E402
+from .action_net import ActionScoringNet  # noqa: E402
 
 # Training deals must stay clear of the arena's held-out seeds.
 ARENA_DEAL_BASE = 900_000_000
@@ -659,9 +659,24 @@ def arena_strength(model: ActionScoringNet, suite: str = "quick") -> float:
     """Headline strength on the arena's held-out deals (50 = parity with the champion)."""
     from . import benchmark
 
-    agent = ActionScoringAgent(copy.deepcopy(model).cpu())
     heads = [s for s in benchmark.SUITES[suite] if s.headline]
-    return 100 * float(np.mean([benchmark.run_suite(agent, s)["rank_score"] for s in heads]))
+    device = device_of(model)
+    candidate = copy.deepcopy(model)
+    results = []
+    for s in heads:
+        assert s.opponent.startswith("ckpt:"), f"{s.name}: the batched eval plays networks only"
+        results.append(benchmark.run_suite_batched(candidate, champion(s.opponent[5:]), s, device)["rank_score"])
+    return 100 * float(np.mean(results))
+
+
+_CHAMPIONS: dict[str, ActionScoringNet] = {}
+
+
+def champion(path: str) -> ActionScoringNet:
+    """The arena opponent network, loaded once per process."""
+    if path not in _CHAMPIONS:
+        _CHAMPIONS[path] = action_net.load(path)
+    return _CHAMPIONS[path]
 
 
 if __name__ == "__main__":

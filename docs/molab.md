@@ -119,7 +119,7 @@ goes. Two ways to use the GPU:
 
 A run ends with the log line `done; best quick strength X; checkpoints in ...`.
 Rough timing: 200 selfplay iterations at `--num-envs 256` take about
-10 minutes, quick-arena evals included (each about 4 s, on the CPU).
+10 minutes, quick-arena evals included. An eval plays all its games at once and batches the network on the training device; the old one-game-at-a-time eval took about 270 s per check on a busy molab server.
 
 ## Getting results without the browser
 
