@@ -72,13 +72,16 @@ def main(argv: list[str] | None = None) -> None:
     best = -math.inf
     t0 = time.time()
     imitation = ImitationState(venvs)
+    # A frozen checkpoint in the non-learner seats of some tables: once the
+    # learner beats the teacher, the teacher alone stops teaching it much.
+    opponent = initial_opponent(args, venvs[0])
     print(f"{args.mode}: players={args.players} envs={args.num_envs} params={param_count(model):,} device={args.device}")
     for iteration in range(1, args.iterations + 1):
         clock = Stopwatch()
         if args.mode == "imitate":
             stats = imitate_iteration(args, iteration, model, optimizer, venvs, imitation, rng, clock)
         else:
-            stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock)
+            stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock, opponent)
         current, peak = footprint_mb()
         line = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in stats.items())
         print(f"[{iteration:>4}] {time.time() - t0:6.0f}s  {line}  mem={current:.0f}/{peak:.0f}MB", flush=True)
@@ -142,6 +145,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=0.25,
         help="selfplay: share of tables where every seat is the learner",
     )
+    ap.add_argument("--opponent", help="selfplay: frozen action-scoring checkpoint for opponent seats")
+    ap.add_argument(
+        "--opponent-share",
+        type=float,
+        default=0.5,
+        help="selfplay: share of tables where --opponent, not the teacher, fills the other seats",
+    )
     ap.add_argument("--ppo-epochs", type=int, default=4)
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--entropy-coef", type=float, default=0.01)
@@ -175,6 +185,21 @@ def initial_model(args, venv: py7wonders.VecEnv) -> ActionScoringNet:
     assert model.config["action_size"] == venv.action_size
     assert model.config["card_vocab"] == venv.card_vocab_size
     return model
+
+
+def initial_opponent(args, venv: py7wonders.VecEnv) -> ActionScoringNet | None:
+    if not args.opponent:
+        return None
+    opponent = action_net.load(args.opponent).to(args.device)
+    assert opponent.config["card_vocab"] == venv.card_vocab_size
+    return opponent
+
+
+def opponent_table(seed: int, share: float) -> bool:
+    """Whether a deal seats the ``--opponent`` checkpoint (rather than the
+    teacher) in its non-learner seats, fixed per deal by its seed. Uses other
+    seed bits than ``learner_seats``, so the two choices are independent."""
+    return (seed * 2246822519 % 2**32) / 2**32 < share
 
 
 def param_count(model: torch.nn.Module) -> int:
@@ -256,10 +281,13 @@ class Rows:
         )
 
 
-def rows_from_observation(venv: py7wonders.VecEnv, active: np.ndarray, half: bool) -> tuple[Rows, np.ndarray]:
-    """Observe every seat; keep rows ``active`` is True for. Returns the rows
-    and the indices (into all table seats) they came from."""
-    obs, features, ids, counts, a_max = venv.observe()
+def rows_from_observation(
+    venv: py7wonders.VecEnv, active, half: bool, observation: tuple | None = None
+) -> tuple[Rows, np.ndarray]:
+    """Rows of the seats ``active(counts)`` keeps, from ``observation`` (a
+    ``venv.observe()`` result) or a fresh one. Returns the rows and the
+    indices (into all table seats) they came from."""
+    obs, features, ids, counts, a_max = observation if observation is not None else venv.observe()
     seats = venv.num_envs * venv.players
     counts = np.frombuffer(counts, np.int32)
     index = np.nonzero(active(counts))[0]
@@ -484,7 +512,7 @@ def learner_seats(seed: int, players: int, self_play_share: float) -> np.ndarray
     return mask
 
 
-def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch) -> dict:
+def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opponent=None) -> dict:
     collected: list[Rows] = []
     learner_rank: list[float] = []
     finished = steps = 0
@@ -502,8 +530,17 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch) -> 
                 seeds = venv.seeds()
                 learner = np.concatenate([learner_seats(s, players, args.self_play_share) for s in seeds])
             with clock("table"):
-                rows, seat_index = rows_from_observation(venv, lambda c: (c > 0) & learner, half=False)
+                observation = venv.observe()
+                rows, seat_index = rows_from_observation(venv, lambda c: (c > 0) & learner, False, observation)
                 choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
+            if opponent is not None:
+                with clock("act"):
+                    table_ckpt = np.concatenate([np.full(players, opponent_table(s, args.opponent_share)) for s in seeds])
+                    opp_rows, opp_index = rows_from_observation(
+                        venv, lambda c: (c > 0) & ~learner & table_ckpt, False, observation
+                    )
+                    if len(opp_rows):
+                        choices[opp_index] = policy_act(opponent, opp_rows, sample=False)[0].numpy()
             if len(rows):
                 with clock("act"):
                     rows.target, rows.logp, rows.value = policy_act(model, rows, sample=True)
