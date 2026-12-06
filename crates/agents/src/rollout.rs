@@ -163,10 +163,8 @@ fn rollout(
     action: &Action,
     world_seed: u64,
 ) -> f64 {
-    let mut rng = RngState::from_seed(world_seed);
     let mut world = state.clone();
-    resample_hidden_hands(&mut world, me, &mut rng);
-    world.rng = RngState::from_seed(rng.next_u64());
+    determinize(&mut world, me, world_seed);
 
     let n = world.num_players();
     let mut legal = Vec::new();
@@ -216,6 +214,16 @@ fn rollout(
     let others = (n - 1) as f64;
     let margin = final_score(&world, me as PlayerId) as f64 - others_score / others;
     beaten / others + MARGIN_TIE_BREAK * margin
+}
+
+/// Turn `world` into one sample of what `me` cannot see: the other players'
+/// hands are redealt from the cards hidden from `me`, and the RNG that deals
+/// later ages is reseeded. The same `world_seed` gives the same sample, so
+/// search can compare candidate moves in shared worlds.
+pub fn determinize(world: &mut GameState, me: PlayerId, world_seed: u64) {
+    let mut rng = RngState::from_seed(world_seed);
+    resample_hidden_hands(world, me, &mut rng);
+    world.rng = RngState::from_seed(rng.next_u64());
 }
 
 /// Deal the other players' hands afresh from the cards `me` cannot see,

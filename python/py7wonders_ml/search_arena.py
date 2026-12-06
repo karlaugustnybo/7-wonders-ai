@@ -1,0 +1,123 @@
+"""Decision-time search in a table arena: does a network play better when it
+searches each decision with rollouts it plays itself?
+
+    cd python && uv run python -m py7wonders_ml.search_arena \\
+        --model ../checkpoints_hub/frozen/r2d-canonical.pt \\
+        --opponent ../checkpoints_hub/frozen/r2d-final.pt --players 3 --tables 120
+
+One seat per table, rotating with the table, is the searching agent; the
+other seats play ``--opponent`` greedily. Search is the trainer's ``exit``
+search: the top ``--candidates`` policy moves, each played to the end in
+``--worlds`` determinized worlds. ``--candidates 1`` turns search off and
+gives the baseline on the same deals, so compare the two runs pairwise.
+
+The deals are held out from training but are not the strength arena's, so
+the numbers are comparable to each other, not to the leaderboard.
+"""
+
+from __future__ import annotations
+
+from .resources import apply_limits
+
+apply_limits()
+
+import argparse  # noqa: E402
+import time  # noqa: E402
+
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+
+import py7wonders  # noqa: E402
+
+from . import action_net  # noqa: E402
+from .trainer import BRANCH_TABLES_MAX, observe_rows, policy_act, search, step  # noqa: E402
+
+DEAL_BASE = 950_000_000  # above the trainer's seeds and away from the arena's
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    torch.manual_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
+    model = action_net.load(args.model).to(args.device)
+    opponent = action_net.load(args.opponent).to(args.device)
+    for players in args.players:
+        start = time.perf_counter()
+        rank, points, others = play(args, model, opponent, players, rng)
+        n = len(rank)
+        half_width = 196 * rank.std(ddof=1) / np.sqrt(n)
+        print(
+            f"{players}p  tables={n}  strength={100 * rank.mean():.1f} ± {half_width:.1f}"
+            f"  win={100 * (rank == 1.0).mean():.1f}%  points={points.mean():.1f}"
+            f"  opponents={others.mean():.1f}  ({time.perf_counter() - start:.0f} s)",
+            flush=True,
+        )
+        if args.out:
+            np.savez(f"{args.out}-{players}p.npz", rank=rank, points=points, others=others)
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(prog="py7wonders_ml.search_arena")
+    ap.add_argument("--model", required=True, help="the searching network")
+    ap.add_argument("--opponent", required=True, help="network in every other seat, greedy")
+    ap.add_argument("--players", default="3,7", help="comma-separated player counts")
+    ap.add_argument("--tables", type=int, default=120, help="games per player count")
+    ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
+    ap.add_argument("--worlds", type=int, default=16)
+    ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
+    ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    args = ap.parse_args(argv)
+    args.players = [int(p) for p in args.players.split(",")]
+    assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one decision forks too many worlds"
+    return args
+
+
+def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One game per table; returns the searcher's rank score and points, and
+    the mean points of its opponents, per table."""
+    canonical = action_net.plays_canonical(model)
+    venv = py7wonders.VecEnv(num_envs=args.tables, players=players, seed=DEAL_BASE, canonical_payments=canonical)
+    tables = venv.num_envs
+    searcher = np.zeros(tables * players, bool)
+    searcher[np.arange(tables) * players + np.arange(tables) % players] = True
+    rank = np.full(tables, np.nan)
+    points = np.full(tables, np.nan)
+    others = np.full(tables, np.nan)
+    # Every table plays one deal; tables re-dealt after finishing are ignored.
+    for _ in range(64):
+        if not np.isnan(rank).any():
+            break
+        rows, seat_index = observe_rows(venv, None, half=False)
+        choices = np.full(tables * players, -1, np.int32)
+        mine = searcher[seat_index]
+        theirs = np.nonzero(~mine)[0]
+        choices[seat_index[theirs]] = policy_act(opponent, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
+        choices[seat_index[mine]] = choose(args, model, venv, rows, seat_index, np.nonzero(mine)[0], rng)
+        done, rank_score, scores = step(venv, choices)
+        for e in np.nonzero(done & np.isnan(rank))[0]:
+            seat = e % players
+            rank[e] = rank_score[e, seat]
+            points[e] = scores[e, seat]
+            others[e] = (scores[e].sum() - scores[e, seat]) / (players - 1)
+    assert not np.isnan(rank).any(), "a table did not finish"
+    return rank, points, others
+
+
+def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
+    """The searcher's move for rows ``mine``: greedy, or searched in chunks
+    that fit one branch."""
+    choice = policy_act(model, rows.select(torch.from_numpy(mine)), sample=False)[0].numpy()
+    if args.candidates == 1:
+        return choice
+    open_rows = np.nonzero(rows.counts.numpy()[mine] > 1)[0]
+    chunk = BRANCH_TABLES_MAX // (args.candidates * args.worlds)
+    for start in range(0, len(open_rows), chunk):
+        part = open_rows[start : start + chunk]
+        picked = rows.select(torch.from_numpy(mine[part]))
+        choice[part] = search(model, venv, picked, seat_index[mine[part]], args, rng)[0]
+    return choice
+
+
+if __name__ == "__main__":
+    main()

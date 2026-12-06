@@ -9,8 +9,13 @@ features:
     logit_i = scorer([h, a_i, h * a_i])                 # [B, A]
     value  = sigmoid(value_head(h))                     # predicted rank score
 
-Padding slots (card id 0) are masked out. Checkpoints are saved with
-``architecture="action-scoring"`` and load through ``load``.
+Padding slots (card id 0) are masked out. ``EntityNet`` is the attention
+variant with the same inputs and outputs. Checkpoints record which one they
+hold (``architecture``) and load through ``load``.
+
+Either network can carry an auxiliary head (``aux_outputs``) that predicts
+final points of the viewer and both neighbours. It only shapes training
+(points are a denser signal than rank); acting ignores it.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ import py7wonders
 
 ARCHITECTURE = "action-scoring"
 MASKED_LOGIT = -1e9
+AUX_OUTPUTS = 3  # final points / 50 of the viewer, its left and its right neighbour
 
 
 def _mlp(sizes: list[int]) -> nn.Sequential:
@@ -46,6 +52,7 @@ class ActionScoringNet(nn.Module):
         card_dim: int = 32,
         depth: int = 2,
         canonical_payments: bool = False,
+        aux_outputs: int = 0,
     ):
         super().__init__()
         # ``canonical_payments``: the policy is offered one payment per play
@@ -58,6 +65,7 @@ class ActionScoringNet(nn.Module):
             "card_dim": card_dim,
             "depth": depth,
             "canonical_payments": canonical_payments,
+            "aux_outputs": aux_outputs,
         }
         assert depth >= 1
         # ``depth`` linear layers per encoder. Checkpoints from before the
@@ -67,6 +75,7 @@ class ActionScoringNet(nn.Module):
         self.action_encoder = nn.Sequential(_mlp([action_size + card_dim] + [hidden] * depth), nn.ReLU())
         self.scorer = _mlp([3 * hidden, hidden, 1])
         self.value_head = _mlp([hidden, hidden // 2, 1])
+        self.aux_head = _mlp([hidden, hidden // 2, aux_outputs]) if aux_outputs else None
 
     def forward(
         self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor
@@ -75,23 +84,142 @@ class ActionScoringNet(nn.Module):
 
         Returns masked logits [B, A] and value [B] in (0, 1).
         """
-        h = self.state_encoder(obs)
-        a = self.action_encoder(torch.cat([features, self.card_embedding(card_ids)], dim=-1))
-        hb = h.unsqueeze(1).expand_as(a)
-        logits = self.scorer(torch.cat([hb, a, hb * a], dim=-1)).squeeze(-1)
-        logits = logits.masked_fill(card_ids == 0, MASKED_LOGIT)
-        value = torch.sigmoid(self.value_head(h)).squeeze(-1)
+        logits, value, _ = self.heads(obs, features, card_ids)
         return logits, value
 
+    def heads(
+        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """``forward`` plus the aux prediction [B, aux_outputs] (None without the head)."""
+        h = self.state_encoder(obs)
+        a = self.action_encoder(torch.cat([features, self.card_embedding(card_ids)], dim=-1))
+        return _score(self, h, a, card_ids)
 
-def save(model: ActionScoringNet, path: Path, **extra) -> None:
+
+def _score(model, h: torch.Tensor, a: torch.Tensor, card_ids: torch.Tensor):
+    """Shared output layer: logits from state ``h`` [B, H] and actions ``a`` [B, A, H]."""
+    hb = h.unsqueeze(1).expand_as(a)
+    logits = model.scorer(torch.cat([hb, a, hb * a], dim=-1)).squeeze(-1)
+    logits = logits.masked_fill(card_ids == 0, MASKED_LOGIT)
+    value = torch.sigmoid(model.value_head(h)).squeeze(-1)
+    aux = model.aux_head(h) if model.aux_head is not None else None
+    return logits, value, aux
+
+
+class EntityNet(nn.Module):
+    """Attention over the table instead of one flat observation vector.
+
+    Each seat is a token: its 42 features plus a learned embedding of where
+    it sits relative to the viewer (left, right, two to the left, …), so
+    "my left neighbour" is one identity at every table size and absent seats
+    are masked out instead of read as zeros. A global token carries the age,
+    turn and hand colours. ``depth`` transformer layers mix the seats.
+
+    Actions are encoded as in ``ActionScoringNet``, then one decoder layer
+    lets each action attend to the other actions (what else could I do with
+    this card?) and to the seats (who sells me this, whom does it block?).
+    Logits and value come from the global token, as in ``ActionScoringNet``.
+    """
+
+    ARCHITECTURE = "entity"
+
+    def __init__(
+        self,
+        obs_size: int,
+        action_size: int,
+        card_vocab: int,
+        hidden: int = 128,
+        card_dim: int = 32,
+        depth: int = 2,
+        canonical_payments: bool = False,
+        aux_outputs: int = 0,
+        attention_heads: int = 4,
+    ):
+        super().__init__()
+        self.config = {
+            "obs_size": obs_size,
+            "action_size": action_size,
+            "card_vocab": card_vocab,
+            "hidden": hidden,
+            "card_dim": card_dim,
+            "depth": depth,
+            "canonical_payments": canonical_payments,
+            "aux_outputs": aux_outputs,
+            "attention_heads": attention_heads,
+        }
+        # Schema v3: global, then seats in viewer order, then hand colours.
+        self.global_size, self.seats, self.seat_size, hand_size = 7, 7, 42, 8
+        assert obs_size == self.global_size + self.seats * self.seat_size + hand_size, "EntityNet reads schema v3"
+        self.global_token = nn.Linear(self.global_size + hand_size, hidden)
+        self.seat_token = nn.Linear(self.seat_size, hidden)
+        self.seat_position = nn.Parameter(torch.zeros(self.seats, hidden))
+        nn.init.normal_(self.seat_position, std=0.02)
+
+        def layer(cls):
+            return cls(hidden, attention_heads, 2 * hidden, dropout=0.0, batch_first=True, norm_first=True)
+
+        self.table = nn.TransformerEncoder(layer(nn.TransformerEncoderLayer), depth, enable_nested_tensor=False)
+        self.card_embedding = nn.Embedding(card_vocab, card_dim, padding_idx=0)
+        self.action_encoder = nn.Sequential(_mlp([action_size + card_dim, hidden, hidden]), nn.ReLU())
+        self.actions = layer(nn.TransformerDecoderLayer)
+        self.norm = nn.LayerNorm(hidden)
+        self.scorer = _mlp([3 * hidden, hidden, 1])
+        self.value_head = _mlp([hidden, hidden // 2, 1])
+        self.aux_head = _mlp([hidden, hidden // 2, aux_outputs]) if aux_outputs else None
+
+    def forward(
+        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        logits, value, _ = self.heads(obs, features, card_ids)
+        return logits, value
+
+    def heads(self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor):
+        b = obs.shape[0]
+        g, s = self.global_size, self.seat_size
+        seats = obs[:, g : g + self.seats * s].reshape(b, self.seats, s)
+        hand = obs[:, g + self.seats * s :]
+        tokens = torch.cat(
+            [
+                self.global_token(torch.cat([obs[:, :g], hand], dim=-1)).unsqueeze(1),
+                self.seat_token(seats) + self.seat_position,
+            ],
+            dim=1,
+        )
+        # Seat feature 0 is "present"; the global token is always kept.
+        absent = torch.cat([torch.zeros(b, 1, dtype=torch.bool, device=obs.device), seats[..., 0] == 0], dim=1)
+        table = self.norm(self.table(tokens, src_key_padding_mask=absent))
+        a = self.action_encoder(torch.cat([features, self.card_embedding(card_ids)], dim=-1))
+        a = self.norm(
+            self.actions(a, table, tgt_key_padding_mask=card_ids == 0, memory_key_padding_mask=absent)
+        )
+        return _score(self, table[:, 0], a, card_ids)
+
+
+ARCHITECTURES = {ARCHITECTURE: ActionScoringNet, EntityNet.ARCHITECTURE: EntityNet}
+
+
+def is_action_model(model) -> bool:
+    """Whether ``model`` is one of this module's action-scoring networks."""
+    return isinstance(model, tuple(ARCHITECTURES.values()))
+
+
+def add_aux_head(model) -> None:
+    """Give a network loaded without one the aux head (fresh weights)."""
+    if model.aux_head is not None:
+        return
+    hidden = model.config["hidden"]
+    model.aux_head = _mlp([hidden, hidden // 2, AUX_OUTPUTS])
+    model.config["aux_outputs"] = AUX_OUTPUTS
+
+
+def save(model, path: Path, **extra) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Write then rename: a training server can die mid-save, and a torn file
     # would replace the last good checkpoint.
     partial = path.with_name(path.name + ".partial")
     torch.save(
         {
-            "architecture": ARCHITECTURE,
+            "architecture": getattr(model, "ARCHITECTURE", ARCHITECTURE),
             "schema": "v3",
             "config": model.config,
             "model_state_dict": model.state_dict(),
@@ -102,20 +230,20 @@ def save(model: ActionScoringNet, path: Path, **extra) -> None:
     partial.replace(path)
 
 
-def load(path: str | Path) -> ActionScoringNet:
+def load(path: str | Path):
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
-    if ckpt.get("architecture") != ARCHITECTURE:
-        raise ValueError(f"{path} is not an {ARCHITECTURE} checkpoint")
+    if ckpt.get("architecture") not in ARCHITECTURES:
+        raise ValueError(f"{path} is not one of {sorted(ARCHITECTURES)}")
     return from_checkpoint(ckpt)
 
 
-def from_checkpoint(ckpt: dict) -> ActionScoringNet:
-    model = ActionScoringNet(**ckpt["config"])
+def from_checkpoint(ckpt: dict):
+    model = ARCHITECTURES[ckpt["architecture"]](**ckpt["config"])
     model.load_state_dict(ckpt["model_state_dict"])
     return model.eval()
 
 
-def grow_card_vocab(model: ActionScoringNet, card_vocab: int) -> None:
+def grow_card_vocab(model, card_vocab: int) -> None:
     """Extend the card embedding to ``card_vocab`` rows, keeping the trained ones.
 
     Base-game card ids stay fixed as cards are added after them, so a
@@ -137,7 +265,7 @@ def grow_card_vocab(model: ActionScoringNet, card_vocab: int) -> None:
 class ActionScoringAgent:
     """Greedy arena agent: argmax over the network's action scores."""
 
-    def __init__(self, model: ActionScoringNet):
+    def __init__(self, model):
         self.model = model.eval()
         self.action_size = py7wonders.SevenWondersEnv.action_size_v3()
 

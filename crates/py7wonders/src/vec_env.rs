@@ -21,6 +21,10 @@
 //! A finished table reports its result from `step` and starts the next deal at
 //! once (seeds `seed, seed + 1, …` in the order tables finish after the first
 //! `num_envs`), so callers never call `reset`.
+//!
+//! `branch` forks determinized copies of chosen tables for search: each copy
+//! sees one seat's view with the hidden cards resampled, and copies are never
+//! re-dealt, so a finished copy sits out until the caller drops the branch.
 
 use std::sync::Arc;
 
@@ -45,6 +49,11 @@ use pyo3::types::PyBytes;
 /// budget (1024 × 7 seats × ~90 actions × 46 floats ≈ 120 MB worst case).
 const NUM_ENVS_MAX: usize = 1024;
 
+/// Upper bound on copies per `branch`. Search forks many short-lived worlds
+/// per decision; with canonical payments (~10 actions per seat) 8192 copies
+/// stay near the training tables' worst case.
+const BRANCH_TABLES_MAX: usize = 8192;
+
 /// `observe`'s result: counts, obs, features and card ids as raw bytes.
 type Observation<'py> = (
     Bound<'py, PyBytes>,
@@ -68,6 +77,8 @@ pub struct PyVecEnv {
     observed: bool,
     /// Offer one payment per play (`canonical_payments`) instead of every plan.
     canonical: bool,
+    /// Deal a new game when a table finishes; false for `branch` copies.
+    redeal: bool,
 }
 
 #[pymethods]
@@ -104,6 +115,7 @@ impl PyVecEnv {
             legal: vec![Vec::new(); num_envs * players as usize],
             observed: false,
             canonical: canonical_payments,
+            redeal: true,
         };
         for _ in 0..num_envs {
             let (state, deal_seed) = venv.deal()?;
@@ -214,6 +226,57 @@ impl PyVecEnv {
         ))
     }
 
+    /// Determinized copies for search: copy `i` is table `tables[i]` as seat
+    /// `seats[i]` sees it, with the other hands and later deals resampled
+    /// from `world_seeds[i]` (equal seeds give equal worlds, so candidates
+    /// can share them). The copies keep this env's payment rule, never
+    /// re-deal, and report `done` once, on the step their game ends.
+    fn branch(
+        &self,
+        tables: Vec<usize>,
+        seats: Vec<u8>,
+        world_seeds: Vec<u64>,
+    ) -> PyResult<PyVecEnv> {
+        let count = tables.len();
+        if count == 0 || count > BRANCH_TABLES_MAX {
+            return Err(PyValueError::new_err(format!(
+                "branch takes 1..={BRANCH_TABLES_MAX} copies, got {count}"
+            )));
+        }
+        if seats.len() != count || world_seeds.len() != count {
+            return Err(PyValueError::new_err(format!(
+                "tables, seats and world_seeds differ in length: {count}, {}, {}",
+                seats.len(),
+                world_seeds.len()
+            )));
+        }
+        let players = self.players();
+        let mut envs = Vec::with_capacity(count);
+        for ((&table, &seat), &world_seed) in tables.iter().zip(&seats).zip(&world_seeds) {
+            if table >= self.envs.len() || seat as usize >= players {
+                return Err(PyValueError::new_err(format!(
+                    "no table {table} seat {seat} in {} tables of {players}",
+                    self.envs.len()
+                )));
+            }
+            let mut world = self.envs[table].clone();
+            agents::determinize(&mut world, seat, world_seed);
+            envs.push(world);
+        }
+        Ok(PyVecEnv {
+            config: self.config.clone(),
+            cards: self.cards.clone(),
+            wonders: self.wonders.clone(),
+            seeds: tables.iter().map(|&t| self.seeds[t]).collect(),
+            next_seed: 0,
+            legal: vec![Vec::new(); count * players],
+            observed: false,
+            canonical: self.canonical,
+            redeal: false,
+            envs,
+        })
+    }
+
     /// Built-in `agent`'s choice per (table, seat) for the last `observe`, as
     /// int32 bytes; -1 for a seat that sits out. Only the deterministic
     /// agents ("heuristic", "tuned") are accepted.
@@ -282,6 +345,10 @@ impl PyVecEnv {
         let legal = &self.legal;
         let advanced: Result<(), String> = py.detach(|| {
             for (e, state) in envs.iter_mut().enumerate() {
+                // Only branch copies stay finished; they sit out.
+                if matches!(state.phase, GamePhase::GameOver) {
+                    continue;
+                }
                 let joint: Vec<PlayerAction> = (0..players)
                     .filter_map(|seat| {
                         let row = e * players + seat;
@@ -306,7 +373,7 @@ impl PyVecEnv {
         });
         advanced.map_err(PyRuntimeError::new_err)?;
         for e in 0..num_envs {
-            if done[e] == 1 {
+            if self.redeal && done[e] == 1 {
                 let (state, deal_seed) = self.deal()?;
                 self.envs[e] = state;
                 self.seeds[e] = deal_seed;

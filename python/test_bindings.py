@@ -360,6 +360,54 @@ def test_vec_env_observe_shapes_and_validation():
     venv.step(np.zeros(rows, np.int32).tobytes())  # valid choices still step
 
 
+def test_vec_env_branch_determinizes_and_freezes():
+    """branch keeps the viewer's view, resamples what it cannot see by world
+    seed, and its copies sit out after game over instead of re-dealing."""
+    import numpy as np
+
+    venv = py7wonders.VecEnv(num_envs=2, players=3, seed=7, canonical_payments=True)
+
+    def rows(observation, size):
+        """Per row: (count, obs, features) of an observe() of every seat."""
+        counts, obs, features, _ = observation
+        counts = np.frombuffer(counts, np.int32)
+        obs = np.frombuffer(obs, np.float32).reshape(-1, venv.observation_size)
+        features = np.frombuffer(features, np.float32).reshape(-1, venv.action_size)
+        ends = np.cumsum(counts)
+        assert len(counts) == size and (counts > 0).all()
+        return [(counts[i], obs[i], features[ends[i] - counts[i] : ends[i]]) for i in range(size)]
+
+    original = rows(venv.observe(), 6)
+    # Table 1 as seat 0 sees it, in worlds 5, 5 and 6.
+    branch = venv.branch([1, 1, 1], [0, 0, 0], [5, 5, 6])
+    copies = rows(branch.observe(), 9)
+    viewer = original[3]
+    for c in range(3):
+        count, obs, features = copies[3 * c]
+        assert count == viewer[0] and (obs == viewer[1]).all() and (features == viewer[2]).all()
+    seat_features = [np.concatenate([copies[3 * c + s][2].ravel() for s in (1, 2)]) for c in range(3)]
+    assert np.array_equal(seat_features[0], seat_features[1]), "equal world seeds give equal worlds"
+    assert not np.array_equal(seat_features[0], seat_features[2]), "another seed resamples the hidden hands"
+
+    finished = np.zeros(3, int)
+    for _ in range(64):
+        counts = np.frombuffer(branch.observe()[0], np.int32)
+        if (counts == 0).all():
+            break
+        done, _, _ = branch.step(np.where(counts > 0, 0, -1).astype(np.int32).tobytes())
+        finished += np.frombuffer(done, np.uint8)
+    assert (finished == 1).all(), "each copy reports done once and is not re-dealt"
+    done, _, _ = branch.step(np.full(9, -1, np.int32).tobytes())
+    assert not np.frombuffer(done, np.uint8).any()
+
+    for bad in (([0, 1], [0], [1, 2]), ([2], [0], [1]), ([0], [3], [1])):
+        try:
+            venv.branch(*bad)
+            raise AssertionError(f"branch{bad} must be rejected")
+        except ValueError:
+            pass
+
+
 if __name__ == "__main__":
     test_env_creation()
     print("  test_env_creation passed")
@@ -403,4 +451,6 @@ if __name__ == "__main__":
     print("  test_vec_env_heuristic_matches_autoplay passed")
     test_vec_env_observe_shapes_and_validation()
     print("  test_vec_env_observe_shapes_and_validation passed")
+    test_vec_env_branch_determinizes_and_freezes()
+    print("  test_vec_env_branch_determinizes_and_freezes passed")
     print("\nAll Python binding tests passed!")

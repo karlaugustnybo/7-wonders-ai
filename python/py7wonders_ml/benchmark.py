@@ -154,8 +154,9 @@ def load_checkpoint_model(path: str):
     arch = ckpt.get("architecture")
     obs_size = ckpt.get("obs_size", 369)
     max_actions = ckpt.get("max_actions", 512)
-    if arch == "action-scoring":
-        from .action_net import from_checkpoint
+    from .action_net import ARCHITECTURES, from_checkpoint
+
+    if arch in ARCHITECTURES:
 
         return from_checkpoint(ckpt)
     if arch == "residual":
@@ -180,9 +181,9 @@ def load_agent(spec: str) -> Agent:
         return BuiltinAgent(spec, salt=1)
     if spec.startswith("ckpt:"):
         model = load_checkpoint_model(spec[5:])
-        from .action_net import ActionScoringAgent, ActionScoringNet
+        from .action_net import ActionScoringAgent, is_action_model
 
-        if isinstance(model, ActionScoringNet):
+        if is_action_model(model):
             return ActionScoringAgent(model)
         return PolicyAgent(model)
     if spec.startswith("py:"):

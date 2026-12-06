@@ -8,7 +8,7 @@
 
 mod rollout;
 
-pub use rollout::{Objective, RolloutAgent};
+pub use rollout::{Objective, RolloutAgent, determinize};
 
 use engine::actions::{Action, LeaderRecruitAction};
 use engine::effects::Effect;
