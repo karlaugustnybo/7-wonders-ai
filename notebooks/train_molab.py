@@ -109,26 +109,60 @@ def _(CARGO_BIN, REPO, REPO_URL, build_button, mo, os, ref, shutil, subprocess, 
 
 @app.cell
 def _(mo):
-    mode = mo.ui.dropdown(["imitate", "selfplay"], value="imitate", label="Mode")
-    out = mo.ui.text(value="checkpoints_action/imitate", label="Output dir (under python/)")
-    init = mo.ui.text(value="", label="--init checkpoint (selfplay)")
-    extra = mo.ui.text_area(
-        value="--iterations 200 --eval-every 10 --num-envs 256 --minibatch-slots 131072",
-        label="Extra trainer arguments",
-        full_width=True,
+    # A form submits every field together with the click. Separate widgets plus a
+    # run button raced: a click could launch before typed text reached the kernel.
+    start_form = (
+        mo.md("{mode} {out} {init}\n\n{extra}")
+        .batch(
+            mode=mo.ui.dropdown(["imitate", "selfplay"], value="imitate", label="Mode"),
+            out=mo.ui.text(value="checkpoints_action/imitate", label="Output dir (under python/)"),
+            init=mo.ui.text(value="", label="--init checkpoint (selfplay)"),
+            extra=mo.ui.text_area(
+                value="--iterations 200 --eval-every 10 --num-envs 256 --minibatch-slots 131072",
+                label="Extra trainer arguments",
+                full_width=True,
+            ),
+        )
+        .form(submit_button_label="Start training")
     )
-    start_button = mo.ui.run_button(label="Start training")
-    mo.vstack([mo.hstack([mode, out, init], justify="start"), extra, start_button])
-    return extra, init, mode, out, start_button
+    stop_button = mo.ui.run_button(label="Stop training")
+    mo.vstack([start_form, stop_button])
+    return start_form, stop_button
+
+
+@app.function
+def trainer_pid(pid_file):
+    """The running trainer's pid, or None when no trainer is alive."""
+    import os
+
+    if not pid_file.exists():
+        return None
+    pid = int(pid_file.read_text())
+    try:
+        # The kernel is the trainer's parent: reap it if it exited, or it lingers
+        # as a zombie that still answers kill(pid, 0).
+        reaped, _ = os.waitpid(pid, os.WNOHANG)
+        return None if reaped == pid else pid
+    except ChildProcessError:
+        pass  # started by an earlier kernel; fall back to a liveness probe
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    return pid
 
 
 @app.cell
-def _(LOG, REPO, built, extra, init, mo, mode, os, out, start_button, subprocess, sys):
-    mo.stop(not start_button.value, mo.md(f"Ready on `{built}`. Press **Start training**."))
-    command = [sys.executable, "-m", "py7wonders_ml.trainer", mode.value, "--out", out.value]
-    if init.value.strip():
-        command += ["--init", init.value.strip()]
-    command += extra.value.split()
+def _(LOG, REPO, built, mo, os, start_form, subprocess, sys):
+    mo.stop(start_form.value is None, mo.md(f"Ready on `{built}`. Fill in the form and press **Start training**."))
+    PID_FILE = LOG.with_name("train.pid")
+    running = trainer_pid(PID_FILE)
+    mo.stop(running is not None, mo.md(f"Trainer pid {running} is still running. Stop it first."))
+    form = start_form.value
+    command = [sys.executable, "-m", "py7wonders_ml.trainer", form["mode"], "--out", form["out"].strip()]
+    if form["init"].strip():
+        command += ["--init", form["init"].strip()]
+    command += form["extra"].split()
     LOG.parent.mkdir(parents=True, exist_ok=True)
     log_file = open(LOG, "w")  # noqa: SIM115 - owned by the child process for its lifetime
     process = subprocess.Popen(
@@ -139,8 +173,19 @@ def _(LOG, REPO, built, extra, init, mo, mode, os, out, start_button, subprocess
         stderr=subprocess.STDOUT,
         start_new_session=True,  # survives this cell being re-run
     )
+    PID_FILE.write_text(str(process.pid))
     mo.md(f"Started pid {process.pid}: `{' '.join(command[1:])}`")
-    return (process,)
+    return
+
+
+@app.cell
+def _(LOG, mo, os, stop_button):
+    mo.stop(not stop_button.value)
+    stopped = trainer_pid(LOG.with_name("train.pid"))
+    if stopped is not None:
+        os.killpg(stopped, 15)  # the trainer leads its own session, so this stops only it
+    mo.md(f"Stopped pid {stopped}." if stopped is not None else "No trainer is running.")
+    return
 
 
 @app.cell
