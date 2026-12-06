@@ -327,8 +327,8 @@ impl Default for Edition {
     }
 }
 
-/// Which expansions are enabled. The standard game ([`ExpansionSet::BASE`],
-/// also the default) is the base box plus the promo guilds.
+/// Which expansions are enabled. The base game ([`ExpansionSet::BASE`], also
+/// the default) is all `false`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ExpansionSet {
     pub leaders: bool,
@@ -337,8 +337,8 @@ pub struct ExpansionSet {
     pub edifice: bool,
     pub babel: bool,
     pub great_projects: bool,
-    /// Promo guilds (Architects; Mourners with Cities). On by default: they
-    /// join the guild pool of every standard game.
+    /// Promo guilds (Architects; Mourners with Cities). Off by default, so
+    /// standard games keep the boxed guild pool.
     pub promos: bool,
 }
 
@@ -350,7 +350,7 @@ impl ExpansionSet {
         edifice: false,
         babel: false,
         great_projects: false,
-        promos: true,
+        promos: false,
     };
     pub const LEADERS: ExpansionSet = ExpansionSet {
         leaders: true,
@@ -359,7 +359,7 @@ impl ExpansionSet {
         edifice: false,
         babel: false,
         great_projects: false,
-        promos: true,
+        promos: false,
     };
     pub fn is_base_only(self) -> bool {
         self == ExpansionSet::BASE

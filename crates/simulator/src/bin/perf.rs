@@ -132,7 +132,8 @@ impl Ctx {
                 edifice: true,
                 babel: true,
                 great_projects: true,
-                promos: true,
+                // Kept off so the perf fingerprint stays comparable.
+                promos: false,
             };
             config.starting_coins = 6;
         }

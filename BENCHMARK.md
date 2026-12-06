@@ -74,10 +74,11 @@ Protocol (`standard` suite, base game, schema 3):
 
 The champion is `bench/champion.pt`, a frozen copy of `action-ppo-v1`,
 played greedily. A standard run takes about 20 s. When the promo guilds
-joined the card list, its card embedding grew from 135 to 150 rows: the
-base-card rows are unchanged, the three promo guilds got the mean of the
-base guilds' embeddings, and the expansion rows are zero (the checkpoint's
-`migrated` field records this and the original's hash).
+and new expansion cards joined the card list, its card embedding grew from
+135 to 150 rows: the base-card rows are unchanged, the three promo guilds
+got the mean of the base guilds' embeddings, and the expansion rows are zero
+(the checkpoint's `migrated` field records this and the original's hash).
+Base games never deal those cards, so it plays exactly as trained.
 
 - **Duplicate format**: every deal is replayed with the candidate in every
   seat, so seat and card luck cancel.
@@ -116,25 +117,26 @@ Rules:
 
 Arena entries are tagged with the rules they ran under, and the leaderboard
 only shows entries for the current `RULES` in `benchmark.py`. The current tag
-is `"2e-promos"`: the audited Second Edition rules, with the promo guilds
-(Architects; Mourners with Cities) dealt by default. Earlier entries are
-`"2e"`. Bump `RULES` whenever card, Wonder or scoring data changes.
+is `"2e.1"`: the audited Second Edition rules. Promo guilds are off by
+default (`promos=True` deals them); `"2e-promos"` entries were logged with
+them on, `"2e"` ones before the audit. Bump `RULES` whenever card, Wonder or
+scoring data changes.
 
-Speed (Apple Silicon, one core): about 31,300 games/s for base 3p, 14,100 for
+Speed (Apple Silicon, one core): about 31,500 games/s for base 3p, 14,200 for
 base 7p, 6,900 for all expansions 7p, 9,800 for heuristic 7p. The rules audit
 cost the expansion and heuristic workloads (the expansions now implement
 leader powers, Cities and Armada fully), not the base game. `VecEnv` (batched, GIL released) steps
 about 10,000 7p games/s from Python; the old per-seat Python loop managed
 about 1,000.
 
-Strength (standard suite, schema 3, rules `2e-promos`):
+Strength (standard suite, schema 3, rules `2e.1`):
 
 | agent | strength | vs `tuned` (7p) |
 |---|---|---|
-| `action-ppo-v1` = champion (PPO from imitate-v1, 200 iterations) | 50.0 | 84.6 |
-| `tuned` (heuristic with CEM-tuned weights, see below) | 30.4 ± 1.8 | 50.0 |
-| heuristic | 10.1 ± 1.1 | 25.6 |
-| greedy | 2.3 ± 0.4 | 2.9 |
+| `action-ppo-v1` = champion (PPO from imitate-v1, 200 iterations) | 50.0 | 85.1 |
+| `tuned` (heuristic with CEM-tuned weights, see below) | 30.3 ± 1.8 | 50.0 |
+| heuristic | 9.9 ± 1.1 | 25.5 |
+| greedy | 2.1 ± 0.4 | 3.2 |
 | random | 0.2 ± 0.1 | 0.9 |
 
 Under rules `2e`, `rollout-256` (Monte Carlo search over `tuned` playouts)

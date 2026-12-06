@@ -55,9 +55,9 @@ HISTORY = REPO / "bench" / "strength-history.jsonl"
 SCHEMA = 3
 # Rules the engine plays. Results under other rules are not comparable, so the
 # leaderboard and `compare` only read entries logged under this one. Bump it
-# whenever card, Wonder or scoring data changes. "2e-promos": the audited
-# Second Edition rules with the promo guilds dealt by default.
-RULES = "2e-promos"
+# whenever card, Wonder or scoring data changes. "2e.1": the audited Second
+# Edition rules (2026-12-06); "2e-promos" was the same with promo guilds dealt.
+RULES = "2e.1"
 # Deal seeds live far above anything the training scripts use, so the
 # benchmark stays held out. Never train on seeds in [DEAL_BASE, DEAL_BASE + 1e6).
 DEAL_BASE = 900_000_000

@@ -499,10 +499,10 @@ impl PyEnv {
     ///     edifice: Enable the Edifice expansion.
     ///     babel: Enable the Babel expansion (includes Great Projects).
     ///     promos: Add the promo guilds (Architects, Mourners; with
-    ///         cities, also the Shadow Guild). On by default.
+    ///         cities, also the Shadow Guild).
     ///     wonder_sides: "day", "night" or "random" (one draw per board).
     #[new]
-    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=true, wonder_sides="day"))]
+    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         players: u8,
@@ -1255,7 +1255,7 @@ struct PyBatch {
 impl PyBatch {
     /// Create `num_envs` independent environments.
     #[new]
-    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=true, wonder_sides="day"))]
+    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
