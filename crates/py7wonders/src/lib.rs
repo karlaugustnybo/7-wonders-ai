@@ -628,7 +628,8 @@ impl PyEnv {
     ///     ("recruit", leader_id)
     ///     ("discard_leader", leader_id)
     ///     ("wonder_leader", leader_id, stage, (left, right, coins, free_reason))
-    fn legal_actions(&self, py: Python, player: u8) -> PyResult<Vec<Py<PyAny>>> {
+    #[pyo3(signature = (player, canonical=false))]
+    fn legal_actions(&self, py: Python, player: u8, canonical: bool) -> PyResult<Vec<Py<PyAny>>> {
         let state = self
             .state
             .as_ref()
@@ -637,7 +638,7 @@ impl PyEnv {
             let actions = leader_legal_actions(state, player as PlayerId);
             Ok(actions.iter().map(|a| leader_action_to_py(py, a)).collect())
         } else {
-            let actions = legal_actions(state, player as PlayerId);
+            let actions = player_actions(state, player as PlayerId, canonical);
             Ok(actions.iter().map(|a| action_to_py(py, a)).collect())
         }
     }
@@ -1069,13 +1070,19 @@ impl PyEnv {
     /// Action features v3 for `player`'s legal actions, in `legal_actions`
     /// order: `(features, card_ids)` with `features` flat, row-major
     /// `[len(legal_actions), action_size_v3()]` and ids `card id + 1`.
-    fn action_features_v3(&self, py: Python, player: u8) -> PyResult<(Vec<f32>, Vec<u32>)> {
+    #[pyo3(signature = (player, canonical=false))]
+    fn action_features_v3(
+        &self,
+        py: Python,
+        player: u8,
+        canonical: bool,
+    ) -> PyResult<(Vec<f32>, Vec<u32>)> {
         let state = self
             .state
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
         Ok(py.detach(|| {
-            let actions = legal_actions(state, player as PlayerId);
+            let actions = player_actions(state, player as PlayerId, canonical);
             engine::schema_v3::action_tensors_v3(state, player as PlayerId, &actions)
         }))
     }
@@ -1360,4 +1367,14 @@ fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<vec_env::PyVecEnv>()?;
     m.add_class::<PyGameState>()?;
     Ok(())
+}
+
+/// `player`'s legal actions, with one payment per play when `canonical`
+/// (see `engine::actions::canonical_payments`).
+fn player_actions(state: &GameState, player: PlayerId, canonical: bool) -> Vec<Action> {
+    let mut actions = legal_actions(state, player);
+    if canonical {
+        engine::actions::canonical_payments(state, player, &mut actions);
+    }
+    actions
 }

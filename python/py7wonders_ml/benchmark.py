@@ -256,6 +256,8 @@ def run_suite_batched(candidate, opponent, suite: Suite, device) -> dict:
     calls it: one pass per decision made a quick eval take minutes on a busy
     molab CPU. Results match ``run_suite`` up to float ties in the argmax.
     """
+    from .action_net import plays_canonical
+
     n = suite.players
     games = [(d, seat) for d in range(suite.deals) for seat in range(n)]
     envs = [py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + d) for d, _ in games]
@@ -267,11 +269,17 @@ def run_suite_batched(candidate, opponent, suite: Suite, device) -> dict:
         active = [g for g, env in enumerate(envs) if not env.is_done()]
         if not active:
             break
-        legal = {(g, p): envs[g].legal_actions(player=p) for g in active for p in range(n)}
+        # Each network chooses from the list it was trained on: every payment
+        # plan, or one per play.
+        legal = {
+            (g, p): envs[g].legal_actions(p, canonical=plays_canonical(nets[p == games[g][1]]))
+            for g in active
+            for p in range(n)
+        }
         choice = {key: 0 for key, actions in legal.items() if len(actions) == 1}
         for is_candidate, net in nets.items():
             keys = [k for k, a in legal.items() if len(a) > 1 and (k[1] == games[k[0]][1]) == is_candidate]
-            choice |= _argmax_batch(net, envs, keys, device)
+            choice |= _argmax_batch(net, envs, keys, device, plays_canonical(net))
         for g in active:
             envs[g].step([legal[g, p][choice[g, p]] if legal[g, p] else None for p in range(n)])
     assert all(env.is_done() for env in envs), f"{suite.name}: games still running after {STEPS_MAX} steps"
@@ -282,7 +290,7 @@ def run_suite_batched(candidate, opponent, suite: Suite, device) -> dict:
 STEPS_MAX = 200
 
 
-def _argmax_batch(net, envs, keys, device) -> dict:
+def _argmax_batch(net, envs, keys, device, canonical: bool) -> dict:
     """Greedy choice for each (game, player) in ``keys``.
 
     Payment splits make a few action lists hundreds long while most are short,
@@ -290,7 +298,7 @@ def _argmax_batch(net, envs, keys, device) -> dict:
     width rounded up to a power of two, one forward pass per group, which keeps
     padding under half of each group.
     """
-    encoded = [envs[g].action_features_v3(p) for g, p in keys]
+    encoded = [envs[g].action_features_v3(p, canonical=canonical) for g, p in keys]
     groups: dict[int, list[int]] = {}
     for row, (_, ids) in enumerate(encoded):
         groups.setdefault(max(1, len(ids) - 1).bit_length(), []).append(row)

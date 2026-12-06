@@ -25,7 +25,7 @@
 use std::sync::Arc;
 
 use content::BaseContent;
-use engine::actions::{Action, PlayerAction, legal_actions_into};
+use engine::actions::{Action, PlayerAction, canonical_payments, legal_actions_into};
 use engine::cards::CardRegistry;
 use engine::rules::{advance, setup};
 use engine::schema_v3::{
@@ -66,13 +66,21 @@ pub struct PyVecEnv {
     /// indexes into these.
     legal: Vec<Vec<Action>>,
     observed: bool,
+    /// Offer one payment per play (`canonical_payments`) instead of every plan.
+    canonical: bool,
 }
 
 #[pymethods]
 impl PyVecEnv {
     #[new]
-    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day"))]
-    fn new(num_envs: usize, players: u8, seed: u64, wonder_sides: &str) -> PyResult<Self> {
+    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false))]
+    fn new(
+        num_envs: usize,
+        players: u8,
+        seed: u64,
+        wonder_sides: &str,
+        canonical_payments: bool,
+    ) -> PyResult<Self> {
         if num_envs == 0 || num_envs > NUM_ENVS_MAX {
             return Err(PyValueError::new_err(format!(
                 "num_envs must be in 1..={NUM_ENVS_MAX}, got {num_envs}"
@@ -95,6 +103,7 @@ impl PyVecEnv {
             next_seed: seed,
             legal: vec![Vec::new(); num_envs * players as usize],
             observed: false,
+            canonical: canonical_payments,
         };
         for _ in 0..num_envs {
             let (state, deal_seed) = venv.deal()?;
@@ -157,9 +166,14 @@ impl PyVecEnv {
         let players = self.players();
         let envs = &self.envs;
         let legal = &mut self.legal;
+        let canonical = self.canonical;
         let (counts, obs, features, ids) = py.detach(move || {
             for (row, actions) in legal.iter_mut().enumerate() {
-                legal_actions_into(&envs[row / players], (row % players) as PlayerId, actions);
+                let (state, seat) = (&envs[row / players], (row % players) as PlayerId);
+                legal_actions_into(state, seat, actions);
+                if canonical {
+                    canonical_payments(state, seat, actions);
+                }
             }
             let counts: Vec<i32> = legal.iter().map(|a| a.len() as i32).collect();
             let selected: Vec<usize> = (0..rows)

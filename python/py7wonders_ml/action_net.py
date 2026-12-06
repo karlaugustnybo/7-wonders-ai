@@ -45,8 +45,11 @@ class ActionScoringNet(nn.Module):
         hidden: int = 128,
         card_dim: int = 32,
         depth: int = 2,
+        canonical_payments: bool = False,
     ):
         super().__init__()
+        # ``canonical_payments``: the policy is offered one payment per play
+        # (``legal_actions(p, canonical=True)``), and must be in the arena too.
         self.config = {
             "obs_size": obs_size,
             "action_size": action_size,
@@ -54,6 +57,7 @@ class ActionScoringNet(nn.Module):
             "hidden": hidden,
             "card_dim": card_dim,
             "depth": depth,
+            "canonical_payments": canonical_payments,
         }
         assert depth >= 1
         # ``depth`` linear layers per encoder. Checkpoints from before the
@@ -138,12 +142,23 @@ class ActionScoringAgent:
         self.action_size = py7wonders.SevenWondersEnv.action_size_v3()
 
     def act(self, env: py7wonders.SevenWondersEnv, player: int) -> int:
-        features, ids = env.action_features_v3(player)
-        if len(ids) <= 1:
-            return 0
+        """Index into the full ``env.legal_actions(player)``."""
+        canonical = plays_canonical(self.model)
+        features, ids = env.action_features_v3(player, canonical=canonical)
+        choice = 0 if len(ids) <= 1 else self._argmax(env, player, features, ids)
+        if not canonical:
+            return choice
+        return env.legal_actions(player).index(env.legal_actions(player, canonical=True)[choice])
+
+    def _argmax(self, env: py7wonders.SevenWondersEnv, player: int, features: list[float], ids: list[int]) -> int:
         obs = torch.tensor(env.observation_tensor_v3(player)).unsqueeze(0)
         feats = torch.tensor(np.asarray(features, np.float32).reshape(1, len(ids), self.action_size))
         card_ids = torch.tensor(np.asarray(ids, np.int64)).unsqueeze(0)
         with torch.no_grad():
             logits, _ = self.model(obs, feats, card_ids)
         return int(logits[0].argmax())
+
+
+def plays_canonical(model: torch.nn.Module) -> bool:
+    """Whether ``model`` chooses among one payment per play (see ActionScoringNet)."""
+    return bool(model.config.get("canonical_payments", False))
