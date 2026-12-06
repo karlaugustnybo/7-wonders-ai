@@ -203,7 +203,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     ap.add_argument(
         "--opponent",
-        help="selfplay/td: frozen checkpoints for opponent seats, comma-separated; each table seats one",
+        action="append",
+        default=[],
+        help="selfplay/td: frozen checkpoint for opponent seats; repeat for a league, each table seats one",
     )
     ap.add_argument(
         "--opponent-share",
@@ -268,7 +270,7 @@ def initial_model(args, venv: py7wonders.VecEnv):
 
 def initial_opponents(args, venv: py7wonders.VecEnv) -> list:
     opponents = []
-    for path in args.opponent.split(",") if args.opponent else []:
+    for path in args.opponent:
         opponent = action_net.load(path).to(args.device)
         assert opponent.config["card_vocab"] == venv.card_vocab_size
         opponents.append(opponent)
