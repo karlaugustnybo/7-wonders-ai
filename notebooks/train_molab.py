@@ -35,7 +35,6 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import os
-    import shutil
     import subprocess
     import sys
     import time
@@ -45,18 +44,18 @@ def _():
 
     REPO_URL = "https://github.com/karlaugustnybo/7-wonders-ai.git"
     REPO = Path.home() / "7-wonders-ai"
-    CARGO_BIN = Path.home() / ".cargo" / "bin"
     from dotenv import load_dotenv
 
     # Durable copy of every run; the local runs/ is scratch that molab wipes.
     HF_REPO = "Hourglass4566/7-wonders-checkpoints"
     load_dotenv(mo.notebook_dir() / ".env")  # HF_TOKEN, kept by molab's Secrets panel
+    # Each run's pid file lives in its directory. Both are wiped with the server
+    # on purpose: a pid from a dead server could be reused by an unrelated process.
     RUNS = Path.home() / "runs"
-    CURRENT_RUN = RUNS / "current.txt"
-    # Ephemeral on purpose: a pid from a dead server could be reused by an
-    # unrelated process on the next one.
-    PID_FILE = Path.home() / "train.pid"
-    return CARGO_BIN, CURRENT_RUN, HF_REPO, PID_FILE, REPO, REPO_URL, RUNS, mo, os, shutil, subprocess, sys, time
+    # Runs at once. Each steps its tables on about one CPU core; the GPU has
+    # room for far more than the machine's cores can feed.
+    RUNS_MAX = os.cpu_count() or 1
+    return HF_REPO, REPO, REPO_URL, RUNS, RUNS_MAX, mo, os, subprocess, sys, time
 
 
 @app.cell
@@ -65,10 +64,11 @@ def _(HF_REPO, mo):
     # Train on molab
 
     1. **Build** clones the repo at the chosen ref and compiles the engine
-       (first build: a few minutes for Rust).
-    2. **Start** runs the trainer in the background and mirrors the run to
+       (seconds when the wheel for these Rust sources is cached on HF).
+    2. **Start** runs a trainer in the background and mirrors its run to
        [{HF_REPO}](https://huggingface.co/{HF_REPO}) every two minutes and at
-       exit; the log refreshes below.
+       exit. Start several (up to one per CPU core) to run experiments side by
+       side on the one GPU; the logs refresh below.
     3. **Download** a run locally with
        `uvx --from huggingface_hub hf download {HF_REPO} --include '<run>/*' --local-dir checkpoints_hub`
        and evaluate it with `benchmark strength --suite standard --log`.
@@ -85,14 +85,12 @@ def _(mo):
 
 
 @app.cell
-def _(CARGO_BIN, REPO, REPO_URL, build_button, mo, os, ref, shutil, subprocess, sys):
+def _(HF_REPO, REPO, REPO_URL, build_button, mo, ref, subprocess, sys):
     mo.stop(not build_button.value, mo.md("Press **Build** to fetch and compile."))
-
-    build_env = {**os.environ, "PATH": f"{CARGO_BIN}{os.pathsep}{os.environ['PATH']}"}
 
     def run(cmd, cwd=None):
         """Run a setup command; raise with its output if it fails."""
-        result = subprocess.run(cmd, cwd=cwd, env=build_env, capture_output=True, text=True)
+        result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
         if result.returncode != 0:
             raise RuntimeError(f"{' '.join(map(str, cmd))} failed:\n{result.stdout}\n{result.stderr}")
         return result.stdout.strip()
@@ -103,15 +101,9 @@ def _(CARGO_BIN, REPO, REPO_URL, build_button, mo, os, ref, shutil, subprocess, 
     run(["git", "checkout", "--force", "FETCH_HEAD"], cwd=REPO)
     commit = run(["git", "log", "-1", "--format=%h %s"], cwd=REPO)
 
-    if shutil.which("cargo", path=build_env["PATH"]) is None:
-        run(["sh", "-c", "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"])
-    # maturin compiles the PyO3 extension into this kernel's environment.
-    run([sys.executable, "-m", "maturin", "build", "--release", "--out", str(REPO / "wheels")], cwd=REPO)
-    wheels = sorted((REPO / "wheels").glob("py7wonders-*.whl"), key=lambda p: p.stat().st_mtime)
-    if shutil.which("uv"):
-        run(["uv", "pip", "install", "--python", sys.executable, "--force-reinstall", str(wheels[-1])])
-    else:
-        run([sys.executable, "-m", "pip", "install", "--force-reinstall", str(wheels[-1])])
+    # Downloads the wheel cached in HF_REPO for these Rust sources, or installs
+    # rustup, compiles and caches it. Prints each step's duration.
+    steps = run([sys.executable, "-m", "py7wonders_ml.molab_build", "--repo", HF_REPO], cwd=REPO / "python")
 
     machine = run(
         [
@@ -124,7 +116,7 @@ def _(CARGO_BIN, REPO, REPO_URL, build_button, mo, os, ref, shutil, subprocess, 
         ]
     )
     built = commit
-    mo.md(f"Built `{commit}`  \n`{machine}`")
+    mo.md(f"Built `{commit}`  \n`{machine}`\n```\n{steps}\n```")
     return (built,)
 
 
@@ -146,9 +138,8 @@ def _(mo):
         )
         .form(submit_button_label="Start training")
     )
-    stop_button = mo.ui.run_button(label="Stop training")
-    mo.vstack([start_form, stop_button])
-    return start_form, stop_button
+    start_form
+    return (start_form,)
 
 
 @app.function
@@ -173,69 +164,105 @@ def trainer_pid(pid_file):
     return pid
 
 
+@app.function
+def live_runs(runs):
+    """Names of the runs whose trainer is still alive, oldest first."""
+    if not runs.exists():
+        return []
+    dirs = sorted((d for d in runs.iterdir() if d.is_dir()), key=lambda d: d.stat().st_mtime)
+    return [d.name for d in dirs if trainer_pid(d / "trainer.pid") is not None]
+
+
 @app.cell
-def _(CURRENT_RUN, HF_REPO, PID_FILE, REPO, RUNS, built, mo, os, start_form, subprocess, sys, time):
+def _(HF_REPO, REPO, RUNS, RUNS_MAX, built, mo, os, start_form, subprocess, sys, time):
     from huggingface_hub import hf_hub_download
 
-    mo.stop(start_form.value is None, mo.md(f"Ready on `{built}`. Fill in the form and press **Start training**."))
-    # Without the token nothing leaves the machine, and a restart loses the run.
-    mo.stop(not os.environ.get("HF_TOKEN"), mo.md("Add `HF_TOKEN` in the Secrets panel first."))
-    running = trainer_pid(PID_FILE)
-    mo.stop(running is not None, mo.md(f"Trainer pid {running} is still running. Stop it first."))
     form = start_form.value
-    name = form["name"].strip() or f"{form['mode']}-{time.strftime('%Y%m%d-%H%M', time.gmtime())}"
-    run_dir = RUNS / name
-    # A fresh directory per run: never let a new run overwrite an old run's best.pt.
-    mo.stop(run_dir.exists(), mo.md(f"`runs/{name}` already exists. Pick another run name."))
-    trainer = [sys.executable, "-m", "py7wonders_ml.trainer", form["mode"], "--out", str(run_dir)]
-    if form["init"].strip():
-        # Raises if the file is not in the repo: never start from the wrong weights.
-        init_path = hf_hub_download(HF_REPO, form["init"].strip(), local_dir=RUNS.parent / "init")
-        trainer += ["--init", init_path]
-    trainer += form["extra"].split()
-    command = [sys.executable, "-m", "py7wonders_ml.hub_sync", "--repo", HF_REPO, "--dir", str(run_dir), "--", *trainer]
-    run_dir.mkdir(parents=True)
-    (run_dir / "command.txt").write_text(f"commit: {built}\n{' '.join(trainer[1:])}\n")
-    log_file = open(run_dir / "train.log", "w")  # noqa: SIM115 - owned by the child process for its lifetime
-    process = subprocess.Popen(
-        command,
-        cwd=REPO / "python",
-        env={**os.environ, "PY7W_RESOURCE_LIMITS": "off", "PYTHONUNBUFFERED": "1"},
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,  # survives this cell being re-run
-    )
-    PID_FILE.write_text(str(process.pid))
-    CURRENT_RUN.write_text(name)
-    mo.md(f"Started pid {process.pid} into `runs/{name}`, mirrored to `{HF_REPO}/{name}`: `{' '.join(trainer[1:])}`")
-    return
+    name = None if form is None else form["name"].strip() or f"{form['mode']}-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}"
+    live = live_runs(RUNS)
+    started = None
+    if form is None:
+        start_note = f"Ready on `{built}`. Fill in the form and press **Start training**."
+    elif not os.environ.get("HF_TOKEN"):
+        # Without the token nothing leaves the machine, and a restart loses the run.
+        start_note = "Add `HF_TOKEN` in the Secrets panel first."
+    elif len(live) >= RUNS_MAX:
+        start_note = f"{len(live)} runs are going ({', '.join(live)}), one per CPU core. Stop one first."
+    elif (RUNS / name).exists():
+        # A fresh directory per run: never let a new run overwrite an old run's best.pt.
+        start_note = f"`runs/{name}` already exists. Pick another run name."
+    else:
+        run_dir = RUNS / name
+        trainer = [sys.executable, "-m", "py7wonders_ml.trainer", form["mode"], "--out", str(run_dir)]
+        if form["init"].strip():
+            # Raises if the file is not in the repo: never start from the wrong weights.
+            init_path = hf_hub_download(HF_REPO, form["init"].strip(), local_dir=RUNS.parent / "init")
+            trainer += ["--init", init_path]
+        trainer += form["extra"].split()
+        command = [sys.executable, "-m", "py7wonders_ml.hub_sync", "--repo", HF_REPO, "--dir", str(run_dir), "--", *trainer]
+        run_dir.mkdir(parents=True)
+        (run_dir / "command.txt").write_text(f"commit: {built}\n{' '.join(trainer[1:])}\n")
+        log_file = open(run_dir / "train.log", "w")  # noqa: SIM115 - owned by the child process for its lifetime
+        process = subprocess.Popen(
+            command,
+            cwd=REPO / "python",
+            # One CPU thread per run so parallel runs do not oversubscribe the
+            # cores; the network's work happens on the GPU.
+            env={**os.environ, "PY7W_RESOURCE_LIMITS": "off", "PYTHONUNBUFFERED": "1", "OMP_NUM_THREADS": "1"},
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,  # survives this cell being re-run
+        )
+        (run_dir / "trainer.pid").write_text(str(process.pid))
+        started = name
+        start_note = f"Started pid {process.pid} into `runs/{name}`, mirrored to `{HF_REPO}/{name}`: `{' '.join(trainer[1:])}`"
+    mo.md(start_note)
+    return (started,)
 
 
 @app.cell
-def _(PID_FILE, mo, os, stop_button):
-    mo.stop(not stop_button.value)
-    stopped = trainer_pid(PID_FILE)
+def _(RUNS, mo, started):
+    # Rebuilt when a run starts, so the newest run is offered.
+    started
+    running = live_runs(RUNS)
+    stop_form = mo.ui.dropdown(running, value=running[-1] if running else None, label="Run").form(
+        submit_button_label="Stop run"
+    )
+    stop_form
+    return (stop_form,)
+
+
+@app.cell
+def _(RUNS, mo, os, stop_form):
+    mo.stop(stop_form.value is None)
+    stopped = trainer_pid(RUNS / stop_form.value / "trainer.pid")
     if stopped is not None:
         # hub_sync leads its own session: the trainer stops, the final upload runs.
         os.killpg(stopped, 15)
-    mo.md(f"Stopped pid {stopped}." if stopped is not None else "No trainer is running.")
+    mo.md(f"Stopped `{stop_form.value}` (pid {stopped})." if stopped is not None else f"`{stop_form.value}` is not running.")
     return
 
 
 @app.cell
 def _(mo):
-    refresh = mo.ui.refresh(default_interval="15s", label="Log")
+    refresh = mo.ui.refresh(default_interval="15s", label="Logs")
     refresh
     return (refresh,)
 
 
 @app.cell
-def _(CURRENT_RUN, RUNS, mo, refresh):
+def _(RUNS, RUNS_MAX, mo, refresh):
     refresh
-    current = CURRENT_RUN.read_text().strip() if CURRENT_RUN.exists() else None
-    log = RUNS / current / "train.log" if current else None
-    log_tail = "\n".join(log.read_text().splitlines()[-40:]) if log and log.exists() else "(no log yet)"
-    mo.md(f"`runs/{current}`\n```\n{log_tail}\n```" if current else "No run started yet.")
+    # The newest runs first, as many as can run at once.
+    logs = sorted(RUNS.glob("*/train.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:RUNS_MAX]
+    alive = set(live_runs(RUNS))
+
+    def tail(log):
+        state = "running" if log.parent.name in alive else "stopped"
+        lines = "\n".join(log.read_text().splitlines()[-20:])
+        return f"`runs/{log.parent.name}` ({state})\n```\n{lines}\n```"
+
+    mo.md("\n\n".join(tail(log) for log in logs) if logs else "No run started yet.")
     return
 
 

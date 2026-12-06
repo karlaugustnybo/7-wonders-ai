@@ -2,13 +2,14 @@
 
 Two modes, run in this order:
 
-    # 1. Imitate the heuristic with online DAgger: the heuristic labels every
-    #    decision, while the network increasingly drives play itself, so it
-    #    learns to recover from its own mistakes.
+    # 1. Imitate the teacher (`--teacher`, default the tuned heuristic) with
+    #    online DAgger: the teacher labels every decision, while the network
+    #    increasingly drives play itself, so it learns to recover from its own
+    #    mistakes.
     cd python && uv run python -m py7wonders_ml.trainer imitate --out checkpoints_action/imitate
 
     # 2. Improve past it with PPO, starting from the imitation checkpoint.
-    #    Learner seats play heuristic opponents (and itself on some tables);
+    #    Learner seats play teacher opponents (and itself on some tables);
     #    the reward is the arena's rank score, so training and evaluation agree.
     cd python && uv run python -m py7wonders_ml.trainer selfplay \\
         --init checkpoints_action/imitate/best.pt --out checkpoints_action/ppo
@@ -35,6 +36,9 @@ import argparse  # noqa: E402
 import copy  # noqa: E402
 import math  # noqa: E402
 import time  # noqa: E402
+from collections import defaultdict  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -55,6 +59,10 @@ INFERENCE_SLOTS = 65_536  # padded action slots per no-grad forward pass while a
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    # TF32 matmuls: several times faster on the GPU's tensor cores, and
+    # plenty precise for a policy trained with clipped, noisy gradients.
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
     venvs = make_venvs(args)
@@ -66,14 +74,17 @@ def main(argv: list[str] | None = None) -> None:
     imitation = ImitationState(venvs)
     print(f"{args.mode}: players={args.players} envs={args.num_envs} params={param_count(model):,} device={args.device}")
     for iteration in range(1, args.iterations + 1):
+        clock = Stopwatch()
         if args.mode == "imitate":
-            stats = imitate_iteration(args, iteration, model, optimizer, venvs, imitation, rng)
+            stats = imitate_iteration(args, iteration, model, optimizer, venvs, imitation, rng, clock)
         else:
-            stats = selfplay_iteration(args, model, optimizer, venvs, rng)
+            stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock)
         current, peak = footprint_mb()
         line = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in stats.items())
         print(f"[{iteration:>4}] {time.time() - t0:6.0f}s  {line}  mem={current:.0f}/{peak:.0f}MB", flush=True)
+        print(f"       seconds {clock}", flush=True)
         if iteration % args.eval_every == 0 or iteration == args.iterations:
+            eval_start = time.perf_counter()
             strength = arena_strength(model)
             meta = {"mode": args.mode, "iteration": iteration, "quick_strength": strength, "args": vars(args)}
             action_net.save(model, out / "latest.pt", **meta)
@@ -82,7 +93,7 @@ def main(argv: list[str] | None = None) -> None:
                 best = strength
                 action_net.save(model, out / "best.pt", **meta)
                 note = "  (new best)"
-            print(f"       quick arena strength {strength:.1f}{note}", flush=True)
+            print(f"       quick arena strength {strength:.1f}{note} ({time.perf_counter() - eval_start:.1f} s)", flush=True)
     print(f"done; best quick strength {best:.1f}; checkpoints in {out}")
 
 
@@ -101,9 +112,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         default="cuda" if torch.cuda.is_available() else "cpu",
         help="where the network trains and acts; the tables always run on the CPU",
     )
+    ap.add_argument(
+        "--teacher",
+        choices=("tuned", "heuristic"),
+        default="tuned",
+        help="built-in agent that labels imitation and plays the opponent seats",
+    )
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--hidden", type=int, default=128)
     ap.add_argument("--card-dim", type=int, default=32)
+    ap.add_argument("--depth", type=int, default=2, help="linear layers in each encoder")
     ap.add_argument("--minibatch-slots", type=int, default=16_384, help="padded action slots per minibatch")
     ap.add_argument("--value-coef", type=float, default=0.5)
     # Imitation.
@@ -114,7 +132,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--expert-until",
         type=float,
         default=0.5,
-        help="imitate: share of iterations over which the heuristic's share of play decays to 0",
+        help="imitate: share of iterations over which the teacher's share of play decays to 0",
     )
     # Self-play (PPO).
     ap.add_argument("--games", type=int, default=256, help="selfplay: finished tables per iteration")
@@ -148,9 +166,10 @@ def make_venvs(args) -> list[py7wonders.VecEnv]:
 def initial_model(args, venv: py7wonders.VecEnv) -> ActionScoringNet:
     if args.init:
         model = action_net.load(args.init)
+        action_net.grow_card_vocab(model, venv.card_vocab_size)
     else:
         model = ActionScoringNet(
-            venv.observation_size, venv.action_size, venv.card_vocab_size, args.hidden, args.card_dim
+            venv.observation_size, venv.action_size, venv.card_vocab_size, args.hidden, args.card_dim, args.depth
         )
     assert model.config["obs_size"] == venv.observation_size
     assert model.config["action_size"] == venv.action_size
@@ -160,6 +179,27 @@ def initial_model(args, venv: py7wonders.VecEnv) -> ActionScoringNet:
 
 def param_count(model: torch.nn.Module) -> int:
     return sum(p.numel() for p in model.parameters())
+
+
+class Stopwatch:
+    """Seconds per phase of one iteration, so the log shows where time goes.
+
+    ``table`` is Rust (observe, teacher, step), ``act`` the policy's forward
+    passes, ``book`` Python bookkeeping, ``update`` the gradient steps. Device
+    work is timed up to its synchronising copy back to the CPU.
+    """
+
+    def __init__(self) -> None:
+        self.seconds: defaultdict[str, float] = defaultdict(float)
+
+    @contextmanager
+    def __call__(self, phase: str) -> Iterator[None]:
+        start = time.perf_counter()
+        yield
+        self.seconds[phase] += time.perf_counter() - start
+
+    def __str__(self) -> str:
+        return " ".join(f"{phase}={s:.2f}" for phase, s in self.seconds.items())
 
 
 # ---- Decisions, stored ragged ------------------------------------------------
@@ -177,7 +217,7 @@ class Rows:
     action_ids: torch.Tensor  # [M] int64, card id + 1
     offsets: torch.Tensor  # [N] int64
     counts: torch.Tensor  # [N] int64, >= 1
-    target: torch.Tensor  # [N] int64: heuristic label (imitate) or action taken (selfplay)
+    target: torch.Tensor  # [N] int64: teacher label (imitate) or action taken (selfplay)
     value_target: torch.Tensor  # [N] float32, NaN until the table finishes
     logp: torch.Tensor  # [N] behaviour log-probability (selfplay; else 0)
     value: torch.Tensor  # [N] value estimate when acting (selfplay; else 0)
@@ -348,25 +388,30 @@ class ImitationState:
         self.pending = [Pending(v.num_envs) for v in venvs]
 
 
-def imitate_iteration(args, iteration, model, optimizer, venvs, state: ImitationState, rng) -> dict:
+def imitate_iteration(args, iteration, model, optimizer, venvs, state: ImitationState, rng, clock: Stopwatch) -> dict:
     decay = max(1.0, args.expert_until * args.iterations)
     expert_share = max(0.0, 1.0 - (iteration - 1) / decay)
     agree = total = 0
     for venv, pending in zip(venvs, state.pending):
         for _ in range(args.steps):
-            rows, seat_index = rows_from_observation(venv, lambda c: c > 0, half=True)
-            labels = np.frombuffer(venv.heuristic_choices(), np.int32)
+            with clock("table"):
+                rows, seat_index = rows_from_observation(venv, lambda c: c > 0, half=True)
+                labels = np.frombuffer(venv.agent_choices(args.teacher), np.int32)
             rows.target = torch.from_numpy(labels[seat_index].astype(np.int64))
-            own, _, _ = policy_act(model, rows, sample=False)
-            agree += int((own == rows.target).sum())
-            total += len(rows)
-            choices = labels.copy()
-            follow_model = rng.random(len(rows)) >= expert_share
-            choices[seat_index[follow_model]] = own.numpy()[follow_model]
-            pending.add(rows, seat_index, venv.players)
-            state.waiting.append(rows)
-            done, rank_score = step(venv, choices)
-            settle(pending, done, rank_score)
+            with clock("act"):
+                own, _, _ = policy_act(model, rows, sample=False)
+            with clock("book"):
+                agree += int((own == rows.target).sum())
+                total += len(rows)
+                choices = labels.copy()
+                follow_model = rng.random(len(rows)) >= expert_share
+                choices[seat_index[follow_model]] = own.numpy()[follow_model]
+                pending.add(rows, seat_index, venv.players)
+                state.waiting.append(rows)
+            with clock("table"):
+                done, rank_score = step(venv, choices)
+            with clock("book"):
+                settle(pending, done, rank_score)
     # Steps whose tables have all finished join the buffer; the rest wait.
     ready = [r for r in state.waiting if not torch.isnan(r.value_target).any()]
     state.waiting = [r for r in state.waiting if torch.isnan(r.value_target).any()]
@@ -380,7 +425,8 @@ def imitate_iteration(args, iteration, model, optimizer, venvs, state: Imitation
             state.buffer = None
         state.buffer = evict_oldest(concat(kept + ready), budget)
         del kept
-    losses = train_imitation(args, model, optimizer, state.buffer, rng) if state.buffer is not None else {}
+    with clock("update"):
+        losses = train_imitation(args, model, optimizer, state.buffer, rng) if state.buffer is not None else {}
     buffer_mb = state.buffer.nbytes() / 2**20 if state.buffer is not None else 0.0
     return {"expert": expert_share, "agree": agree / max(1, total), **losses, "buffer_mb": buffer_mb}
 
@@ -427,7 +473,7 @@ def train_imitation(args, model, optimizer, buffer: Rows, rng) -> dict:
 def learner_seats(seed: int, players: int, self_play_share: float) -> np.ndarray:
     """Which seats the learner plays at a table, fixed per deal by its seed.
 
-    Most tables seat one learner (rotating with the seed) among heuristic
+    Most tables seat one learner (rotating with the seed) among teacher
     opponents; a ``self_play_share`` of tables seat the learner everywhere.
     """
     mask = np.zeros(players, bool)
@@ -438,7 +484,7 @@ def learner_seats(seed: int, players: int, self_play_share: float) -> np.ndarray
     return mask
 
 
-def selfplay_iteration(args, model, optimizer, venvs, rng) -> dict:
+def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch) -> dict:
     collected: list[Rows] = []
     learner_rank: list[float] = []
     finished = steps = 0
@@ -452,23 +498,30 @@ def selfplay_iteration(args, model, optimizer, venvs, rng) -> dict:
             if done_here >= games_per_venv:
                 break
             steps += 1
-            seeds = venv.seeds()
-            learner = np.concatenate([learner_seats(s, players, args.self_play_share) for s in seeds])
-            rows, seat_index = rows_from_observation(venv, lambda c: (c > 0) & learner, half=False)
-            choices = np.frombuffer(venv.heuristic_choices(), np.int32).copy()
+            with clock("book"):
+                seeds = venv.seeds()
+                learner = np.concatenate([learner_seats(s, players, args.self_play_share) for s in seeds])
+            with clock("table"):
+                rows, seat_index = rows_from_observation(venv, lambda c: (c > 0) & learner, half=False)
+                choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
             if len(rows):
-                rows.target, rows.logp, rows.value = policy_act(model, rows, sample=True)
-                choices[seat_index] = rows.target.numpy()
-                pending.add(rows, seat_index, players)
-                collected.append(rows)
-            done, rank_score = step(venv, choices)
-            for e in np.nonzero(done)[0]:
-                finish_trajectories(pending.take(e), rank_score[e], args.gae_lambda)
-                learner_rank.extend(rank_score[e][learner_seats(seeds[e], players, args.self_play_share)])
-                done_here += 1
+                with clock("act"):
+                    rows.target, rows.logp, rows.value = policy_act(model, rows, sample=True)
+                with clock("book"):
+                    choices[seat_index] = rows.target.numpy()
+                    pending.add(rows, seat_index, players)
+                    collected.append(rows)
+            with clock("table"):
+                done, rank_score = step(venv, choices)
+            with clock("book"):
+                for e in np.nonzero(done)[0]:
+                    finish_trajectories(pending.take(e), rank_score[e], args.gae_lambda)
+                    learner_rank.extend(rank_score[e][learner_seats(seeds[e], players, args.self_play_share)])
+                    done_here += 1
         finished += done_here
         # Rows of tables still playing keep NaN targets and are left out.
-    stats = ppo_update(args, model, optimizer, collected, rng)
+    with clock("update"):
+        stats = ppo_update(args, model, optimizer, collected, rng)
     return {"games": finished, "steps": steps, "learner_rank": float(np.mean(learner_rank)), **stats}
 
 
@@ -542,7 +595,7 @@ def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
 
 
 def arena_strength(model: ActionScoringNet, suite: str = "quick") -> float:
-    """Headline strength on the arena's held-out deals (50 = heuristic parity)."""
+    """Headline strength on the arena's held-out deals (50 = parity with the champion)."""
     from . import benchmark
 
     agent = ActionScoringAgent(copy.deepcopy(model).cpu())

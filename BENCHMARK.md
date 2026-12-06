@@ -57,28 +57,41 @@ uv run python -m py7wonders_ml.benchmark leaderboard
 uv run python -m py7wonders_ml.benchmark compare NEW_NAME OLD_NAME
 ```
 
-Agent specs: `random`, `greedy`, `heuristic` (Rust baselines), `ckpt:PATH`
-(any checkpoint architecture in this repo, played as greedy argmax), or
-`py:module:factory` for anything else (MCTS, ensembles). A factory returns an
-object with `act(env, player) -> index into env.legal_actions(player)`.
+Agent specs: `random`, `greedy`, `heuristic`, `tuned`, `rollout` (Rust agents),
+`ckpt:PATH` (any checkpoint architecture in this repo, played as greedy
+argmax), or `py:module:factory` for anything else (MCTS, ensembles). A
+factory returns an object with `act(env, player) -> index into
+env.legal_actions(player)`.
 
-Protocol (`standard` suite, base game):
+Protocol (`standard` suite, base game, schema 3):
 
 | suite | games | role |
 |---|---|---|
-| `3p-vs-heuristic` | 200 deals × 3 seats | headline |
-| `7p-vs-heuristic` | 100 deals × 7 seats | headline |
+| `3p-vs-champion` | 200 deals × 3 seats | headline |
+| `7p-vs-champion` | 100 deals × 7 seats | headline |
+| `7p-vs-tuned` | 30 deals × 7 seats | context: the tuned heuristic |
 | `7p-vs-random` | 30 deals × 7 seats | sanity floor |
+
+The champion is `bench/champion.pt`, a frozen copy of `action-ppo-v1`,
+played greedily. A standard run takes about 20 s. When the promo guilds
+joined the card list, its card embedding grew from 135 to 150 rows: the
+base-card rows are unchanged, the three promo guilds got the mean of the
+base guilds' embeddings, and the expansion rows are zero (the checkpoint's
+`migrated` field records this and the original's hash).
 
 - **Duplicate format**: every deal is replayed with the candidate in every
   seat, so seat and card luck cancel.
 - **Rank score** per game = fraction of opponents beaten, ties count half.
-- **STRENGTH** = mean headline rank score × 100. **50 = heuristic parity**,
-  100 = beats every heuristic opponent every game. The ± is a 95 % interval.
+- **STRENGTH** = mean headline rank score × 100. **50 = parity with the
+  champion**, 100 = beats every champion opponent every game. The ± is a
+  95 % interval.
 - Deal seeds start at 900,000,000. **Never train or tune on them.**
 - `compare A B` is a paired test on identical deals. It resolves differences
   of about 1 point, far finer than comparing two STRENGTH intervals. Use it
   to accept or reject a new model.
+- Schemas 1 and 2 measured against the original heuristic and `tuned`. Their
+  entries stay in the history; the leaderboard and `compare` only read the
+  current schema.
 
 Rules:
 
@@ -89,37 +102,69 @@ Rules:
   this itself). The older scripts' own win rates are not comparable to this
   number.
 - Train on molab (see AGENTS.md); judge the downloaded checkpoints here.
-- Once the best model passes about 80, the heuristic stops discriminating.
-  Freeze the best checkpoint as `bench/champion.pt`, add a
-  `vs-champion` suite with opponent `ckpt:bench/champion.pt` to `SUITES` in
-  `python/py7wonders_ml/benchmark.py`, and bump its `SCHEMA`.
+- `bench/champion.pt` is the yardstick, so never overwrite it in place.
+  `tuned` (`HeuristicWeights::TUNED`) is frozen too: it is the context suite
+  and the trainer's default teacher. Changing either changes the numbers
+  here, so bump `SCHEMA` and re-log the baselines if you ever do.
+- Once the best agent passes about 80 again, freeze it as the new champion:
+  copy the checkpoint to `bench/champion.pt`, bump `SCHEMA` in `benchmark.py`,
+  and re-log every baseline with `--log`. A checkpoint is the right kind of
+  champion: `rollout` is stronger but needs about 400 s as a single
+  candidate, far too slow to fill six opponent seats.
 
 ## Where things stand (2026-12-06, Second Edition rules)
 
-Rules data moved to the Second Edition, so arena entries are tagged
-`"rules": "2e"` and the leaderboard only shows entries for the current
-rules. Bump `RULES` in `benchmark.py` whenever card, Wonder or scoring data
-changes.
+Arena entries are tagged with the rules they ran under, and the leaderboard
+only shows entries for the current `RULES` in `benchmark.py`. The current tag
+is `"2e-promos"`: the audited Second Edition rules, with the promo guilds
+(Architects; Mourners with Cities) dealt by default. Earlier entries are
+`"2e"`. Bump `RULES` whenever card, Wonder or scoring data changes.
 
-Speed (Apple Silicon, one core): about 34,500 games/s for base 3p, 14,500 for
-base 7p, 15,200 for all expansions 7p, 11,800 for heuristic 7p. Slower than
-the First Edition numbers because the new rules produce more payment options,
-not because the code regressed. `VecEnv` (batched, GIL released) steps
+Speed (Apple Silicon, one core): about 31,300 games/s for base 3p, 14,100 for
+base 7p, 6,900 for all expansions 7p, 9,800 for heuristic 7p. The rules audit
+cost the expansion and heuristic workloads (the expansions now implement
+leader powers, Cities and Armada fully), not the base game. `VecEnv` (batched, GIL released) steps
 about 10,000 7p games/s from Python; the old per-seat Python loop managed
 about 1,000.
 
-Strength (standard suite):
+Strength (standard suite, schema 3, rules `2e-promos`):
 
-| agent | strength |
-|---|---|
-| heuristic | 50.0 |
-| `action-imitate-v1` (action-scoring net, DAgger on the heuristic) | 50.8 ± 1.6 |
-| greedy | 4.6 |
-| random | 4.1 |
+| agent | strength | vs `tuned` (7p) |
+|---|---|---|
+| `action-ppo-v1` = champion (PPO from imitate-v1, 200 iterations) | 50.0 | 84.6 |
+| `tuned` (heuristic with CEM-tuned weights, see below) | 30.4 ± 1.8 | 50.0 |
+| heuristic | 10.1 ± 1.1 | 25.6 |
+| greedy | 2.3 ± 0.4 | 2.9 |
+| random | 0.2 ± 0.1 | 0.9 |
 
-`action-imitate-v1` is statistically tied with the heuristic (`compare`:
-+0.8 ± 1.6). Positional-head checkpoints from before (best about 30 under
-the First Edition rules) are retired; `legacy.py` still loads them.
+Under rules `2e`, `rollout-256` (Monte Carlo search over `tuned` playouts)
+scored 65.6 ± 1.7 and `action-imitate-v1` 9.8 ± 1.0; neither is re-logged yet.
+
+`action-ppo-v1` came from one molab run (`ppo-v1` in the HF repo) and was
+accepted under schema 2 at 86.7 ± 1.3 against `tuned` (`compare` against
+`tuned`: +36.7 ± 1.3; against `action-imitate-v1`: +66.0 ± 2.0). That
+passed the freeze threshold, so it became the champion. `rollout` is the
+strongest agent overall but costs about 400 s per standard run, so it serves
+as a reference for how much search could add, not as a training opponent.
+Positional-head checkpoints from before are retired; `legacy.py` still
+loads them.
+
+`tuned` is the heuristic's rules with every constant (`HeuristicWeights` in
+`crates/agents`) tuned by the cross-entropy method against the frozen
+heuristic on training deals (`compare tuned heuristic`: +34.6 ± 1.3). It
+scores 63.0 a game at 3p and 55.8 at 7p against heuristic tables, where a
+heuristic scores 51.9 and 44.7. `heuristic` itself stays frozen as the
+tuner's opponent. `tuned` is the trainer's default teacher (`--teacher`).
+Retune with
+
+```sh
+cargo build --release -p simulator
+./target/release/tune --generations 60 --population 32 --elite 8 --deals 300  # ~4 min, 2 threads
+./target/release/tune --evaluate-tuned --deals 2000                            # held-out check
+```
+
+and paste the printed weights into `HeuristicWeights::TUNED`. The tuner only
+uses deal seeds below 900,000,000.
 
 Legal actions: about 11 per decision on average and 45 at the 99th
 percentile, with rare spikes of 270–340 because every payment split is its
@@ -127,5 +172,6 @@ own action. The action-scoring net scores each action from its features, so
 the count only costs compute; the trainer stores actions ragged and groups
 minibatches by width.
 
-Next: PPO from `action-imitate-v1` on molab; accept only on `compare`
-`A stronger`. Freeze a champion once strength passes about 80.
+Next: imitate `tuned` (the new default teacher), then PPO from that, with the
+champion among the opponents; accept only on `compare NEW action-ppo-v1`
+`A stronger`. The trainer's quick eval now plays the champion too.

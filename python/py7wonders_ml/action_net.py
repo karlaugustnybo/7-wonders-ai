@@ -44,6 +44,7 @@ class ActionScoringNet(nn.Module):
         card_vocab: int,
         hidden: int = 128,
         card_dim: int = 32,
+        depth: int = 2,
     ):
         super().__init__()
         self.config = {
@@ -52,10 +53,14 @@ class ActionScoringNet(nn.Module):
             "card_vocab": card_vocab,
             "hidden": hidden,
             "card_dim": card_dim,
+            "depth": depth,
         }
-        self.state_encoder = nn.Sequential(_mlp([obs_size, hidden, hidden]), nn.ReLU())
+        assert depth >= 1
+        # ``depth`` linear layers per encoder. Checkpoints from before the
+        # option have no "depth" key and load as the default 2.
+        self.state_encoder = nn.Sequential(_mlp([obs_size] + [hidden] * depth), nn.ReLU())
         self.card_embedding = nn.Embedding(card_vocab, card_dim, padding_idx=0)
-        self.action_encoder = nn.Sequential(_mlp([action_size + card_dim, hidden, hidden]), nn.ReLU())
+        self.action_encoder = nn.Sequential(_mlp([action_size + card_dim] + [hidden] * depth), nn.ReLU())
         self.scorer = _mlp([3 * hidden, hidden, 1])
         self.value_head = _mlp([hidden, hidden // 2, 1])
 
@@ -104,6 +109,25 @@ def from_checkpoint(ckpt: dict) -> ActionScoringNet:
     model = ActionScoringNet(**ckpt["config"])
     model.load_state_dict(ckpt["model_state_dict"])
     return model.eval()
+
+
+def grow_card_vocab(model: ActionScoringNet, card_vocab: int) -> None:
+    """Extend the card embedding to ``card_vocab`` rows, keeping the trained ones.
+
+    Base-game card ids stay fixed as cards are added after them, so a
+    checkpoint trained on the base game keeps its card meanings; the new
+    rows start untrained. Expansion ids can move, so this is not safe for a
+    checkpoint trained with expansions.
+    """
+    old = model.card_embedding
+    assert card_vocab >= old.num_embeddings, "a checkpoint cannot lose cards"
+    if card_vocab == old.num_embeddings:
+        return
+    grown = nn.Embedding(card_vocab, old.embedding_dim, padding_idx=0)
+    with torch.no_grad():
+        grown.weight[: old.num_embeddings] = old.weight
+    model.card_embedding = grown
+    model.config["card_vocab"] = card_vocab
 
 
 class ActionScoringAgent:

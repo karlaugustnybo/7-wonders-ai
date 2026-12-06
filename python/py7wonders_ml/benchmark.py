@@ -5,19 +5,21 @@ seat with the candidate in that seat and fixed opponents elsewhere
 ("duplicate" format), so seat and deal luck cancel and two agents can be
 compared paired, deal by deal.
 
-Headline metric: **strength** = mean rank score x 100 over the heuristic
+Headline metric: **strength** = mean rank score x 100 over the vs-champion
 suites, where rank score = fraction of opponents beaten per game (ties
-count half). 50 means on par
-with the heuristic baseline, 100 means winning every game.
+count half). 50 means on par with the champion (``bench/champion.pt``, a
+frozen checkpoint), 100 means winning every game. Older schemas measured
+against the heuristic (1) and `tuned` (2); their entries are kept in the
+history but not compared.
 
-    PYTHONPATH=python uv run python -m py7wonders_ml.benchmark strength --agent heuristic
+    PYTHONPATH=python uv run python -m py7wonders_ml.benchmark strength --agent tuned
     PYTHONPATH=python uv run python -m py7wonders_ml.benchmark strength \\
         --agent ckpt:python/checkpoints_v2_3p/best_model.pt --log
     PYTHONPATH=python uv run python -m py7wonders_ml.benchmark leaderboard
     PYTHONPATH=python uv run python -m py7wonders_ml.benchmark compare NAME_A NAME_B
     PYTHONPATH=python uv run python -m py7wonders_ml.benchmark env-speed
 
-Agent specs: ``random`` | ``greedy`` | ``heuristic`` (Rust baselines),
+Agent specs: ``random`` | ``greedy`` | ``heuristic`` | ``tuned`` | ``rollout`` (Rust),
 ``ckpt:PATH`` (any checkpoint in this repo, greedy argmax policy), or
 ``py:module:factory`` where ``factory()`` returns an object with
 ``act(env, player) -> index into env.legal_actions(player)``.
@@ -47,14 +49,24 @@ import py7wonders  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 HISTORY = REPO / "bench" / "strength-history.jsonl"
-SCHEMA = 1
+# Bump when the suites change: entries are only compared within one schema.
+# Schema 2 replaced the heuristic with `tuned` as the headline opponent;
+# schema 3 replaced `tuned` with the champion checkpoint.
+SCHEMA = 3
 # Rules the engine plays. Results under other rules are not comparable, so the
 # leaderboard and `compare` only read entries logged under this one. Bump it
-# whenever card, Wonder or scoring data changes.
-RULES = "2e"
+# whenever card, Wonder or scoring data changes. "2e-promos": the audited
+# Second Edition rules with the promo guilds dealt by default.
+RULES = "2e-promos"
 # Deal seeds live far above anything the training scripts use, so the
 # benchmark stays held out. Never train on seeds in [DEAL_BASE, DEAL_BASE + 1e6).
 DEAL_BASE = 900_000_000
+# Agents implemented in Rust (`agents::make_agent`), played via
+# `builtin_action_index`.
+BUILTINS = ("random", "greedy", "heuristic", "tuned", "rollout", "rollout-points")
+# The headline opponent: action-ppo-v1, frozen. It is a file, never retrained in
+# place; replacing it means bumping SCHEMA and re-logging the baselines.
+CHAMPION = f"ckpt:{REPO / 'bench' / 'champion.pt'}"
 
 
 class Agent(Protocol):
@@ -65,20 +77,21 @@ class Agent(Protocol):
 class Suite:
     name: str
     players: int
-    opponent: str  # agent spec, e.g. "heuristic" or "ckpt:bench/champion.pt"
+    opponent: str  # agent spec, e.g. "tuned" or "ckpt:bench/champion.pt"
     deals: int
     headline: bool  # counts toward the strength score
 
 
 SUITES: dict[str, list[Suite]] = {
     "standard": [
-        Suite("3p-vs-heuristic", 3, "heuristic", 200, True),
-        Suite("7p-vs-heuristic", 7, "heuristic", 100, True),
+        Suite("3p-vs-champion", 3, CHAMPION, 200, True),
+        Suite("7p-vs-champion", 7, CHAMPION, 100, True),
+        Suite("7p-vs-tuned", 7, "tuned", 30, False),
         Suite("7p-vs-random", 7, "random", 30, False),
     ],
     "quick": [
-        Suite("3p-vs-heuristic", 3, "heuristic", 40, True),
-        Suite("7p-vs-heuristic", 7, "heuristic", 20, True),
+        Suite("3p-vs-champion", 3, CHAMPION, 40, True),
+        Suite("7p-vs-champion", 7, CHAMPION, 20, True),
         Suite("7p-vs-random", 7, "random", 10, False),
     ],
 }
@@ -155,7 +168,7 @@ def load_checkpoint_model(path: str):
 
 
 def load_agent(spec: str) -> Agent:
-    if spec in ("random", "greedy", "heuristic"):
+    if spec in BUILTINS:
         return BuiltinAgent(spec, salt=1)
     if spec.startswith("ckpt:"):
         model = load_checkpoint_model(spec[5:])
@@ -175,7 +188,7 @@ _OPPONENTS: dict[str, Agent] = {}
 
 def opponent_agent(spec: str, salt: int) -> Agent:
     """Builtins get a fresh per-game salt; other agents are loaded once."""
-    if spec in ("random", "greedy", "heuristic"):
+    if spec in BUILTINS:
         return BuiltinAgent(spec, salt)
     if spec not in _OPPONENTS:
         _OPPONENTS[spec] = load_agent(spec)
@@ -295,7 +308,7 @@ def cmd_strength(args) -> None:
     strength_se = 100 * math.sqrt(sum(r["rank_score_se"] ** 2 for r in head)) / len(head)
     elapsed = time.time() - t0
     _, peak = footprint_mb()
-    print(f"\nSTRENGTH {strength:.1f} ± {1.96 * strength_se:.1f}   (50 = heuristic parity)")
+    print(f"\nSTRENGTH {strength:.1f} ± {1.96 * strength_se:.1f}   (50 = parity with the champion)")
     print(f"elapsed {elapsed:.0f}s, peak memory {peak:.0f} MB")
     if args.log:
         entry = {
@@ -328,7 +341,7 @@ def read_history() -> list[dict]:
 def latest_by_name(suite: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for e in read_history():
-        if e["suite"] == suite and e.get("rules") == RULES:
+        if e["suite"] == suite and e.get("rules") == RULES and e["schema"] == SCHEMA:
             out[e["name"]] = e
     return out
 

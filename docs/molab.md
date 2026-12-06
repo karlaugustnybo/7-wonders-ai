@@ -1,0 +1,165 @@
+# Training on molab: the runbook
+
+How an agent runs a training job on molab and gets the checkpoints back via
+Hugging Face. AGENTS.md says why. This file says how, including the
+browser quirks that cost time the first time round.
+
+## The pieces
+
+| what | where |
+|---|---|
+| Notebook (workspace copy, has the secret) | https://molab.marimo.io/notebooks/nb_6tUfRvsg8AAKRh6sdzkz59 ("train_molab.py") |
+| Its source in the repo | `notebooks/train_molab.py` |
+| Hardware | 4 CPU · 32 GiB · RTX Pro 6000 (shown top right, "Configure compute") |
+| Checkpoint store | private HF model repo `Hourglass4566/7-wonders-checkpoints`, one folder per run |
+| Write token on molab | `HF_TOKEN` in the notebook's Secrets panel (molab keeps it as `.env` next to the notebook) |
+| Token on this machine | `~/.cache/huggingface/token` (read by `huggingface_hub` and `hf`) |
+
+Only touch that notebook. The user's other molab notebooks are theirs.
+The GitHub-synced entry of the notebook runs as a temporary session without
+the secret, so never train from it.
+
+## Before you start
+
+1. **Push first.** The notebook clones GitHub at a ref (default `main`), so
+   uncommitted or unpushed changes do not exist there.
+2. **Sign-in.** molab needs the user's login. Open the notebook URL in the
+   T3 preview browser. If it shows a sign-in page, ask the user to log in
+   there; never ask for their password.
+3. **The init checkpoint must be in the HF repo.** `--init` takes a path
+   inside it (e.g. `imitate-v1/best.pt`), not a local path. To upload a
+   local file, run from `python/`:
+   ```sh
+   uv run --with huggingface_hub python -c "from huggingface_hub import HfApi; \
+     HfApi().upload_file(path_or_fileobj='PATH.pt', path_in_repo='RUN/best.pt', \
+     repo_id='Hourglass4566/7-wonders-checkpoints')"
+   ```
+
+## Running a job
+
+The notebook's cells, top to bottom: setup, intro, **Git ref + Build**, the
+build log, the **start form**, the pid helpers, the start cell, the **Run +
+Stop run** form, the stop cell, the **Logs** refresh control, and the logs.
+
+1. **Build.** Set the ref if not `main`, click **Build**, and wait for
+   "Built `<commit>`", which includes `cuda=True gpu=...` and each step's
+   duration. `py7wonders_ml.molab_build` caches the compiled wheel in the HF
+   repo under `wheels/<commit>-<python tag>/`, keyed by the last commit that
+   touched `crates/`, `Cargo.*`, `pyproject.toml` or `.cargo/`. A hit (any
+   server restart, or a Python-only commit) takes seconds. A miss installs
+   rustup, compiles on every core and uploads the wheel. After a server
+   restart you must press Build again: the clone and the install are gone.
+2. **Set the run's settings in the form cell's code, not in the form.**
+   Values typed into the form's text inputs through browser automation do
+   not reliably reach the kernel; the Start click then runs with stale
+   values (once that gave `--init i` and a 404). Edit the `value=` defaults
+   in the cell code instead (`mode`, `name`, `init`, `extra`), run the cell
+   with Shift+Enter, and check that the rendered form shows the new values.
+   A human typing into the form is fine.
+3. **Start.** Click **Start training**. The start cell prints
+   `Started pid N into runs/<name>, mirrored to <repo>/<name>: <command>`.
+   It refuses a run name that already exists, and more runs at once than
+   the machine has CPU cores.
+4. **Watch.** The logs cell shows the newest runs and only re-reads after
+   its refresh: click the circular-arrow button next to "Logs" (it then
+   refreshes every 15 s). Better: close the browser and watch from here
+   (see below).
+5. **Stop** a run early: pick it under **Run** and click **Stop run**. That
+   sends SIGTERM to the trainer's process group, the trainer exits, and
+   `hub_sync` uploads once more.
+
+## Experiments: keep the GPU busy
+
+The tables run on the CPU and are cheap (about 1,000 games per second per
+core); the default network (145k parameters) leaves the GPU mostly idle. Each
+iteration logs `seconds table=… act=… book=… update=…` to show where time
+goes. Two ways to use the GPU:
+
+- **Run experiments side by side.** Start up to one run per CPU core (4 on
+  molab), each with its own name and settings. Each trainer gets one CPU
+  thread (`OMP_NUM_THREADS=1`) so they do not fight over cores.
+- **Give the network more to do.** `--hidden` and `--depth` (linear layers
+  per encoder, default 2) grow the model; matmuls use TF32 on CUDA. A wider
+  model cannot start from a narrower checkpoint, so pair it with an imitate
+  run first. More rows per update (`--games`, `--num-envs`) also helps.
+
+A run ends with the log line `done; best quick strength X; checkpoints in ...`.
+Rough timing: 200 selfplay iterations at `--num-envs 256` take about
+10 minutes, quick-arena evals included (each about 4 s, on the CPU).
+
+## Getting results without the browser
+
+`hub_sync` uploads `best.pt`, `latest.pt`, `train.log` and `command.txt`
+every two minutes and at exit, so poll HF from here instead of keeping the
+notebook open:
+
+```sh
+# Which files has the run uploaded?
+cd python && uv run --with huggingface_hub python -c "from huggingface_hub import HfApi; \
+  print([f for f in HfApi().list_repo_files('Hourglass4566/7-wonders-checkpoints') if f.startswith('RUN/')])"
+
+# Fetch the run (also refreshes train.log); checkpoints_hub/ is git-ignored.
+uvx --from huggingface_hub hf download Hourglass4566/7-wonders-checkpoints \
+    --include 'RUN/*' --local-dir checkpoints_hub
+grep -E "strength|^done" checkpoints_hub/RUN/train.log
+```
+
+Put the poll in a background shell loop (download, `grep -q '^done;'`,
+`sleep 30`, with an iteration cap) rather than sleeping in the foreground.
+
+Then judge the checkpoint (BENCHMARK.md):
+
+```sh
+cd python
+uv run python -m py7wonders_ml.benchmark strength --agent ckpt:../checkpoints_hub/RUN/best.pt --name NAME --log
+uv run python -m py7wonders_ml.benchmark compare NAME action-ppo-v1   # or the current best
+```
+
+The trainer's own "quick arena strength" comes from the `benchmark.py` of the
+commit it ran, so it is only comparable to local numbers under the same
+`SCHEMA`.
+
+## Driving molab from the T3 preview browser
+
+- The notebook is a **cross-origin iframe**: `preview_evaluate` cannot read
+  or change its DOM. Work from screenshots (`preview_snapshot` with
+  `includeImage`) and click by coordinates.
+- **Keys work, typing does not.** `preview_act` `type` fails ("requires
+  editable target"). Send text one `press` per character, which also
+  works inside the CodeMirror cell editor. Double-click is `click` with
+  `clickCount: 2`; there is no `dblclick` action.
+- **Scrolling:** press Escape to leave the editor (command mode), then
+  PageDown/PageUp move about a screen. Arrow keys move the cursor in the
+  editor, not the page.
+- **Placing the cursor in code:** at 1280×800 a code character is about
+  7.5 px wide and a line 17.6 px tall; aim between characters, then snapshot
+  to confirm before typing.
+- Shift+Enter runs the focused cell. A cell with unsaved edits shows a
+  yellow run button at bottom right.
+- A floating "Select" toolbar sits at the bottom centre and covers content;
+  scroll so your target is above it.
+- molab offers AI "Fix" suggestions on errors. Decline them; fix the real
+  cause.
+- A "Reconnected to an existing session" banner is normal after reopening.
+  The kernel and its trainer are still alive; do not press **Restart**
+  unless you mean to kill the kernel.
+- Close the preview tab when done.
+
+## Secrets
+
+- Never print, paste in chat, pass as a tool argument, or commit the token.
+- If `HF_TOKEN` has to be (re)entered on molab: `pbcopy < ~/.cache/huggingface/token`,
+  paste it into the Secrets panel as `HF_TOKEN`, then clear the clipboard
+  with `printf '' | pbcopy`.
+- The token is fine-grained, with read/write on this one repo only. A 401
+  means a bad token; a 404 on download means a wrong path in the repo.
+
+## Lifetimes and limits
+
+- molab stops an idle server after 90 minutes and any session after
+  12 hours, and wipes every file then. Only what reached HF survives, so an
+  unfinished run loses at most two minutes plus whatever the trainer had
+  not yet saved (`best.pt` only changes at quick-arena evals).
+- Every sync is one HF commit; checkpoints are about 0.6 MB each.
+- On molab the notebook sets `PY7W_RESOURCE_LIMITS=off`. Never set it on
+  this machine.

@@ -10,6 +10,7 @@ __pycache__/
 
 # ML checkpoints
 /checkpoints
+/checkpoints_hub
 
 # Scratch / generated
 /.firecrawl

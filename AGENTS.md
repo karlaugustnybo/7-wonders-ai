@@ -9,6 +9,9 @@ engine, trains, and mirrors the checkpoints to Hugging Face. Local work stays
 small: builds, tests, the speed benchmark, and judging downloaded checkpoints
 with the strength arena. A few-iteration trainer smoke test locally is fine.
 
+**Step by step, including browser quirks: `docs/molab.md`.** Read it before
+driving molab.
+
 molab wipes every file a program writes when its server stops (idle for
 90 minutes, or the 12-hour session cap). So the notebook runs the trainer
 under `py7wonders_ml.hub_sync`, which mirrors the run directory every two
@@ -144,9 +147,9 @@ features and a card embedding, so the network never indexes action
 Run it on molab (see the top of this file). The notebook runs, in order:
 
 ```sh
-# 1. Imitate the heuristic (online DAgger).
+# 1. Imitate the teacher, `--teacher tuned` by default (online DAgger).
 python -m py7wonders_ml.trainer imitate --out checkpoints_action/imitate
-# 2. PPO against heuristic opponents and itself, from the imitation checkpoint.
+# 2. PPO against teacher opponents and itself, from the imitation checkpoint.
 python -m py7wonders_ml.trainer selfplay --init checkpoints_action/imitate/best.pt \
     --out checkpoints_action/ppo
 ```
@@ -179,14 +182,15 @@ trainers are archived in `.retired/`.
 crates/
   engine/     — rules engine (types, state, payment, actions, scoring, RNG, schema)
   content/    — base-game card & wonder definitions, deck builder
-  agents/     — baseline agents (random, greedy, heuristic)
+  agents/     — agents: random, greedy, heuristic, tuned (CEM-tuned weights), rollout (Monte Carlo search)
   simulator/  — game runner, tournament, benchmark binary
   py7wonders/ — Python bindings (PyO3/maturin)
-bench/        — perf baseline + history, strength history (see BENCHMARK.md)
+bench/        — perf baseline + history, strength history, champion.pt (arena opponent; see BENCHMARK.md)
 docs/
   rules/official/ — CANON: official rulebooks (2nd ed.; Babel 1st ed.), fetched by fetch.py
   rules/      — third-party rule summaries (mostly 1st ed.; orientation only)
   references.md — catalog of all rules sources
+  molab.md    — runbook: training on molab, checkpoints via Hugging Face
 references/
   7wonders-cpp/ — C++ reference implementation (differential testing oracle)
 python/
