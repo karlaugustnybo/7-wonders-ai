@@ -30,7 +30,7 @@ import torch  # noqa: E402
 import py7wonders  # noqa: E402
 
 from . import action_net  # noqa: E402
-from .trainer import BRANCH_TABLES_MAX, observe_rows, policy_act, search, step  # noqa: E402
+from .trainer import BRANCH_TABLES_MAX, add_rollout_args, observe_rows, policy_act, search, step  # noqa: E402
 
 DEAL_BASE = 950_000_000  # above the trainer's seeds and away from the arena's
 
@@ -64,6 +64,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--tables", type=int, default=120, help="games per player count")
     ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
     ap.add_argument("--worlds", type=int, default=16)
+    add_rollout_args(ap)
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
