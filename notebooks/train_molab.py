@@ -2,8 +2,10 @@
 # requires-python = ">=3.12"
 # dependencies = [
 #     "marimo",
+#     "huggingface_hub>=0.30",
 #     "maturin>=1.16,<2.0",
 #     "numpy>=1.24",
+#     "python-dotenv>=1.0",
 #     "torch>=2.0",
 # ]
 # ///
@@ -11,13 +13,14 @@
 
 Clones the repo from GitHub, builds the Rust engine (`py7wonders`), and runs
 `py7wonders_ml.trainer` as a background process so training survives cell
-re-runs. Download the checkpoints at the bottom and judge them locally with
-the standard arena (see BENCHMARK.md); this notebook only trains.
+re-runs. Judge the checkpoints locally with the standard arena (see
+BENCHMARK.md); this notebook only trains.
 
-Open it from your molab workspace ("Sync to workspace"), not as a temporary
-GitHub session: only the notebook's own directory persists, and every run
-writes its checkpoints and log to `runs/<name>/` there. The clone and build
-live in the home directory and are redone after a server restart.
+molab deletes every file a program writes when its server stops, so each run
+is mirrored to the private Hugging Face repo HF_REPO while it trains
+(`py7wonders_ml.hub_sync`): `<run name>/best.pt`, `latest.pt`, `train.log` and
+`command.txt`. The write token is HF_TOKEN in the notebook's `.env` (Secrets
+panel), the one file molab keeps, so open the workspace copy of this notebook.
 
 The 2-core/4 GB budget in AGENTS.md protects the shared development machine,
 so it is switched off here with PY7W_RESOURCE_LIMITS=off.
@@ -43,26 +46,32 @@ def _():
     REPO_URL = "https://github.com/karlaugustnybo/7-wonders-ai.git"
     REPO = Path.home() / "7-wonders-ai"
     CARGO_BIN = Path.home() / ".cargo" / "bin"
-    # Persistent: survives server restarts in a workspace notebook.
-    RUNS = mo.notebook_dir() / "runs"
+    from dotenv import load_dotenv
+
+    # Durable copy of every run; the local runs/ is scratch that molab wipes.
+    HF_REPO = "Hourglass4566/7-wonders-checkpoints"
+    load_dotenv(mo.notebook_dir() / ".env")  # HF_TOKEN, kept by molab's Secrets panel
+    RUNS = Path.home() / "runs"
     CURRENT_RUN = RUNS / "current.txt"
     # Ephemeral on purpose: a pid from a dead server could be reused by an
     # unrelated process on the next one.
     PID_FILE = Path.home() / "train.pid"
-    return CARGO_BIN, CURRENT_RUN, PID_FILE, REPO, REPO_URL, RUNS, mo, os, shutil, subprocess, sys, time
+    return CARGO_BIN, CURRENT_RUN, HF_REPO, PID_FILE, REPO, REPO_URL, RUNS, mo, os, shutil, subprocess, sys, time
 
 
 @app.cell
-def _(mo):
-    mo.md(r"""
+def _(HF_REPO, mo):
+    mo.md(rf"""
     # Train on molab
 
     1. **Build** clones the repo at the chosen ref and compiles the engine
        (first build: a few minutes for Rust).
-    2. **Start** runs the trainer in the background into `runs/<name>/`,
-       which persists across server restarts; the log refreshes below.
-    3. **Download** the checkpoints and evaluate them locally with
-       `benchmark strength --suite standard --log`.
+    2. **Start** runs the trainer in the background and mirrors the run to
+       [{HF_REPO}](https://huggingface.co/{HF_REPO}) every two minutes and at
+       exit; the log refreshes below.
+    3. **Download** a run locally with
+       `uvx --from huggingface_hub hf download {HF_REPO} --include '<run>/*' --local-dir checkpoints_hub`
+       and evaluate it with `benchmark strength --suite standard --log`.
     """)
     return
 
@@ -128,7 +137,7 @@ def _(mo):
         .batch(
             mode=mo.ui.dropdown(["imitate", "selfplay"], value="imitate", label="Mode"),
             name=mo.ui.text(value="", label="Run name (blank: mode and time)"),
-            init=mo.ui.text(value="", label="--init, under runs/ (e.g. imitate-20261206-0100/best.pt)"),
+            init=mo.ui.text(value="", label="--init, a file in the HF repo (e.g. imitate-20261206-0100/best.pt)"),
             extra=mo.ui.text_area(
                 value="--iterations 200 --eval-every 10 --num-envs 256 --minibatch-slots 131072",
                 label="Extra trainer arguments",
@@ -165,8 +174,12 @@ def trainer_pid(pid_file):
 
 
 @app.cell
-def _(CURRENT_RUN, PID_FILE, REPO, RUNS, built, mo, os, start_form, subprocess, sys, time):
+def _(CURRENT_RUN, HF_REPO, PID_FILE, REPO, RUNS, built, mo, os, start_form, subprocess, sys, time):
+    from huggingface_hub import hf_hub_download
+
     mo.stop(start_form.value is None, mo.md(f"Ready on `{built}`. Fill in the form and press **Start training**."))
+    # Without the token nothing leaves the machine, and a restart loses the run.
+    mo.stop(not os.environ.get("HF_TOKEN"), mo.md("Add `HF_TOKEN` in the Secrets panel first."))
     running = trainer_pid(PID_FILE)
     mo.stop(running is not None, mo.md(f"Trainer pid {running} is still running. Stop it first."))
     form = start_form.value
@@ -174,14 +187,15 @@ def _(CURRENT_RUN, PID_FILE, REPO, RUNS, built, mo, os, start_form, subprocess, 
     run_dir = RUNS / name
     # A fresh directory per run: never let a new run overwrite an old run's best.pt.
     mo.stop(run_dir.exists(), mo.md(f"`runs/{name}` already exists. Pick another run name."))
-    command = [sys.executable, "-m", "py7wonders_ml.trainer", form["mode"], "--out", str(run_dir)]
+    trainer = [sys.executable, "-m", "py7wonders_ml.trainer", form["mode"], "--out", str(run_dir)]
     if form["init"].strip():
-        init_path = RUNS / form["init"].strip()
-        mo.stop(not init_path.is_file(), mo.md(f"No checkpoint at `runs/{form['init'].strip()}`."))
-        command += ["--init", str(init_path)]
-    command += form["extra"].split()
+        # Raises if the file is not in the repo: never start from the wrong weights.
+        init_path = hf_hub_download(HF_REPO, form["init"].strip(), local_dir=RUNS.parent / "init")
+        trainer += ["--init", init_path]
+    trainer += form["extra"].split()
+    command = [sys.executable, "-m", "py7wonders_ml.hub_sync", "--repo", HF_REPO, "--dir", str(run_dir), "--", *trainer]
     run_dir.mkdir(parents=True)
-    (run_dir / "command.txt").write_text(f"commit: {built}\n{' '.join(command[1:])}\n")
+    (run_dir / "command.txt").write_text(f"commit: {built}\n{' '.join(trainer[1:])}\n")
     log_file = open(run_dir / "train.log", "w")  # noqa: SIM115 - owned by the child process for its lifetime
     process = subprocess.Popen(
         command,
@@ -193,7 +207,7 @@ def _(CURRENT_RUN, PID_FILE, REPO, RUNS, built, mo, os, start_form, subprocess, 
     )
     PID_FILE.write_text(str(process.pid))
     CURRENT_RUN.write_text(name)
-    mo.md(f"Started pid {process.pid} into `runs/{name}`: `{' '.join(command[1:])}`")
+    mo.md(f"Started pid {process.pid} into `runs/{name}`, mirrored to `{HF_REPO}/{name}`: `{' '.join(trainer[1:])}`")
     return
 
 
@@ -202,7 +216,8 @@ def _(PID_FILE, mo, os, stop_button):
     mo.stop(not stop_button.value)
     stopped = trainer_pid(PID_FILE)
     if stopped is not None:
-        os.killpg(stopped, 15)  # the trainer leads its own session, so this stops only it
+        # hub_sync leads its own session: the trainer stops, the final upload runs.
+        os.killpg(stopped, 15)
     mo.md(f"Stopped pid {stopped}." if stopped is not None else "No trainer is running.")
     return
 
@@ -221,23 +236,6 @@ def _(CURRENT_RUN, RUNS, mo, refresh):
     log = RUNS / current / "train.log" if current else None
     log_tail = "\n".join(log.read_text().splitlines()[-40:]) if log and log.exists() else "(no log yet)"
     mo.md(f"`runs/{current}`\n```\n{log_tail}\n```" if current else "No run started yet.")
-    return
-
-
-@app.cell
-def _(RUNS, mo, refresh):
-    refresh
-    files = sorted([*RUNS.glob("*/*.pt"), *RUNS.glob("*/train.log")])
-    # Read lazily: a byte payload would re-send every checkpoint on each refresh.
-    downloads = [
-        mo.download(
-            data=lambda path=path: path.read_bytes(),
-            filename=f"{path.parent.name}-{path.name}",
-            label=str(path.relative_to(RUNS.parent)),
-        )
-        for path in files
-    ]
-    mo.vstack(downloads) if downloads else mo.md("No checkpoints yet.")
     return
 
 

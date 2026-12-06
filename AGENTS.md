@@ -5,16 +5,28 @@
 All model training runs on molab (https://molab.marimo.io, RTX Pro 6000)
 through `notebooks/train_molab.py`, never on this machine. Push the code
 first: the notebook clones the repo from GitHub at a chosen ref, builds the
-engine, trains, and offers the checkpoints for download. Local work stays
+engine, trains, and mirrors the checkpoints to Hugging Face. Local work stays
 small: builds, tests, the speed benchmark, and judging downloaded checkpoints
 with the strength arena. A few-iteration trainer smoke test locally is fine.
 
-Open the notebook from the molab workspace (it is synced there, linked to
-GitHub), not as a temporary GitHub session, whose files vanish on restart.
-Each run writes to its own `runs/<name>/` beside the notebook, the only
-directory that persists: `best.pt`, `latest.pt`, `train.log`, and
-`command.txt` with the commit. molab stops servers idle for 90 minutes and
-caps every session at 12 hours, so download a run's checkpoints when it ends.
+molab wipes every file a program writes when its server stops (idle for
+90 minutes, or the 12-hour session cap). So the notebook runs the trainer
+under `py7wonders_ml.hub_sync`, which mirrors the run directory every two
+minutes, and once more on exit or Stop, to the private Hugging Face repo
+`Hourglass4566/7-wonders-checkpoints`. Each run is a folder there:
+`best.pt`, `latest.pt`, `train.log`, and `command.txt` with the commit.
+`--init` takes a path inside that repo, e.g. `imitate-…/best.pt`.
+
+Open a workspace copy of the notebook (a `/notebooks/nb_…` URL), not the
+GitHub-synced entry, which runs as a temporary session. Its Secrets panel
+holds `HF_TOKEN`, a fine-grained token with read/write on that repo only;
+secrets are not copied when a notebook is forked. Fetch a run locally with
+(the token is in `~/.cache/huggingface/token`):
+
+```sh
+uvx --from huggingface_hub hf download Hourglass4566/7-wonders-checkpoints \
+    --include '<run>/*' --local-dir checkpoints_hub
+```
 
 ## Resource budget (hard limit)
 
