@@ -8,7 +8,7 @@ browser quirks that cost time the first time round.
 
 | what | where |
 |---|---|
-| Notebook (workspace copy, has the secret) | https://molab.marimo.io/notebooks/nb_6tUfRvsg8AAKRh6sdzkz59 ("train_molab.py") |
+| Notebook (workspace copy, has the secret) | https://molab.marimo.io/notebooks/nb_FJ2w646ajfhyVsHZcALWSb ("train_molab.py") |
 | Its source in the repo | `notebooks/train_molab.py` |
 | Hardware | 4 CPU · 32 GiB · RTX Pro 6000 (shown top right, "Configure compute") |
 | Checkpoint store | private HF model repo `Hourglass4566/7-wonders-checkpoints`, one folder per run |
@@ -17,7 +17,9 @@ browser quirks that cost time the first time round.
 
 Only touch that notebook. The user's other molab notebooks are theirs.
 The GitHub-synced entry of the notebook runs as a temporary session without
-the secret, so never train from it.
+the secret, so never train from it. A fork starts on CPU-only compute and
+without the secret: set the GPU under "Configure compute", then add the
+token as below.
 
 ## Before you start
 
@@ -170,9 +172,14 @@ commit it ran, so it is only comparable to local numbers under the same
 ## Secrets
 
 - Never print, paste in chat, pass as a tool argument, or commit the token.
-- If `HF_TOKEN` has to be (re)entered on molab: `pbcopy < ~/.cache/huggingface/token`,
-  paste it into the Secrets panel as `HF_TOKEN`, then clear the clipboard
-  with `printf '' | pbcopy`.
+- If `HF_TOKEN` has to be (re)entered on molab, upload it as a file, since
+  synthetic paste does not reach molab's fields in the T3 preview browser.
+  Write it with the token read inside the command,
+  `printf 'HF_TOKEN=%s\n' "$(cat ~/.cache/huggingface/token)" > /tmp/molab-env/.env`,
+  open the Files panel (first sidebar icon), answer its upload picker with
+  that path (`preview_act` `upload`), delete the local file, and re-run the
+  setup cell, which loads `.env` from the notebook directory. Control+J
+  opens the bottom panel with the Secrets tab, for checking.
 - The token is fine-grained, with read/write on this one repo only. A 401
   means a bad token; a 404 on download means a wrong path in the repo.
 
@@ -183,5 +190,7 @@ commit it ran, so it is only comparable to local numbers under the same
   unfinished run loses at most two minutes plus whatever the trainer had
   not yet saved (`best.pt` only changes at quick-arena evals).
 - Every sync is one HF commit; checkpoints are about 0.6 MB each.
+- `os.cpu_count()` reports 20 on the 4-CPU machine, so the queue worker
+  allows 20 runs at once. Keep at most four live entries in `queue.txt`.
 - On molab the notebook sets `PY7W_RESOURCE_LIMITS=off`. Never set it on
   this machine.
