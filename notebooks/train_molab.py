@@ -66,7 +66,7 @@ def _(HF_REPO, mo):
     1. **Build** clones the repo at the chosen ref and compiles the engine
        (seconds when the wheel for these Rust sources is cached on HF).
     2. **Start** runs a trainer in the background and mirrors its run to
-       [{HF_REPO}](https://huggingface.co/{HF_REPO}) every two minutes and at
+       [{HF_REPO}](https://huggingface.co/{HF_REPO}) every ten minutes and at
        exit. Start several (up to one per CPU core) to run experiments side by
        side on the one GPU; the logs refresh below.
     3. **Download** a run locally with

@@ -14,7 +14,7 @@ driving molab.
 
 molab wipes every file a program writes when its server stops (idle for
 90 minutes, or the 12-hour session cap). So the notebook runs the trainer
-under `py7wonders_ml.hub_sync`, which mirrors the run directory every two
+under `py7wonders_ml.hub_sync`, which mirrors the run directory every ten
 minutes, and once more on exit or Stop, to the private Hugging Face repo
 `Hourglass4566/7-wonders-checkpoints`. Each run is a folder there:
 `best.pt`, `latest.pt`, `train.log`, and `command.txt` with the commit.

@@ -124,7 +124,7 @@ Rough timing: 200 selfplay iterations at `--num-envs 256` take about
 ## Getting results without the browser
 
 `hub_sync` uploads `best.pt`, `latest.pt`, `train.log` and `command.txt`
-every two minutes and at exit, so poll HF from here instead of keeping the
+every ten minutes (HF rate-limits commits) and at exit, so poll HF from here instead of keeping the
 notebook open:
 
 ```sh
@@ -203,7 +203,7 @@ commit it ran, so it is only comparable to local numbers under the same
 
 - molab stops an idle server after 90 minutes and any session after
   12 hours, and wipes every file then. Only what reached HF survives, so an
-  unfinished run loses at most two minutes plus whatever the trainer had
+  unfinished run loses at most ten minutes plus whatever the trainer had
   not yet saved (`best.pt` only changes at quick-arena evals).
 - Every sync is one HF commit; checkpoints are about 0.6 MB each.
 - `os.cpu_count()` reports 20 on the 4-CPU machine, so the queue worker

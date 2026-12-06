@@ -101,8 +101,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=Path,
         help="run directory; its name is the folder in the repo",
     )
+    # Every upload is a commit, and HF rate-limits commits per repo (HTTP 429,
+    # then an hour's wait inside the client). Four runs at 2 minutes plus the
+    # queue worker's log hit it; 10 minutes keeps 8 runs at ~50 commits an hour.
     ap.add_argument(
-        "--interval-s", type=float, default=120.0, help="seconds between change checks"
+        "--interval-s", type=float, default=600.0, help="seconds between change checks"
     )
     ap.add_argument(
         "command", nargs=argparse.REMAINDER, help="-- then the trainer command"
