@@ -62,7 +62,11 @@ def main(argv: list[str] | None = None) -> int:
     # Bounded on purpose: molab ends every session after 12 hours anyway.
     while time.monotonic() < deadline:
         for name in [n for n, p in live.items() if p.poll() is not None]:
-            log(api, args, log_path, f"{name} exited with {live.pop(name).returncode}")
+            status = live.pop(name).returncode
+            log(api, args, log_path, f"{name} exited with {status}")
+            if status != 0:
+                # hub_sync uploads the log itself, unless it is what failed.
+                upload_log(api, args, name)
         try:
             starts, stops = parse_queue(fetch_queue(args.repo))
             hub_runs = {f.split("/", 1)[0] for f in api.list_repo_files(args.repo) if "/" in f}
@@ -167,7 +171,9 @@ def start(api: HfApi, args: argparse.Namespace, entry: Entry) -> subprocess.Pope
             # cores; the network's work happens on the GPU.
             env={
                 **os.environ,
-                "PYTHONPATH": str(engine),
+                # The engine alone is not enough: py7wonders_ml must also come
+                # from this ref, and on molab the cwd is not on sys.path.
+                "PYTHONPATH": os.pathsep.join([str(engine), str(source / "python")]),
                 "PY7W_RESOURCE_LIMITS": "off",
                 "PYTHONUNBUFFERED": "1",
                 "OMP_NUM_THREADS": "1",
@@ -187,10 +193,14 @@ def fail(api: HfApi, args: argparse.Namespace, entry: Entry, error: Exception) -
     run_dir.mkdir(parents=True, exist_ok=True)
     detail = getattr(error, "stderr", None) or ""
     (run_dir / "train.log").write_text(f"failed to start: {error!r}\n{detail}\n")
+    upload_log(api, args, entry.name)
+
+
+def upload_log(api: HfApi, args: argparse.Namespace, name: str) -> None:
     try:
-        api.upload_file(path_or_fileobj=str(run_dir / "train.log"), path_in_repo=f"{entry.name}/train.log", repo_id=args.repo)
+        api.upload_file(path_or_fileobj=str(args.runs / name / "train.log"), path_in_repo=f"{name}/train.log", repo_id=args.repo)
     except Exception as upload_error:  # noqa: BLE001 - the worker log still records it
-        print(f"failure upload failed: {upload_error!r}", file=sys.stderr, flush=True)
+        print(f"log upload failed: {upload_error!r}", file=sys.stderr, flush=True)
 
 
 def log(api: HfApi, args: argparse.Namespace, log_path: Path, message: str) -> None:
