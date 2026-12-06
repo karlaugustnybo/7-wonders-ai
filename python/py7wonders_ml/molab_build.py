@@ -33,6 +33,10 @@ REPO = Path(__file__).resolve().parents[2]
 CARGO_BIN = Path.home() / ".cargo" / "bin"
 # Everything that changes the compiled wheel. Python sources are not in it.
 BUILD_INPUTS = ["crates", "Cargo.toml", "Cargo.lock", "pyproject.toml", ".cargo"]
+# Packages a run needs beyond the notebook's header. molab installs the header
+# only when a server starts, so a ref that needs a newer package installs it
+# here, on the running server. A no-op once present.
+RUNTIME_PACKAGES = ["wandb>=0.19"]
 
 T = TypeVar("T")
 
@@ -53,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         if api is not None:
             timed("upload wheel to cache", lambda: upload_wheel(api, args.repo, folder, wheel))
     timed("install wheel", lambda: install_wheel(wheel))
+    timed("install runtime packages", lambda: install(RUNTIME_PACKAGES))
     print(f"installed {wheel.name} ({folder})")
     return 0
 
@@ -115,10 +120,14 @@ def upload_wheel(api: HfApi, repo: str, folder: str, wheel: Path) -> None:
 
 
 def install_wheel(wheel: Path) -> None:
+    install(["--force-reinstall", str(wheel)])
+
+
+def install(arguments: list[str]) -> None:
     if shutil.which("uv"):
-        run(["uv", "pip", "install", "--python", sys.executable, "--force-reinstall", str(wheel)])
+        run(["uv", "pip", "install", "--python", sys.executable, *arguments])
     else:
-        run([sys.executable, "-m", "pip", "install", "--force-reinstall", str(wheel)])
+        run([sys.executable, "-m", "pip", "install", *arguments])
 
 
 def timed(step: str, action: Callable[[], T]) -> T:

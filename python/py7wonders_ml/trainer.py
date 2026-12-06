@@ -35,6 +35,7 @@ apply_limits()
 import argparse  # noqa: E402
 import copy  # noqa: E402
 import math  # noqa: E402
+import os  # noqa: E402
 import time  # noqa: E402
 from collections import defaultdict  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
@@ -55,6 +56,7 @@ from .action_net import ActionScoringAgent, ActionScoringNet  # noqa: E402
 ARENA_DEAL_BASE = 900_000_000
 SEED_STRIDE = 10_000_000  # seeds per VecEnv; each finished table uses one
 INFERENCE_SLOTS = 65_536  # padded action slots per no-grad forward pass while acting
+WANDB_PROJECT = "7-wonders"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -76,6 +78,7 @@ def main(argv: list[str] | None = None) -> None:
     # learner beats the teacher, the teacher alone stops teaching it much.
     opponent = initial_opponent(args, venvs[0])
     print(f"{args.mode}: players={args.players} envs={args.num_envs} params={param_count(model):,} device={args.device}")
+    tracker = start_tracking(args, param_count(model))
     for iteration in range(1, args.iterations + 1):
         clock = Stopwatch()
         if args.mode == "imitate":
@@ -86,6 +89,7 @@ def main(argv: list[str] | None = None) -> None:
         line = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in stats.items())
         print(f"[{iteration:>4}] {time.time() - t0:6.0f}s  {line}  mem={current:.0f}/{peak:.0f}MB", flush=True)
         print(f"       seconds {clock}", flush=True)
+        metrics = {**stats, **{f"seconds/{phase}": s for phase, s in clock.seconds.items()}, "memory_mb": current}
         if iteration % args.eval_every == 0 or iteration == args.iterations:
             eval_start = time.perf_counter()
             strength = arena_strength(model)
@@ -97,7 +101,27 @@ def main(argv: list[str] | None = None) -> None:
                 action_net.save(model, out / "best.pt", **meta)
                 note = "  (new best)"
             print(f"       quick arena strength {strength:.1f}{note} ({time.perf_counter() - eval_start:.1f} s)", flush=True)
+            metrics |= {"quick_strength": strength, "quick_strength_best": best, "seconds/eval": time.perf_counter() - eval_start}
+        if tracker is not None:
+            tracker.log(metrics, step=iteration)
     print(f"done; best quick strength {best:.1f}; checkpoints in {out}")
+    if tracker is not None:
+        tracker.summary["best_quick_strength"] = best
+        tracker.finish()
+
+
+def start_tracking(args, params: int):
+    """A Weights & Biases run when ``WANDB_API_KEY`` is set (molab), else None.
+
+    The run takes its name from the output directory, which the queue sets to
+    the run name, so wandb, Hugging Face and the logs all agree.
+    """
+    if not os.environ.get("WANDB_API_KEY"):
+        return None
+    import wandb  # Only molab installs it; a key without the package is a setup error.
+
+    config = {k: v for k, v in vars(args).items() if k != "device"} | {"params": params, "device": str(args.device)}
+    return wandb.init(project=WANDB_PROJECT, name=Path(args.out).name, group=args.mode, config=config)
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:

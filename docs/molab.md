@@ -14,6 +14,7 @@ browser quirks that cost time the first time round.
 | Checkpoint store | private HF model repo `Hourglass4566/7-wonders-checkpoints`, one folder per run |
 | Write token on molab | `HF_TOKEN` in the notebook's Secrets panel (molab keeps it as `.env` next to the notebook) |
 | Token on this machine | `~/.cache/huggingface/token` (read by `huggingface_hub` and `hf`) |
+| Loss curves | Weights & Biases project `karlaugustkroghnybo/7-wonders`, one run per queue name, when `WANDB_API_KEY` is in the same `.env` |
 
 Only touch that notebook. The user's other molab notebooks are theirs.
 The GitHub-synced entry of the notebook runs as a temporary session without
@@ -187,6 +188,12 @@ commit it ran, so it is only comparable to local numbers under the same
   that path (`preview_act` `upload`), delete the local file, and re-run the
   setup cell, which loads `.env` from the notebook directory. Control+J
   opens the bottom panel with the Secrets tab, for checking.
+- `WANDB_API_KEY` lives in the same `.env` (this machine has it in
+  `~/Code/coreweave-workspace/.env`); write both lines into the uploaded file.
+  The trainer logs every iteration and quick-arena eval to wandb only when
+  the key is set, and `molab_build` installs `wandb` for each run. The queue
+  worker hands its environment to every run, so after adding the key, re-run
+  the setup cell and start a fresh worker (a server restart does both).
 - The token is fine-grained, with read/write on this one repo only. A 401
   means a bad token; a 404 on download means a wrong path in the repo.
 
