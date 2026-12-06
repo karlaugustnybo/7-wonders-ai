@@ -1,16 +1,17 @@
-//! Leader card definitions (Leaders expansion, Phase 17).
+//! Leader card definitions (Leaders expansion, Second Edition).
 //!
-//! Leaders are a new card type (white) introduced by the Leaders expansion.
-//! They are:
-//! 1. Drafted at game start (4 per player, like card drafting).
-//! 2. Recruited before each Age (1 per Age, pay coin cost).
+//! Leaders are white cards. They are:
+//! 1. Drafted at game start: 4 dealt per player, keep 1 and pass right,
+//!    until each player holds 4 (`GamePhase::LeaderDraft`).
+//! 2. Recruited, used for a Wonder stage, or sold for 3 coins before each
+//!    Age (`GamePhase::LeaderRecruitment`).
 //! 3. Their effects apply from the moment they enter play.
 //!
 //! Leader effects reuse the existing `Effect` system where possible. A few
 //! leader-specific effects are modelled with dedicated `LeaderEffect` variants.
 
 use crate::effects::Effect;
-use crate::types::{CardCategory, LeaderId, ScienceSymbol};
+use crate::types::{Age, CardCategory, LeaderId, ScienceSymbol};
 
 /// The effect of a leader card. Most leaders use the same `Effect` enum as
 /// regular cards. Some leaders have effects that don't map cleanly to `Effect`
@@ -47,42 +48,76 @@ pub enum LeaderEffect {
     /// Flat VP at game end.
     FlatVp(i16),
 
-    /// Once per turn: buy any resource from a neighbor for 1 coin (Bilkis).
-    CheapPurchaseOncePerTurn,
+    /// Once per turn, buy any one resource from the bank for 1 coin (Bilkis).
+    BankPurchase,
 
     /// All future leader recruitment is free (Maecenas).
     FreeLeaderRecruitment,
 
-    /// Build all guilds for free (Ramses).
-    FreeGuilds,
+    /// Build Purple cards for free (Ramses).
+    FreePurpleCards,
 
     /// Pick a card from the discard pile and build it for free (Solomon).
     FreeBuildFromDiscard,
 
-    /// Defeat tokens go to the victorious neighbor instead of the player (Tomyris).
-    DefeatTokensToNeighbor,
+    /// `n` coins per Yellow card built from now on (Xenophon).
+    CoinsPerYellowBuilt(u16),
 
-    /// Each resource purchase from a neighbor grants 1 coin from the bank, once per neighbor per turn (Hatshepsut).
-    CoinPerPurchase,
+    /// `n` coins per Military Victory token gained from now on (Nero).
+    CoinsPerVictoryToken(u16),
 
-    /// `multiplier` coins per yellow card built from now on (Xenophon).
-    CoinsPerYellowBuilt(i16),
+    /// `n` coins per card built for free through a chain from now on (Vitruvius).
+    CoinsPerChainBuild(u16),
 
-    /// `multiplier` coins per victory token earned from now on (Nero).
-    CoinsPerVictoryToken(i16),
-
-    /// `multiplier` coins per free-build (chain) from now on (Vitruvius).
-    CoinsPerChainBuild(i16),
-
-    /// Build structures of `category` for 1 fewer resource (Archimedes/Leonidas/Hammurabi).
-    /// The player chooses which resource to remove from the cost.
-    DiscountResource { category: CardCategory },
-
-    /// Build wonder stages for 1 fewer resource (Imhotep).
-    DiscountWonderResource,
+    /// Pay 1 fewer resource, of the player's choice, for cards of `category`
+    /// (Archimedes, Leonidas, Hammurabi) or, with `CardCategory::Wonder`,
+    /// for Wonder stages (Imhotep).
+    FewerResources(CardCategory),
 
     /// Science symbol (Euclid/Ptolemy/Pythagoras).
     Science(ScienceSymbol),
+
+    // ---- Cities bonus leaders ----
+    /// Take `coins`; every other player loses as many coins as the current
+    /// Age, taking debt for what they cannot pay (Arsinoe).
+    CoinsAndLossPerAge(u16),
+
+    /// `n` coins per Black card built from now on (Diocletian).
+    CoinsPerBlackBuilt(u16),
+
+    /// Once per Age, build a Black card for free (Caligula).
+    FreeBlackCardPerAge,
+
+    /// Each Wonder stage built from now on: take 2 coins and every other
+    /// player loses 1 (Octavia).
+    WonderStageCoins,
+}
+
+/// What recruiting a leader costs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum LeaderCost {
+    Coins(u16),
+    /// As many coins as the current Age: 1, 2 or 3 (Arsinoe).
+    Age,
+}
+
+impl LeaderCost {
+    /// Printed cost in coins during `age`.
+    pub fn coins(self, age: Age) -> u16 {
+        match self {
+            LeaderCost::Coins(n) => n,
+            LeaderCost::Age => age.index() as u16 + 1,
+        }
+    }
+
+    /// Points an entombed leader scores at Abu Simbel: double its cost, or
+    /// 6 when the cost depends on the Age.
+    pub fn entomb_points(self) -> i16 {
+        match self {
+            LeaderCost::Coins(n) => 2 * n as i16,
+            LeaderCost::Age => 6,
+        }
+    }
 }
 
 /// A leader card definition.
@@ -91,8 +126,11 @@ pub struct LeaderDefinition {
     pub id: LeaderId,
     pub name: &'static str,
     /// Coin cost to recruit (paid to the bank).
-    pub cost: u16,
+    pub cost: LeaderCost,
     pub effect: LeaderEffect,
+    /// `""` for the Leaders deck, `"cities"` for the Cities bonus leaders,
+    /// which are dealt only when Cities is also in play.
+    pub expansion: &'static str,
 }
 
 /// Registry mapping leader IDs to definitions.
@@ -114,8 +152,9 @@ impl LeaderRegistry {
                 LeaderDefinition {
                     id: LeaderId(0),
                     name: "",
-                    cost: 0,
+                    cost: LeaderCost::Coins(0),
                     effect: LeaderEffect::FlatVp(0),
+                    expansion: "",
                 },
             );
         }

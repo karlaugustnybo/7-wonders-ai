@@ -99,6 +99,17 @@ pub enum CardColor {
 }
 
 impl CardColor {
+    pub const ALL: [CardColor; 8] = [
+        CardColor::Brown,
+        CardColor::Grey,
+        CardColor::Blue,
+        CardColor::Yellow,
+        CardColor::Red,
+        CardColor::Green,
+        CardColor::Purple,
+        CardColor::Black,
+    ];
+
     pub fn raw_category(self) -> bool {
         matches!(self, CardColor::Brown)
     }
@@ -316,9 +327,9 @@ impl Default for Edition {
     }
 }
 
-/// Which expansions are enabled. For the v0.1 base simulator all flags are
-/// `false`; the flags exist so the architecture is ready for later phases.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+/// Which expansions are enabled. The standard game ([`ExpansionSet::BASE`],
+/// also the default) is the base box plus the promo guilds.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ExpansionSet {
     pub leaders: bool,
     pub cities: bool,
@@ -326,6 +337,9 @@ pub struct ExpansionSet {
     pub edifice: bool,
     pub babel: bool,
     pub great_projects: bool,
+    /// Promo guilds (Architects; Mourners with Cities). On by default: they
+    /// join the guild pool of every standard game.
+    pub promos: bool,
 }
 
 impl ExpansionSet {
@@ -336,6 +350,7 @@ impl ExpansionSet {
         edifice: false,
         babel: false,
         great_projects: false,
+        promos: true,
     };
     pub const LEADERS: ExpansionSet = ExpansionSet {
         leaders: true,
@@ -344,9 +359,16 @@ impl ExpansionSet {
         edifice: false,
         babel: false,
         great_projects: false,
+        promos: true,
     };
     pub fn is_base_only(self) -> bool {
         self == ExpansionSet::BASE
+    }
+}
+
+impl Default for ExpansionSet {
+    fn default() -> ExpansionSet {
+        ExpansionSet::BASE
     }
 }
 

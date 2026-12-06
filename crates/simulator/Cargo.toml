@@ -23,3 +23,7 @@ serde_json = "1"
 [[bin]]
 name = "perf"
 path = "src/bin/perf.rs"
+
+[[bin]]
+name = "tune"
+path = "src/bin/tune.rs"

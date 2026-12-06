@@ -7,13 +7,45 @@
 
 use crate::state::ScienceState;
 
-/// Score for counts (a, b, c): a² + b² + c² + 7·min(a, b, c).
-pub(crate) fn raw_score(a: i32, b: i32, c: i32) -> i32 {
-    a * a + b * b + c * c + 7 * a.min(b).min(c)
-}
-
 /// Optimal science score for a state with `wildcards` wildcards.
 pub fn science_score(state: &ScienceState) -> i16 {
+    science_score_with_set_bonus(state, SET_BONUS)
+}
+
+/// Points per complete set of the three symbols.
+const SET_BONUS: i32 = 7;
+
+/// Science score when `masks` Cities masks may each copy one symbol from
+/// `available`, the symbols on the neighbours' Green cards (each card copied
+/// at most once), plus an extra `bonus` per set (Aristotle, else 0). Masks,
+/// wildcards and the bonus are chosen jointly; masks are at most a handful,
+/// so brute force is exact and cheap.
+pub fn science_score_with_masks(
+    state: &ScienceState,
+    available: [u8; 3],
+    masks: u8,
+    bonus: i16,
+) -> i16 {
+    let set_bonus = SET_BONUS + bonus as i32;
+    let mut best = science_score_with_set_bonus(state, set_bonus);
+    if masks == 0 {
+        return best;
+    }
+    for x in 0..=available[0].min(masks) {
+        for y in 0..=available[1].min(masks - x) {
+            let z = available[2].min(masks - x - y);
+            let mut copied = state.clone();
+            copied.counts[0] += x;
+            copied.counts[1] += y;
+            copied.counts[2] += z;
+            best = best.max(science_score_with_set_bonus(&copied, set_bonus));
+        }
+    }
+    best
+}
+
+fn science_score_with_set_bonus(state: &ScienceState, set_bonus: i32) -> i16 {
+    let raw_score = |a: i32, b: i32, c: i32| a * a + b * b + c * c + set_bonus * a.min(b).min(c);
     let [a, b, c] = state.counts;
     let w = state.wildcards as i32;
     if w == 0 {

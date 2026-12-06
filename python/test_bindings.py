@@ -289,7 +289,7 @@ def test_benchmark_mirror_match_is_parity():
 
 
 def test_vec_env_heuristic_matches_autoplay():
-    """VecEnv driven by its own heuristic choices reproduces agents= autoplay."""
+    """VecEnv driven by its heuristic choices reproduces agents= autoplay."""
     import numpy as np
 
     venv = py7wonders.VecEnv(num_envs=4, players=3, seed=10)
@@ -299,7 +299,7 @@ def test_vec_env_heuristic_matches_autoplay():
         if len(finished) == venv.num_envs:
             break
         venv.observe()
-        done, _, scores = venv.step(venv.heuristic_choices())
+        done, _, scores = venv.step(venv.agent_choices("heuristic"))
         done = np.frombuffer(done, np.uint8)
         scores = np.frombuffer(scores, np.float32).reshape(venv.num_envs, 3)
         for e in np.nonzero(done)[0]:

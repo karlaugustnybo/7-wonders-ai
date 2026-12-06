@@ -31,6 +31,8 @@ pub struct ScoreBreakdown {
     pub debt: i16,
     pub cities: i16,
     pub naval: i16,
+    /// Armada Island cards.
+    pub islands: i16,
     pub edifice: i16,
     pub babel: i16,
 }
@@ -48,6 +50,7 @@ impl ScoreBreakdown {
             + self.debt
             + self.cities
             + self.naval
+            + self.islands
             + self.edifice
             + self.babel
     }
@@ -63,38 +66,29 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
     // the wonder-stage flat VPs separately.
     let mut wonder_vp = 0i16;
     let wonder = state.wonder_def(p.wonder);
-    for i in 0..p.wonder_stages.built() as usize {
-        for eff in &wonder.stage(i).unwrap().effects {
+    for stage in p.wonder_stages.built_stages() {
+        for eff in &wonder.stage(stage as usize).unwrap().effects {
             if let crate::effects::Effect::VictoryPoints(n) = eff {
                 wonder_vp += n;
             }
         }
     }
-    let civilian = p.flat_vp - wonder_vp;
+    // Armada: the Blue fleet scores on the civilian line.
+    let civilian = p.flat_vp - wonder_vp + p.armada.blue_points();
 
-    let military = p.military_tokens;
+    let military = p.military_points();
     let treasury = (p.coins / 3) as i16;
 
-    // Science: base score plus mask symbols (Cities: copy a science symbol
-    // from a neighbor's green card).
-    let mut science = crate::science::science_score(&p.science);
-    if p.mask_symbols > 0 {
-        science += mask_science_bonus(state, player, p.mask_symbols);
-    }
+    // Science, with Cities masks copying neighbours' symbols.
+    let science = science_score(state, player, 0);
 
-    // Pending PointsPer effects (commercial yellow + purple guilds).
-    let mut commercial = 0i16;
+    // End-game card effects (Yellow and Purple cards, Cities and Armada).
+    let commercial = p
+        .pending_vp_effects
+        .iter()
+        .map(|eff| points_per_value(state, player, eff))
+        .sum();
     let guild = 0i16;
-    for eff in &p.pending_vp_effects {
-        let v = points_per_value(state, player, eff);
-        if matches!(
-            eff,
-            crate::effects::Effect::PointsPer { .. }
-                | crate::effects::Effect::VictoryPointsIfWonderComplete(_)
-        ) {
-            commercial += v;
-        }
-    }
 
     // Leader end-game VP effects (Phase 17).
     let leader = leader_score(state, player);
@@ -102,18 +96,39 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
     // Cities: debt token penalties (Phase 18).
     let debt = -(p.debt_tokens_1 as i16) - 5 * (p.debt_tokens_5 as i16);
 
-    // Armada: naval conflict tokens.
-    let naval = p.naval_tokens;
+    // Armada: naval conflict tokens and the points of Island cards.
+    let naval = p.armada.naval_points;
+    let islands = p
+        .armada
+        .islands
+        .iter()
+        .flat_map(|&id| &state.cards.islands[id as usize].effects)
+        .filter(|eff| crate::armada::is_island_points(eff))
+        .map(|eff| match eff {
+            crate::effects::Effect::VictoryPoints(n) => *n,
+            other => points_per_value(state, player, other),
+        })
+        .sum();
 
-    // Cities: coins-per-black-card VP (Darius leader — already handled via
-    // leader_score, but Cities-specific guilds/shadows/mourners use
-    // PointsPer effects already counted in commercial).
+    // Cities card and guild points (Secret Network, victory-token cards,
+    // Mourners and Shadow Guilds) are end-game effects counted in
+    // commercial above.
     let cities = 0i16;
 
-    // Edifice: rewards are applied immediately (to flat_vp, coins, etc.);
-    // penalties are applied via debt tokens (counted in `debt`). The edifice
-    // breakdown field is reserved for future per-edifice VP tracking.
-    let edifice = 0i16;
+    // Edifice: scoring rewards, minus the Edifice Debt tokens.
+    let rewards: i16 = p
+        .edifice
+        .scoring
+        .iter()
+        .map(|eff| match eff {
+            crate::effects::Effect::VictoryPoints(n) => *n,
+            other => points_per_value(state, player, other),
+        })
+        .sum();
+    let debts: i16 = (0..3)
+        .map(|age| i16::from(p.edifice.debts[age]) * crate::edifice::DEBT_POINTS[age])
+        .sum();
+    let edifice = rewards - debts;
 
     // Babel: end-game VP for Babel tiles built by the player.
     // 1 tile = 2 VP, 2 tiles = 5 VP, 3+ tiles = 10 VP.
@@ -136,62 +151,61 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
         debt,
         cities,
         naval,
+        islands,
         edifice,
         babel,
     }
 }
 
-/// Compute the science bonus from mask symbols (Cities expansion).
-/// Each mask copies a science symbol from a neighbor's green card.
-/// We greedily pick the most beneficial symbol.
-fn mask_science_bonus(state: &GameState, player: PlayerId, masks: u8) -> i16 {
-    let left = state.left(player);
-    let right = state.right(player);
-    // Collect all science symbols available in neighbors' green cards.
-    let mut available: Vec<crate::types::ScienceSymbol> = Vec::new();
-    for neighbor in [left, right] {
-        let np = state.player(neighbor);
-        for card_id in np.built_cards.iter() {
+/// Science score of `player` with an extra `bonus` per complete set
+/// (Aristotle), including the symbols their masks copy and the Armada
+/// symbols that copy the one they own most (the best one on a tie).
+fn science_score(state: &GameState, player: PlayerId, bonus: i16) -> i16 {
+    let p = state.player(player);
+    let available = if p.mask_symbols == 0 {
+        [0; 3]
+    } else {
+        mask_symbols_available(state, player)
+    };
+    let copies = p.armada.science_most_owned;
+    if copies == 0 {
+        return crate::science::science_score_with_masks(
+            &p.science,
+            available,
+            p.mask_symbols,
+            bonus,
+        );
+    }
+    let most = *p.science.counts.iter().max().expect("three symbols");
+    (0..3)
+        .filter(|&symbol| p.science.counts[symbol] == most)
+        .map(|symbol| {
+            let mut science = p.science.clone();
+            science.counts[symbol] += copies;
+            crate::science::science_score_with_masks(&science, available, p.mask_symbols, bonus)
+        })
+        .max()
+        .expect("some symbol is owned most")
+}
+
+/// Symbols on the Green cards in `player`'s neighbours' cities, per symbol.
+/// Each card can be copied once per neighbour.
+fn mask_symbols_available(state: &GameState, player: PlayerId) -> [u8; 3] {
+    let mut available = [0u8; 3];
+    for neighbour in [state.left(player), state.right(player)] {
+        for card_id in state.player(neighbour).built_cards.iter() {
             let def = state.card_def(card_id);
-            if def.color == crate::types::CardColor::Green {
-                for eff in &def.effects {
-                    if let crate::effects::Effect::Science(sym) = eff {
-                        available.push(*sym);
-                    }
+            if def.color != crate::types::CardColor::Green {
+                continue;
+            }
+            for eff in &def.effects {
+                if let crate::effects::Effect::Science(symbol) = eff {
+                    available[symbol.index()] += 1;
                 }
             }
         }
     }
-    if available.is_empty() {
-        return 0;
-    }
-    // Greedily assign masks to maximize the score increment.
-    let p = state.player(player);
-    let mut counts = p.science.counts;
-    let mut total_bonus = 0i16;
-    for _ in 0..masks {
-        let mut best_sym = None;
-        let mut best_gain = 0i16;
-        for &sym in &available {
-            let sym_idx = sym.index();
-            let before =
-                crate::science::raw_score(counts[0] as i32, counts[1] as i32, counts[2] as i32);
-            counts[sym_idx] += 1;
-            let after =
-                crate::science::raw_score(counts[0] as i32, counts[1] as i32, counts[2] as i32);
-            counts[sym_idx] -= 1;
-            let gain = (after - before) as i16;
-            if gain > best_gain {
-                best_gain = gain;
-                best_sym = Some(sym);
-            }
-        }
-        if let Some(sym) = best_sym {
-            counts[sym.index()] += 1;
-            total_bonus += best_gain;
-        }
-    }
-    total_bonus
+    available
 }
 
 /// Compute the total VP from a player's recruited leaders' end-game effects.
@@ -205,12 +219,12 @@ fn leader_score(state: &GameState, player: PlayerId) -> i16 {
                 total += n * p.wonder_stages.built() as i16;
             }
             crate::leaders::LeaderEffect::VpBonusPerVictoryToken(n) => {
-                total += n * p.victory_token_count as i16;
+                total += n * p.victory_token_count() as i16;
             }
+            // The bonus's share of a joint optimum: wildcards may score
+            // more as sets once each set is worth extra.
             crate::leaders::LeaderEffect::VpBonusPerScienceSet(n) => {
-                let [a, b, c] = p.science.counts;
-                let sets = a.min(b).min(c) as i16;
-                total += n * sets;
+                total += science_score(state, player, *n) - science_score(state, player, 0);
             }
             crate::leaders::LeaderEffect::VpPerCardSet {
                 categories,
@@ -238,6 +252,10 @@ fn leader_score(state: &GameState, player: PlayerId) -> i16 {
             _ => {}
         }
     }
+    // Abu Simbel: entombed leaders score double their cost.
+    for &leader_id in &p.entombed_leaders {
+        total += state.leader_def(leader_id).cost.entomb_points();
+    }
     total
 }
 
@@ -259,25 +277,17 @@ pub fn final_rewards(state: &GameState) -> Option<Vec<f32>> {
     )
 }
 
-/// Compute the placement rank (1 = best) for each player, with ties getting the
-/// same rank (standard competition ranking).
+/// Compute the placement rank (1 = best) for each player. A points tie goes
+/// to the player with more coins; players still tied share the rank
+/// (standard competition ranking). Rulebook, "End of the game".
 pub fn final_ranks(state: &GameState) -> Vec<u8> {
     let n = state.num_players();
-    let scores: Vec<i16> = (0..n as u8).map(|p| final_score(state, p)).collect();
-    let mut ranks = vec![0u8; n];
-    for i in 0..n {
-        let mut rank = 1u8;
-        for (j, &s) in scores.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if s > scores[i] {
-                rank += 1;
-            }
-        }
-        ranks[i] = rank;
-    }
-    ranks
+    let keys: Vec<(i16, u16)> = (0..n as u8)
+        .map(|p| (final_score(state, p), state.player(p).coins))
+        .collect();
+    keys.iter()
+        .map(|key| 1 + keys.iter().filter(|other| *other > key).count() as u8)
+        .collect()
 }
 
 #[cfg(test)]
@@ -298,6 +308,7 @@ mod tests {
             debt: 0,
             cities: 0,
             naval: 0,
+            islands: 0,
             edifice: 0,
             babel: 0,
         };

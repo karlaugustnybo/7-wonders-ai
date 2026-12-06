@@ -70,8 +70,9 @@ fn whole_games_encode_every_legal_action() {
                     let kind = match action {
                         Action::BuildCard { .. } => 0,
                         Action::BuildWonder { .. } => 1,
-                        Action::Discard { .. } => 2,
+                        Action::Discard { .. } | Action::DiscardForFleet { .. } => 2,
                         Action::BuildBabelTile { .. } => 3,
+                        Action::Choose(_) => unreachable!("the base game has no picks"),
                     };
                     assert_eq!(row[..4].iter().sum::<f32>(), 1.0);
                     assert_eq!(row[kind], 1.0);

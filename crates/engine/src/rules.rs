@@ -11,10 +11,9 @@
 use std::sync::Arc;
 
 use crate::actions::{
-    Action, DISCARD_COIN_REWARD, JointAction, LeaderJointAction, PlayerAction, has_discard_build,
-    resolve_actions, resolve_discard_build,
+    Action, JointAction, LeaderJointAction, PlayerAction, discard_builder, has_discard_build,
+    has_pick, resolve_actions, resolve_choices, resolve_discard_build, resolve_leader_actions,
 };
-use crate::apply::apply_leader_effect;
 use crate::babel::{BabelTileRegistry, GreatProjectRegistry};
 use crate::cards::CardRegistry;
 use crate::edifice::EdificeRegistry;
@@ -91,6 +90,7 @@ pub fn setup_with_leaders(
         // The resource printed on the board is produced from the start.
         if let Some(resource) = def.base_resource {
             player.production.add_fixed(resource, 1);
+            player.trade_production.add_fixed(resource, 1);
         }
         players.push(player);
     }
@@ -113,11 +113,15 @@ pub fn setup_with_leaders(
         edifice,
         edifice_cards: [None; 3],
         edifice_pawns_remaining: [0; 3],
+        island_decks: Default::default(),
+        tax: Default::default(),
+        pending_losses: Vec::new(),
         babel,
         great_projects,
         great_project_cards: [None; 3],
         great_project_tokens_remaining: [0; 3],
         active_babel_tiles: Vec::new(),
+        leader_box: Vec::new(),
     };
 
     // Edifice expansion: select one random edifice per age and set pawn counts.
@@ -130,7 +134,18 @@ pub fn setup_with_leaders(
             let pick = state.rng.range(pool.len());
             state.edifice_cards[age.index()] = Some(pool[pick]);
         }
-        state.edifice_pawns_remaining = edifice_pawn_counts(state.config.players);
+        state.edifice_pawns_remaining = [crate::edifice::pawn_count(state.config.players); 3];
+    }
+
+    // Armada expansion: one shuffled Island deck per level.
+    if state.config.expansions.armada {
+        let cards = Arc::clone(&state.cards);
+        for island in &cards.islands {
+            state.island_decks[island.level as usize].push(island.id);
+        }
+        for deck in &mut state.island_decks {
+            state.rng.shuffle(deck);
+        }
     }
 
     // Babel expansion: select one random Great Project per age and set token counts.
@@ -151,10 +166,18 @@ pub fn setup_with_leaders(
         draft_babel_tiles(&mut state);
     }
 
+    // Board powers (Roma's leader costs) hold from the start.
+    let boards = Arc::clone(&state.wonders);
+    for p in 0..n as PlayerId {
+        for effect in &boards.get(state.player(p).wonder).power {
+            crate::apply::apply_board_power(&mut state, p, effect);
+        }
+    }
+
     // Leaders expansion: draft leaders if enabled.
     if state.config.expansions.leaders && state.leaders.count() > 0 {
-        draft_leaders(&mut state);
-        state.phase = GamePhase::LeaderRecruitment { age: Age::I };
+        deal_leader_draft(&mut state);
+        state.phase = GamePhase::LeaderDraft { round: 0 };
     } else {
         deal_age(&mut state, Age::I);
         state.phase = GamePhase::Drafting {
@@ -200,47 +223,29 @@ fn deal_wonders(
     boards
 }
 
-/// Draft leader cards: deal 4 per player, then simulate the pick-one-pass
-/// draft.  Each round: every player randomly keeps one leader from their hand
-/// and passes the rest to the right.  After 4 rounds each player has 4 leaders.
-fn draft_leaders(state: &mut GameState) {
-    let n = state.num_players();
-    let mut all_leaders: Vec<LeaderId> = (0..state.leaders.count() as u32).map(LeaderId).collect();
-    state.rng.shuffle(&mut all_leaders);
-    let per_player = 4;
+/// Leaders each player drafts.
+const LEADERS_PER_PLAYER: usize = 4;
 
-    // Deal initial hands of 4.
-    let mut hands: Vec<Vec<LeaderId>> = (0..n)
-        .map(|p| {
-            let start = p * per_player;
-            let end = (start + per_player).min(all_leaders.len());
-            all_leaders[start..end].to_vec()
+/// Deal the leader draft: 4 leaders per player from the shuffled deck (with
+/// the Cities bonus leaders when Cities is in play). The rest stay in the
+/// box.
+fn deal_leader_draft(state: &mut GameState) {
+    let mut deck: Vec<LeaderId> = state
+        .leaders
+        .all()
+        .iter()
+        .filter(|d| {
+            !d.name.is_empty() && is_expansion_enabled(d.expansion, &state.config.expansions)
         })
+        .map(|d| d.id)
         .collect();
-
-    // Pick-one-pass-right, 4 rounds.  In each round every player keeps one
-    // randomly chosen leader and passes the rest to their right.
-    let mut kept: Vec<Vec<LeaderId>> = vec![Vec::new(); n];
-    for _round in 0..per_player {
-        let mut new_hands: Vec<Vec<LeaderId>> = vec![Vec::new(); n];
-        for p in 0..n {
-            if hands[p].is_empty() {
-                continue;
-            }
-            // Randomly pick one to keep.
-            let pick_idx = state.rng.range(hands[p].len());
-            let picked = hands[p].swap_remove(pick_idx);
-            kept[p].push(picked);
-            // Pass remaining to the right (counterclockwise = right).
-            let right = (p + n - 1) % n;
-            new_hands[right].append(&mut hands[p]);
-        }
-        hands = new_hands;
+    assert!(deck.len() >= LEADERS_PER_PLAYER * state.num_players());
+    state.rng.shuffle(&mut deck);
+    for p in 0..state.num_players() {
+        let hand = deck.split_off(deck.len() - LEADERS_PER_PLAYER);
+        state.players[p].leader_draft = hand;
     }
-
-    for p in 0..n {
-        state.players[p].leader_hand = std::mem::take(&mut kept[p]);
-    }
+    state.leader_box = deck;
 }
 
 /// Draft Babel tiles: deal 3 per player, then simulate the pick-one-pass
@@ -287,39 +292,16 @@ fn draft_babel_tiles(state: &mut GameState) {
     }
 }
 
-/// Cards dealt per player: base game = 7, Cities expansion = 8.
+/// Cards dealt per player: 7, plus one each for Cities and Armada (their
+/// rulebooks: 9 cards when both are in play).
 fn cards_per_player(config: &GameConfig) -> usize {
-    if config.expansions.cities || config.expansions.armada {
-        8
-    } else {
-        7
-    }
+    7 + usize::from(config.expansions.cities) + usize::from(config.expansions.armada)
 }
 
-/// Turns per age: base game = 6, Cities expansion = 7. Babylon (Night)
-/// adds one more turn for its owner (see [`advance`]).
+/// Turns per age: one fewer than the cards dealt. Babylon (Night) adds one
+/// more turn for its owner (see [`advance`]).
 pub(crate) fn turns_for_age(config: &GameConfig) -> u8 {
-    if config.expansions.cities || config.expansions.armada {
-        7
-    } else {
-        6
-    }
-}
-
-/// Number of participation pawns per age for `players` players (Edifice).
-///
-/// | players | 3 | 4 | 5 | 6 | 7 |
-/// | pawns   | 2 | 3 | 3 | 4 | 5 |
-fn edifice_pawn_counts(players: u8) -> [u8; 3] {
-    let n = match players {
-        3 => 2,
-        4 => 3,
-        5 => 3,
-        6 => 4,
-        7 => 5,
-        _ => 3,
-    };
-    [n, n, n]
+    cards_per_player(config) as u8 - 1
 }
 
 /// Number of Great Project participation tokens per age for `players` players
@@ -327,15 +309,6 @@ fn edifice_pawn_counts(players: u8) -> [u8; 3] {
 fn great_project_token_counts(players: u8) -> [u8; 3] {
     let n = players.saturating_sub(1);
     [n, n, n]
-}
-
-/// Debt penalty (VP) for an edifice failure, per age.
-fn edifice_debt_penalty(age: Age) -> i16 {
-    match age {
-        Age::I => 2,
-        Age::II => 3,
-        Age::III => 5,
-    }
 }
 
 /// Debt penalty (VP) for a Great Project failure, per age (Babel expansion).
@@ -439,6 +412,9 @@ fn is_expansion_enabled(exp: &str, set: &crate::types::ExpansionSet) -> bool {
         "edifice" => set.edifice,
         "babel" => set.babel,
         "great_projects" => set.great_projects,
+        "promo" => set.promos,
+        // Promos printed for Cities (Shadow Guild) need both.
+        "promo-cities" => set.promos && set.cities,
         _ => true,
     }
 }
@@ -479,7 +455,19 @@ pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameE
         }
         GamePhase::DiscardBuild { age, turn } => {
             resolve_discard_build(state, joint)?;
-            next_turn_or_age_end(state, age, turn)
+            // A Forging Agency may still be waiting for its build.
+            after_step(state, age, turn)
+        }
+        GamePhase::Choice { age, turn } => {
+            resolve_choices(state, joint)?;
+            after_step(state, age, turn)
+        }
+        GamePhase::EdificePenalty { age } => {
+            resolve_choices(state, joint)?;
+            if open_decisions(state) {
+                return Ok(false);
+            }
+            finish_age(state, age)
         }
         GamePhase::GameOver => Err(GameError::GameOver),
         _ => Err(GameError::WrongPhase),
@@ -503,24 +491,21 @@ fn end_turn(state: &mut GameState, age: Age, turn: u8) -> Result<bool, GameError
         }
     }
 
-    // Halikarnassos: a stage built this turn owes a build from the discard
-    // pile. With nothing buildable there, the power is lost.
-    let mut discard_build = false;
+    // Roma and Abu Simbel stages owe leader powers; Halikarnassos stages
+    // owe a build from the discard pile.
+    after_step(state, age, turn)
+}
+
+/// Whether any seat owes a discard build it can make; [`discard_builder`]
+/// says which acts next. A seat with nothing buildable in the discard pile
+/// loses its builds: the pile only shrinks until the step ends.
+fn open_discard_build(state: &mut GameState) -> bool {
     for p in 0..state.num_players() as PlayerId {
-        if !state.player(p).discard_build_pending {
-            continue;
-        }
-        if has_discard_build(state, p) {
-            discard_build = true;
-        } else {
-            state.player_mut(p).discard_build_pending = false;
+        if state.player(p).discard_builds_owed != 0 && !has_discard_build(state, p) {
+            state.player_mut(p).discard_builds_owed = 0;
         }
     }
-    if discard_build {
-        state.phase = GamePhase::DiscardBuild { age, turn };
-        return Ok(false);
-    }
-    next_turn_or_age_end(state, age, turn)
+    discard_builder(state).is_some()
 }
 
 /// Move to the next drafting turn, Babylon's extra turn, or the Age end.
@@ -539,37 +524,36 @@ fn next_turn_or_age_end(state: &mut GameState, age: Age, turn: u8) -> Result<boo
     end_age(state, age)
 }
 
-/// Resolve the end of `age`: expansion projects, conflicts, then deal the
-/// next Age or end the game.
+/// Resolve the end of `age`. An unfinished Edifice first punishes the
+/// players without a pawn; a card or tokens to give up wait for their
+/// choice.
 fn end_age(state: &mut GameState, age: Age) -> Result<bool, GameError> {
-    // Edifice expansion: resolve edifice before military conflict.
-    if state.config.expansions.edifice {
-        resolve_edifice(state, age);
+    if state.config.expansions.edifice && crate::edifice::apply_penalties(state, age) {
+        state.phase = GamePhase::EdificePenalty { age };
+        return Ok(false);
     }
+    finish_age(state, age)
+}
 
+/// The rest of the Age end: projects, conflicts, then deal the next Age or
+/// end the game.
+fn finish_age(state: &mut GameState, age: Age) -> Result<bool, GameError> {
     // Babel expansion: resolve Great Projects before military conflict.
     if state.config.expansions.babel {
         resolve_great_project(state, age);
     }
 
     // Military conflict.
-    state.phase = GamePhase::MilitaryResolution { age };
-    resolve_conflict(state, age);
+    let fought = resolve_conflict(state, age);
 
-    // Naval conflict (Armada expansion).
+    // Armada: Boardings are Military Conflicts too, then the Naval Conflict.
     if state.config.expansions.armada {
-        state.phase = GamePhase::NavalResolution { age };
-        crate::military::resolve_naval_conflict(state, age);
+        crate::armada::resolve_boardings(state, age, fought);
+        crate::armada::resolve_naval_conflict(state, age);
     }
 
     match age.next() {
         Some(next_age) => {
-            // Reset per-age edifice participation flags.
-            if state.config.expansions.edifice {
-                for p in 0..state.num_players() {
-                    state.players[p].edifice_participated = false;
-                }
-            }
             // Babel expansion: reset per-age Great Project tokens.
             if state.config.expansions.babel {
                 for p in 0..state.num_players() {
@@ -595,8 +579,9 @@ fn end_age(state: &mut GameState, age: Age) -> Result<bool, GameError> {
     }
 }
 
-/// Resolve the leader recruitment phase: apply all players' leader actions
-/// simultaneously, then deal the age deck and transition to Drafting.
+/// Drive one step of a leader phase ([`GamePhase::is_leader_phase`]): a
+/// draft round, the recruitment before an Age, or a Roma / Abu Simbel power.
+/// Seats with no legal leader action sit the step out.
 ///
 /// Returns `true` when the game has ended (should not happen during
 /// recruitment, but kept for API symmetry with [`advance`]).
@@ -606,28 +591,40 @@ pub fn advance_leader_recruitment(
 ) -> Result<bool, GameError> {
     let age = match state.phase {
         GamePhase::LeaderRecruitment { age } => age,
+        GamePhase::LeaderDraft { round } => {
+            resolve_leader_actions(state, joint)?;
+            pass_leader_draft(state);
+            state.phase = if (round as usize) + 1 < LEADERS_PER_PLAYER {
+                GamePhase::LeaderDraft { round: round + 1 }
+            } else {
+                GamePhase::LeaderRecruitment { age: Age::I }
+            };
+            return Ok(false);
+        }
+        GamePhase::LeaderPower { age, turn } => {
+            resolve_leader_actions(state, joint)?;
+            return after_step(state, age, turn);
+        }
         GamePhase::GameOver => return Err(GameError::GameOver),
         _ => return Err(GameError::WrongPhase),
     };
 
-    resolve_leader_recruitment(state, joint)?;
+    resolve_leader_actions(state, joint)?;
 
-    // Special case: before Age III, each player has 2 leaders; the second
-    // is returned to the box (discarded without coins).  This happens
-    // automatically because we only process one action per player.
-    // Any remaining leaders in hand after the last recruitment are also
-    // returned to the box.
+    // Before Age III each player holds 2 leaders and recruits 1; the other
+    // returns to the box, unless Roma (Night) can still recruit it.
     if age == Age::III {
-        for p in 0..state.num_players() {
-            state.players[p].leader_hand.clear();
+        for p in 0..state.num_players() as PlayerId {
+            if !can_recruit_later(state, p) {
+                let hand = std::mem::take(&mut state.player_mut(p).leader_hand);
+                state.leader_box.extend(hand);
+            }
         }
     }
 
-    // Reset per-age edifice participation flags.
-    if state.config.expansions.edifice {
-        for p in 0..state.num_players() {
-            state.players[p].edifice_participated = false;
-        }
+    // Reset Caligula's once-per-Age free build.
+    for p in 0..state.num_players() {
+        state.players[p].free_black_used = false;
     }
 
     // Babel expansion: reset per-age Great Project tokens.
@@ -639,37 +636,92 @@ pub fn advance_leader_recruitment(
     }
 
     deal_age(state, age);
-    state.phase = GamePhase::Drafting { age, turn: 1 };
-    Ok(false)
+    after_step(state, age, 0)
 }
 
-/// Resolve the edifice for `age` at age end (Edifice expansion).
-///
-/// If any participation pawns remain on the edifice card, construction fails:
-/// players without a participation pawn suffer the age's debt penalty. If all
-/// pawns were taken, construction succeeded and participants gain the reward
-/// (rewards are applied when the last pawn is taken, not here).
-fn resolve_edifice(state: &mut GameState, age: Age) {
-    let pawns_left = state.edifice_pawns_remaining[age.index()];
-
-    if pawns_left > 0 {
-        // Construction failed: non-participants suffer the penalty.
-        let penalty = edifice_debt_penalty(age);
-        for p in 0..state.num_players() {
-            if state.players[p].edifice_pawns == 0 {
-                // Apply debt via the existing debt-token system.
-                if penalty == 5 {
-                    state.players[p].debt_tokens_5 =
-                        state.players[p].debt_tokens_5.saturating_add(1);
-                } else {
-                    state.players[p].debt_tokens_1 =
-                        state.players[p].debt_tokens_1.saturating_add(penalty as u8);
-                }
-            }
-        }
+/// Pass every remaining draft hand to the right.
+fn pass_leader_draft(state: &mut GameState) {
+    let mut drafts: Vec<Vec<LeaderId>> = state
+        .players
+        .iter_mut()
+        .map(|p| std::mem::take(&mut p.leader_draft))
+        .collect();
+    // Passing right moves hand i to seat i - 1, as in `rotate_hands`.
+    drafts.rotate_left(1);
+    for (p, draft) in state.players.iter_mut().zip(drafts) {
+        p.leader_draft = draft;
     }
-    // If pawns_left == 0 the edifice was constructed and rewards were already
-    // applied when the last pawn was taken.
+}
+
+/// Whether `player` owes or may still earn an extra recruitment (Roma Night).
+fn can_recruit_later(state: &GameState, player: PlayerId) -> bool {
+    let p = state.player(player);
+    let wonder = state.wonder_def(p.wonder);
+    let stages = &p.wonder_stages;
+    p.leader_recruits_pending > 0
+        || (0..stages.max).any(|stage| {
+            !stages.is_built(stage)
+                && wonder.stages[stage as usize]
+                    .effects
+                    .contains(&crate::effects::Effect::RecruitLeader)
+        })
+}
+
+/// After a turn (or, with `turn` 0, after recruitment): open the owed
+/// leader powers, the choices effects ask for, the Armada explorations and
+/// the discard builds, in that order. Then the turn's coin losses and tax
+/// land, and play moves on.
+fn after_step(state: &mut GameState, age: Age, turn: u8) -> Result<bool, GameError> {
+    if open_leader_power(state) {
+        state.phase = GamePhase::LeaderPower { age, turn };
+        return Ok(false);
+    }
+    if open_decisions(state) || crate::armada::open_exploration(state) {
+        state.phase = GamePhase::Choice { age, turn };
+        return Ok(false);
+    }
+    if open_discard_build(state) {
+        state.phase = GamePhase::DiscardBuild { age, turn };
+        return Ok(false);
+    }
+    crate::apply::settle_losses(state);
+    next_turn_or_age_end(state, age, turn)
+}
+
+/// Whether any seat owes a decision. A decision with nothing to pick (no
+/// fleet left to advance) is dropped.
+fn open_decisions(state: &mut GameState) -> bool {
+    let mut open = false;
+    for p in 0..state.num_players() as PlayerId {
+        while !state.player(p).decisions.is_empty() && !has_pick(state, p) {
+            state.player_mut(p).decisions.remove(0);
+        }
+        open |= !state.player(p).decisions.is_empty();
+    }
+    open
+}
+
+/// Whether any seat owes a leader power it can use. A power with nothing to
+/// act on (no recruited leader to entomb, no affordable leader to recruit)
+/// is lost.
+fn open_leader_power(state: &mut GameState) -> bool {
+    let mut open = false;
+    for p in 0..state.num_players() as PlayerId {
+        let player = state.player(p);
+        let entomb = player.entombs_pending > 0 && !player.recruited_leaders.is_empty();
+        let cost = |leader| crate::actions::leader_cost(state, p, leader);
+        let recruit = player.leader_recruits_pending > 0
+            && player.leader_hand.iter().any(|&l| cost(l) <= player.coins);
+        let player = state.player_mut(p);
+        if !entomb {
+            player.entombs_pending = 0;
+        }
+        if !recruit {
+            player.leader_recruits_pending = 0;
+        }
+        open |= entomb || recruit;
+    }
+    open
 }
 
 /// Resolve the Great Project for `age` at age end (Babel expansion).
@@ -728,167 +780,6 @@ fn apply_babel_tiles(state: &GameState) {
         // Confirm the tile exists in the registry.
         let _tile = state.babel.get(tile_id);
     }
-}
-
-/// Validate and apply all leader-recruitment actions simultaneously.
-fn resolve_leader_recruitment(
-    state: &mut GameState,
-    joint: &LeaderJointAction,
-) -> Result<(), GameError> {
-    // ---- Phase 0: validate every action against the pre-turn state. -------
-    for pa in joint {
-        let hand = &state.player(pa.player).leader_hand;
-        let leader = match &pa.action {
-            crate::actions::LeaderRecruitAction::Recruit { leader } => *leader,
-            crate::actions::LeaderRecruitAction::Discard { leader } => *leader,
-            crate::actions::LeaderRecruitAction::BuildWonderWithLeader { leader, .. } => *leader,
-        };
-        if !hand.contains(&leader) {
-            return Err(GameError::LeaderNotInHand {
-                player: pa.player,
-                leader,
-            });
-        }
-        match &pa.action {
-            crate::actions::LeaderRecruitAction::Recruit { leader } => {
-                let p = state.player(pa.player);
-                let def = state.leader_def(*leader);
-                let cost = if p.free_leader_recruitment {
-                    0
-                } else {
-                    def.cost
-                };
-                if p.coins < cost {
-                    return Err(GameError::LeaderCostInfeasible {
-                        player: pa.player,
-                        leader: *leader,
-                    });
-                }
-            }
-            crate::actions::LeaderRecruitAction::Discard { .. } => {}
-            crate::actions::LeaderRecruitAction::BuildWonderWithLeader {
-                leader: _,
-                stage,
-                payment,
-            } => {
-                let p = state.player(pa.player);
-                let wonder = state.wonder_def(p.wonder);
-                if (*stage as usize) >= wonder.num_stages()
-                    || *stage != p.wonder_stages.next_stage_index()
-                {
-                    return Err(GameError::WonderComplete { player: pa.player });
-                }
-                // Validate payment (only Paid is allowed for wonder builds).
-                if payment.free != crate::payment::FreeReason::Paid {
-                    return Err(GameError::InvalidFreeBuild {
-                        player: pa.player,
-                        card: CardId(0),
-                    });
-                }
-                let cost = wonder.stage(*stage as usize).unwrap().cost.clone();
-                if !validate_wonder_payment(state, pa.player, &cost, payment) {
-                    return Err(GameError::PaymentInfeasible {
-                        player: pa.player,
-                        card: CardId(0),
-                    });
-                }
-            }
-        }
-    }
-
-    // ---- Phase 1: apply all actions. --------------------------------------
-    for pa in joint {
-        let leader = match &pa.action {
-            crate::actions::LeaderRecruitAction::Recruit { leader } => *leader,
-            crate::actions::LeaderRecruitAction::Discard { leader } => *leader,
-            crate::actions::LeaderRecruitAction::BuildWonderWithLeader { leader, .. } => *leader,
-        };
-        // Remove the leader from the player's hand.
-        let hand = &mut state.player_mut(pa.player).leader_hand;
-        if let Some(pos) = hand.iter().position(|&l| l == leader) {
-            hand.remove(pos);
-        }
-
-        match &pa.action {
-            crate::actions::LeaderRecruitAction::Recruit { leader } => {
-                let p = state.player(pa.player);
-                let def = state.leader_def(*leader);
-                let cost = if p.free_leader_recruitment {
-                    0
-                } else {
-                    def.cost
-                };
-                state.player_mut(pa.player).coins -= cost;
-                // Apply the leader's effect.
-                let effect = state.leader_def(*leader).effect.clone();
-                apply_leader_effect(state, pa.player, &effect, *leader);
-                state.player_mut(pa.player).recruited_leaders.push(*leader);
-            }
-            crate::actions::LeaderRecruitAction::Discard { .. } => {
-                state.player_mut(pa.player).coins = state
-                    .player(pa.player)
-                    .coins
-                    .saturating_add(DISCARD_COIN_REWARD);
-            }
-            crate::actions::LeaderRecruitAction::BuildWonderWithLeader {
-                stage, payment, ..
-            } => {
-                // Pay for the wonder stage (purchase coins go to neighbours).
-                crate::actions::apply_payment(state, pa.player, payment);
-                // Apply wonder stage effects.
-                let stage_effects = state
-                    .wonder_def(state.player(pa.player).wonder)
-                    .stage(*stage as usize)
-                    .unwrap()
-                    .effects
-                    .clone();
-                for eff in &stage_effects {
-                    crate::apply::apply_immediate(state, pa.player, eff);
-                }
-                state.player_mut(pa.player).wonder_stages.build_next();
-                // Armada expansion: advance the wonder-linked fleet.
-                if state.config.expansions.armada {
-                    let p = state.player_mut(pa.player);
-                    if let Some(fleet) = p.wonder_fleet {
-                        let idx = fleet.index();
-                        if p.fleet_positions[idx] < 6 {
-                            p.fleet_positions[idx] += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Validate that a payment plan is feasible for a wonder-stage cost.
-fn validate_wonder_payment(
-    state: &GameState,
-    player: PlayerId,
-    cost: &crate::resources::Cost,
-    plan: &crate::payment::PaymentPlan,
-) -> bool {
-    let p = state.player(player);
-    if plan.coins > p.coins {
-        return false;
-    }
-    let mut own = [0u8; 7];
-    for i in 0..7 {
-        own[i] = cost.resources[i]
-            .saturating_sub(plan.left[i])
-            .saturating_sub(plan.right[i]);
-    }
-    if !crate::payment::can_produce(&p.production, &own) {
-        return false;
-    }
-    let left_prod = &state.player(state.left(player)).production;
-    if !crate::payment::can_produce(left_prod, &plan.left) {
-        return false;
-    }
-    let right_prod = &state.player(state.right(player)).production;
-    crate::payment::can_produce(right_prod, &plan.right)
 }
 
 // ---- spec core API re-exports ---------------------------------------------

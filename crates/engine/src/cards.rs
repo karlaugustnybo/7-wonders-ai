@@ -144,6 +144,10 @@ pub struct CardRegistry {
     /// Per card id: the built cards that make it free via chaining. Derived
     /// from names on first use and reset by `register`.
     chain_sources: std::sync::OnceLock<Vec<CardSet>>,
+    /// Armada Island cards, indexed by id.
+    pub islands: Vec<crate::armada::IslandDefinition>,
+    /// Armada shipyard board, shared by every seat (see [`crate::armada`]).
+    pub shipyard: Option<crate::armada::ShipyardBoard>,
 }
 
 impl CardRegistry {

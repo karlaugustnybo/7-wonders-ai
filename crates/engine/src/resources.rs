@@ -196,6 +196,24 @@ impl Production {
         self.choices.push(choice);
     }
 
+    /// Undo [`Production::add_fixed`] (a card removed by an Edifice penalty).
+    pub fn remove_fixed(&mut self, r: Resource, n: u8) {
+        assert!(self.fixed[r.index()] >= n, "removing unproduced {r:?}");
+        self.fixed[r.index()] -= n;
+    }
+
+    /// Undo [`Production::add_choice`] for one slot equal to `choice`.
+    pub fn remove_choice(&mut self, choice: &Choice) {
+        let pos = self.choices.iter().position(|c| c == choice);
+        self.choices
+            .remove(pos.expect("removing an unproduced choice"));
+        for (mask, supply) in self.supply.iter_mut().enumerate() {
+            if mask as u8 & choice.allowed.0 != 0 {
+                *supply -= choice.amount;
+            }
+        }
+    }
+
     pub fn choices(&self) -> &[Choice] {
         &self.choices
     }
@@ -203,6 +221,15 @@ impl Production {
     /// Total amount of choice slots able to produce some resource in `mask`.
     pub fn choice_supply(&self, mask: u8) -> u8 {
         self.supply[mask as usize & 0x7f]
+    }
+
+    /// Every resource this production can make at least one of.
+    pub fn producible(&self) -> ResourceSet {
+        let fixed = (0..7)
+            .filter(|&r| self.fixed[r] > 0)
+            .fold(0u8, |set, r| set | 1 << r);
+        let chosen = self.choices.iter().fold(0u8, |set, c| set | c.allowed.0);
+        ResourceSet(fixed | chosen)
     }
 
     pub fn fixed_count(&self, r: Resource) -> u8 {

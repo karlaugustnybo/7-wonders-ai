@@ -185,13 +185,19 @@ impl PyVecEnv {
         )
     }
 
-    /// The heuristic agent's choice per (table, seat) for the last `observe`,
-    /// as int32 bytes; -1 for a seat that sits out. Deterministic.
-    fn heuristic_choices<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+    /// Built-in `agent`'s choice per (table, seat) for the last `observe`, as
+    /// int32 bytes; -1 for a seat that sits out. Only the deterministic
+    /// agents ("heuristic", "tuned") are accepted.
+    fn agent_choices<'py>(&self, py: Python<'py>, agent: &str) -> PyResult<Bound<'py, PyBytes>> {
+        if !matches!(agent, "heuristic" | "tuned") {
+            return Err(PyValueError::new_err(format!(
+                "agent_choices takes \"heuristic\" or \"tuned\", got {agent:?}"
+            )));
+        }
         self.require_observed()?;
         let players = self.players();
         let choices: Vec<i32> = py.detach(|| {
-            let mut agent = agents::make_agent("heuristic", 0);
+            let mut agent = agents::make_agent(agent, 0);
             self.legal
                 .iter()
                 .enumerate()

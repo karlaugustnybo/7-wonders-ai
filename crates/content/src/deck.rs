@@ -16,7 +16,7 @@ use engine::leaders::LeaderRegistry;
 use engine::types::{Age, CardId, WonderId};
 use engine::wonders::{WonderDefinition, WonderRegistry, WonderStage};
 
-use crate::armada::{armada_cards, armada_wonders};
+use crate::armada::{armada_cards, armada_islands, armada_shipyard, armada_wonders};
 use crate::babel::{build_babel_tile_registry, build_great_project_registry};
 use crate::base::{base_cards, base_wonders, leaders_wonders};
 use crate::cities::{cities_cards, cities_wonders};
@@ -97,6 +97,8 @@ impl BaseContent {
             };
             card_reg.register(def);
         }
+        card_reg.islands = armada_islands();
+        card_reg.shipyard = Some(armada_shipyard());
 
         let mut wonder_reg = WonderRegistry::new();
         let mut raw_wonders = base_wonders();
@@ -122,6 +124,7 @@ impl BaseContent {
                 stages,
                 chains_to: &[],
                 base_resource: raw.base_resource,
+                power: raw.power.to_vec(),
             };
             wonder_reg.register(def);
         }
@@ -180,16 +183,7 @@ mod tests {
         content
             .age_deck(age, players)
             .into_iter()
-            .filter(|&id| {
-                let exp = content.cards.get(id).expansion;
-                match exp {
-                    "" => true,
-                    "leaders" => false,
-                    "cities" => false,
-                    "armada" => false,
-                    _ => true,
-                }
-            })
+            .filter(|&id| content.cards.get(id).expansion.is_empty())
             .collect()
     }
 
@@ -229,9 +223,10 @@ mod tests {
 
     #[test]
     fn wonder_boards_have_both_sides() {
-        // 7 base boards x Day/Night, plus Leaders 2, Cities 2, Armada 1, Edifice 2.
+        // 7 base and 2 Leaders boards, plus Cities 2, Armada 1 and Edifice 2,
+        // each with a Day and a Night side.
         let content = BaseContent::build();
-        assert_eq!(content.num_wonders(), 21);
+        assert_eq!(content.num_wonders(), 28);
     }
 
     #[test]

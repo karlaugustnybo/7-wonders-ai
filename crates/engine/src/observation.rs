@@ -37,13 +37,15 @@ pub struct PublicPlayerView {
     /// Cities expansion: mask symbols (copy a neighbour's science symbol).
     pub mask_symbols: u8,
     /// Armada expansion: fleet positions `[red, yellow, blue, green]`.
-    pub fleet_positions: [u8; 4],
-    /// Armada expansion: accumulated naval conflict tokens.
-    pub naval_tokens: i16,
-    /// Edifice expansion: participated in the current age's edifice.
-    pub edifice_participated: bool,
-    /// Edifice expansion: participation pawns owned.
-    pub edifice_pawns: u8,
+    pub fleets: [u8; 4],
+    /// Armada expansion: points from naval conflict tokens.
+    pub naval_points: i16,
+    /// Armada expansion: Island cards owned.
+    pub islands: u8,
+    /// Edifice expansion: participation pawns held, per Age.
+    pub edifice_pawns: [u8; 3],
+    /// Edifice expansion: Edifice Debt tokens, per Age.
+    pub edifice_debts: [u8; 3],
     /// Babel expansion: Babel tiles built by the player.
     pub babel_tiles_built: u8,
 }
@@ -72,7 +74,7 @@ fn view_of(state: &GameState, p: PlayerId) -> PublicPlayerView {
         wonder_stages_total: wonder.num_stages() as u8,
         coins: ps.coins,
         military_strength: ps.military_strength,
-        military_tokens: ps.military_tokens,
+        military_tokens: ps.military_points(),
         built_cards: ps.built_cards.iter().collect(),
         science_counts: ps.science.counts,
         science_wildcards: ps.science.wildcards,
@@ -83,10 +85,11 @@ fn view_of(state: &GameState, p: PlayerId) -> PublicPlayerView {
         debt_tokens_5: ps.debt_tokens_5,
         diplomacy_tokens: ps.diplomacy_tokens,
         mask_symbols: ps.mask_symbols,
-        fleet_positions: ps.fleet_positions,
-        naval_tokens: ps.naval_tokens,
-        edifice_participated: ps.edifice_participated,
-        edifice_pawns: ps.edifice_pawns,
+        fleets: ps.armada.fleets,
+        naval_points: ps.armada.naval_points,
+        islands: ps.armada.islands.len() as u8,
+        edifice_pawns: ps.edifice.pawns,
+        edifice_debts: ps.edifice.debts,
         babel_tiles_built: ps.babel_tiles_built,
     }
 }

@@ -53,6 +53,8 @@ pub struct RawWonder {
     pub expansion: &'static str,
     pub stages: &'static [(Cost, &'static [Effect])],
     pub base_resource: Option<Resource>,
+    /// Powers printed on the board itself (Roma's leader costs).
+    pub power: &'static [Effect],
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -808,6 +810,50 @@ pub fn base_cards() -> Vec<RawCard> {
             &[],
             &[3],
         ),
+        // Promo guild, dealt only with `ExpansionSet::promos`.
+        RawCard {
+            expansion: "promo",
+            ..card(
+                "Architects Guild",
+                III,
+                Purple,
+                c(0, 0, 0, 1, 3, 0, 1, 1),
+                vec![pp(Neighbours, Cat::Purple, 3)],
+                &[],
+                &[3],
+            )
+        },
+        // 1 VP per Military Victory token (any value) in the neighbours'
+        // cities.
+        RawCard {
+            expansion: "promo",
+            ..card(
+                "Mourners Guild",
+                III,
+                Purple,
+                c(0, 1, 0, 2, 0, 1, 0, 1),
+                vec![Effect::PointsPerVictoryToken {
+                    target: Neighbours,
+                    age: None,
+                    points: 1,
+                }],
+                &[],
+                &[3],
+            )
+        },
+        // Printed for Cities: it counts Black cards.
+        RawCard {
+            expansion: "promo-cities",
+            ..card(
+                "Shadow Guild",
+                III,
+                Purple,
+                c(0, 1, 2, 0, 0, 0, 1, 0),
+                vec![pp(Neighbours, Cat::Black, 1)],
+                &[],
+                &[3],
+            )
+        },
     ]
 }
 
@@ -945,6 +991,7 @@ pub fn base_wonders() -> Vec<RawWonder> {
                 expansion: "",
                 stages,
                 base_resource: Some(resource),
+                power: &[],
             });
         }
     }
@@ -952,37 +999,77 @@ pub fn base_wonders() -> Vec<RawWonder> {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-//  Leaders-expansion wonders (not yet audited against Second Edition)
+//  Leaders-expansion wonders
 // ──────────────────────────────────────────────────────────────────────────
 
+// Roma produces no starting resource; its powers are leader costs.
 static ROMA_DAY: &[(Cost, &[Effect])] = &[
     (c(0, 1, 0, 1, 1, 0, 0, 0), &[E_VP4]),
-    (c(0, 0, 1, 2, 0, 0, 0, 1), &[E_VP6]),
+    (c(0, 0, 2, 1, 0, 0, 0, 1), &[E_VP6]),
+];
+
+static ROMA_NIGHT: &[(Cost, &[Effect])] = &[
+    (
+        c(0, 1, 0, 1, 0, 0, 0, 0),
+        &[Effect::Coins(5), Effect::DrawLeaders(4)],
+    ),
+    (c(0, 0, 1, 1, 0, 1, 0, 0), &[E_VP3, Effect::RecruitLeader]),
+    (c(0, 0, 2, 0, 0, 0, 1, 0), &[E_VP3, Effect::RecruitLeader]),
 ];
 
 const E_VP6: Effect = Effect::VictoryPoints(6);
 
 static ABU_SIMBEL_DAY: &[(Cost, &[Effect])] = &[
-    (c(0, 0, 2, 0, 0, 0, 0, 0), &[E_VP3]),
-    (c(0, 2, 0, 0, 0, 0, 0, 0), &[E_VP5]),
-    (c(0, 0, 0, 2, 0, 0, 0, 0), &[E_VP7]),
+    (c(0, 0, 1, 1, 0, 0, 0, 0), &[E_VP3]),
+    (c(0, 1, 0, 0, 1, 0, 0, 0), &[E_VP5]),
+    (c(0, 0, 2, 0, 0, 1, 0, 1), &[Effect::EntombLeader]),
+];
+
+static ABU_SIMBEL_NIGHT: &[(Cost, &[Effect])] = &[
+    (c(0, 0, 0, 2, 0, 0, 0, 1), &[Effect::EntombLeader]),
+    (c(0, 2, 0, 0, 0, 1, 0, 0), &[Effect::EntombLeader]),
 ];
 
 pub fn leaders_wonders() -> Vec<RawWonder> {
+    let board = |name, side, stages, base_resource, power| RawWonder {
+        name,
+        side,
+        expansion: "leaders",
+        stages,
+        base_resource,
+        power,
+    };
     vec![
-        RawWonder {
-            name: "Roma",
-            side: WonderSide::Day,
-            expansion: "leaders",
-            stages: ROMA_DAY,
-            base_resource: None,
-        },
-        RawWonder {
-            name: "Abu Simbel",
-            side: WonderSide::Day,
-            expansion: "leaders",
-            stages: ABU_SIMBEL_DAY,
-            base_resource: None,
-        },
+        board(
+            "Roma",
+            WonderSide::Day,
+            ROMA_DAY,
+            None,
+            &[Effect::FreeLeaders],
+        ),
+        board(
+            "Roma",
+            WonderSide::Night,
+            ROMA_NIGHT,
+            None,
+            &[Effect::LeaderDiscount {
+                own: 2,
+                neighbours: 1,
+            }],
+        ),
+        board(
+            "Abu Simbel",
+            WonderSide::Day,
+            ABU_SIMBEL_DAY,
+            Some(Resource::Papyrus),
+            &[],
+        ),
+        board(
+            "Abu Simbel",
+            WonderSide::Night,
+            ABU_SIMBEL_NIGHT,
+            Some(Resource::Papyrus),
+            &[],
+        ),
     ]
 }

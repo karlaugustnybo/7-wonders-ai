@@ -10,6 +10,7 @@
 
 pub mod actions;
 pub mod apply;
+pub mod armada;
 pub mod babel;
 pub mod cards;
 pub mod edifice;

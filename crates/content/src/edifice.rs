@@ -1,218 +1,200 @@
-//! Edifice expansion card definitions (15 edifice cards, 2 wonders: Ur, Carthage).
+//! Edifice expansion content: 15 Edifice cards (five per Age) and Ur and
+//! Carthage, Day and Night.
 //!
-//! Reference: `docs/rules/fandom-edifice.md`.
-//! Edifice cards are separate from age cards — they are placed in the centre of
-//! the table and participated in via the wonder-stage participation mechanic.
+//! Sources and the interpretations taken are listed in `docs/references.md`
+//! (Edifice). Edifices sit beside the table, not in the Age decks; setup
+//! draws one per Age.
 
-use engine::edifice::{EdificeDefinition, EdificeRegistry};
+use engine::edifice::{EdificeDefinition, EdificeRegistry, Penalty};
 use engine::effects::Effect;
-use engine::resources::Cost;
-use engine::types::{Age, ScienceSymbol};
-
-use crate::base::RawWonder;
+use engine::resources::{Choice, Cost, ResourceSet};
+use engine::types::{Age, CardCategory, CardColor, Resource, Target};
 use engine::wonders::WonderSide;
 
-#[allow(clippy::too_many_arguments)]
-fn cost(coins: u16, w: u8, s: u8, cl: u8, o: u8, g: u8, p: u8, l: u8) -> Cost {
-    Cost::from_counts(coins, [w, s, cl, o, g, p, l])
-}
+use crate::base::RawWonder;
 
-fn vp(n: i16) -> Effect {
-    Effect::VictoryPoints(n)
-}
-
-fn coins(n: i16) -> Effect {
-    Effect::Coins(n)
-}
-
-fn shields(n: i8) -> Effect {
-    Effect::Military(n)
-}
-
-fn sci(s: ScienceSymbol) -> Effect {
-    Effect::Science(s)
-}
-
-/// Build the edifice card registry (15 cards, IDs 0..14).
-pub fn build_edifice_registry() -> EdificeRegistry {
-    let mut r = EdificeRegistry::new();
-    for def in edifice_card_defs() {
-        r.register(def);
+/// A cost in resources, in the order Wood, Stone, Clay, Ore, Glass,
+/// Papyrus, Loom.
+const fn c(w: u8, s: u8, cl: u8, o: u8, g: u8, p: u8, l: u8) -> Cost {
+    Cost {
+        coins: 0,
+        resources: [w, s, cl, o, g, p, l],
     }
-    r
 }
 
-/// All 15 edifice card definitions (5 per age).
-pub fn edifice_card_defs() -> Vec<EdificeDefinition> {
-    vec![
-        // ═══ Age I ═════════════════════════════════════════════════════
-        EdificeDefinition {
-            id: 0,
-            name: "Aqueduct",
-            age: Age::I,
-            participation_cost: cost(0, 2, 0, 0, 0, 0, 0, 0),
-            reward: vec![vp(4)],
-        },
-        EdificeDefinition {
-            id: 1,
-            name: "Obelisk",
-            age: Age::I,
-            participation_cost: cost(0, 0, 2, 0, 0, 0, 0, 0),
-            reward: vec![coins(6)],
-        },
-        EdificeDefinition {
-            id: 2,
-            name: "Granary",
-            age: Age::I,
-            participation_cost: cost(0, 0, 0, 2, 0, 0, 0, 0),
-            reward: vec![sci(ScienceSymbol::Tablet)],
-        },
-        EdificeDefinition {
-            id: 3,
-            name: "Watchtower",
-            age: Age::I,
-            participation_cost: cost(0, 0, 0, 0, 2, 0, 0, 0),
-            reward: vec![shields(2)],
-        },
-        EdificeDefinition {
-            id: 4,
-            name: "Plaza",
-            age: Age::I,
-            participation_cost: cost(0, 1, 1, 0, 0, 0, 0, 0),
-            reward: vec![vp(3), coins(2)],
-        },
-        // ═══ Age II ════════════════════════════════════════════════════
-        EdificeDefinition {
-            id: 5,
-            name: "Colossus",
-            age: Age::II,
-            participation_cost: cost(0, 2, 1, 0, 0, 0, 0, 0),
-            reward: vec![vp(6)],
-        },
-        EdificeDefinition {
-            id: 6,
-            name: "Lighthouse",
-            age: Age::II,
-            participation_cost: cost(0, 0, 2, 1, 0, 0, 0, 0),
-            reward: vec![coins(8)],
-        },
-        EdificeDefinition {
-            id: 7,
-            name: "Library",
-            age: Age::II,
-            participation_cost: cost(0, 0, 0, 2, 1, 0, 0, 0),
-            reward: vec![sci(ScienceSymbol::Compass), vp(2)],
-        },
-        EdificeDefinition {
-            id: 8,
-            name: "Arsenal",
-            age: Age::II,
-            participation_cost: cost(0, 1, 0, 0, 2, 0, 0, 0),
-            reward: vec![shields(3)],
-        },
-        EdificeDefinition {
-            id: 9,
-            name: "Forum",
-            age: Age::II,
-            participation_cost: cost(0, 0, 0, 0, 0, 2, 0, 0),
-            reward: vec![vp(5), coins(3)],
-        },
-        // ═══ Age III ═══════════════════════════════════════════════════
-        EdificeDefinition {
-            id: 10,
-            name: "Pantheon",
-            age: Age::III,
-            participation_cost: cost(0, 0, 2, 2, 0, 0, 0, 0),
-            reward: vec![vp(10)],
-        },
-        EdificeDefinition {
-            id: 11,
-            name: "Citadel",
-            age: Age::III,
-            participation_cost: cost(0, 2, 0, 0, 2, 0, 0, 0),
-            reward: vec![coins(12)],
-        },
-        EdificeDefinition {
-            id: 12,
-            name: "University",
-            age: Age::III,
-            participation_cost: cost(0, 0, 0, 0, 0, 2, 1, 0),
-            reward: vec![sci(ScienceSymbol::Gear), Effect::WildcardScience],
-        },
-        EdificeDefinition {
-            id: 13,
-            name: "Fortress",
-            age: Age::III,
-            participation_cost: cost(0, 0, 0, 0, 0, 0, 1, 2),
-            reward: vec![shields(5)],
-        },
-        EdificeDefinition {
-            id: 14,
-            name: "Mausoleum",
-            age: Age::III,
-            participation_cost: cost(0, 0, 0, 0, 0, 0, 2, 2),
-            reward: vec![vp(12)],
-        },
-    ]
+/// Build the Edifice registry, ids 0..15 in the order of [`edifice_cards`].
+pub fn build_edifice_registry() -> EdificeRegistry {
+    let mut registry = EdificeRegistry::new();
+    for def in edifice_cards() {
+        registry.register(def);
+    }
+    registry
 }
 
-// ──────────────────────────────────────────────────────────────────────────
-//  Edifice-expansion wonders
-// ──────────────────────────────────────────────────────────────────────────
+/// Every Edifice: name, Age, participation cost in coins, reward per pawn,
+/// and the penalty for players without a pawn when it stays unfinished.
+pub fn edifice_cards() -> Vec<EdificeDefinition> {
+    use Age::{I, II, III};
+    use CardColor::{Blue, Brown, Green, Grey, Red, Yellow};
+    use Effect::{Coins, Military, VictoryToken};
+    use Penalty::{LoseVictoryTokens, RemoveCard};
+    let points_per = |category| Effect::PointsPer {
+        target: Target::Self_,
+        category,
+        multiplier: 1,
+    };
+    let raw: [(&'static str, Age, u16, Vec<Effect>, Penalty); 15] = [
+        ("Money Changer", I, 1, vec![Coins(4)], Penalty::Coins(2)),
+        ("Curtain Wall", I, 2, vec![Military(1)], RemoveCard(Grey)),
+        ("Outpost", I, 1, vec![VictoryToken(II)], RemoveCard(Red)),
+        (
+            "Belvedere",
+            I,
+            1,
+            vec![points_per(CardCategory::Wonder)],
+            RemoveCard(Brown),
+        ),
+        (
+            "Artisan District",
+            I,
+            2,
+            vec![Effect::PointsPerBrownGreySet(2)],
+            RemoveCard(Yellow),
+        ),
+        ("Auction House", II, 2, vec![Coins(7)], Penalty::Coins(5)),
+        (
+            "River Port",
+            II,
+            3,
+            vec![Effect::ProduceChoice(Choice::one(ResourceSet::RAW))],
+            RemoveCard(Blue),
+        ),
+        (
+            "Factory",
+            II,
+            3,
+            vec![Effect::ProduceChoice(Choice::one(
+                ResourceSet::MANUFACTURED,
+            ))],
+            RemoveCard(Brown),
+        ),
+        (
+            "Staging Camp",
+            II,
+            2,
+            vec![VictoryToken(III)],
+            RemoveCard(Red),
+        ),
+        (
+            "Amphitheater",
+            II,
+            3,
+            vec![points_per(CardCategory::Blue)],
+            RemoveCard(Brown),
+        ),
+        ("Gold Reserves", III, 3, vec![Coins(15)], Penalty::Coins(9)),
+        (
+            "Concentric Castle",
+            III,
+            5,
+            vec![Military(2)],
+            LoseVictoryTokens(2),
+        ),
+        (
+            "Military School",
+            III,
+            5,
+            vec![VictoryToken(III), Effect::DiscardDefeatTokens],
+            RemoveCard(Red),
+        ),
+        (
+            "Archives",
+            III,
+            5,
+            vec![Effect::PointsPerDistinctColor(1)],
+            RemoveCard(Blue),
+        ),
+        ("Agora", III, 6, vec![Effect::CopyGuild], RemoveCard(Green)),
+    ];
+    raw.into_iter()
+        .enumerate()
+        .map(
+            |(id, (name, age, cost, reward, penalty))| EdificeDefinition {
+                id: id as u8,
+                name,
+                age,
+                cost,
+                reward,
+                penalty,
+            },
+        )
+        .collect()
+}
 
-static UR_A: &[(Cost, &[Effect])] = &[
-    (COST_2WOOD, &[E_VP3]),
-    (COST_2STONE, &[E_VP4]),
-    (COST_2ORE, &[E_VP5]),
-    (COST_2CLAY, &[E_VP6]),
+// Ur (start Wood): its stages take Participation pawns from the box.
+static UR_DAY: &[(Cost, &[Effect])] = &[
+    (c(0, 1, 0, 1, 0, 0, 0), &[Effect::VictoryPoints(3)]),
+    (c(0, 2, 1, 0, 0, 0, 0), &[Effect::EdificePawn(None)]),
+    (c(3, 0, 0, 0, 0, 1, 0), &[Effect::VictoryPoints(7)]),
 ];
 
-static CARTHAGE_A: &[(Cost, &[Effect])] = &[
-    (COST_2WOOD, &[E_VP3]),
-    (COST_2STONE, &[E_VP3, E_MONETARY_LOSS_1]),
-    (COST_2ORE, &[E_VP7]),
+static UR_NIGHT: &[(Cost, &[Effect])] = &[
+    (c(0, 1, 0, 0, 1, 0, 0), &[Effect::EdificePawn(Some(Age::I))]),
+    (
+        c(0, 1, 0, 2, 0, 0, 0),
+        &[Effect::EdificePawn(Some(Age::II))],
+    ),
+    (
+        c(0, 1, 2, 0, 0, 0, 1),
+        &[Effect::EdificePawn(Some(Age::III))],
+    ),
 ];
 
-const COST_2WOOD: Cost = Cost {
-    coins: 0,
-    resources: [2, 0, 0, 0, 0, 0, 0],
-};
-const COST_2STONE: Cost = Cost {
-    coins: 0,
-    resources: [0, 2, 0, 0, 0, 0, 0],
-};
-const COST_2ORE: Cost = Cost {
-    coins: 0,
-    resources: [0, 0, 0, 2, 0, 0, 0],
-};
-const COST_2CLAY: Cost = Cost {
-    coins: 0,
-    resources: [0, 0, 2, 0, 0, 0, 0],
-};
+// Carthage (start Ore): a choice is made when the stage is built and the
+// other effect is lost.
+static CARTHAGE_DAY: &[(Cost, &[Effect])] = &[
+    (c(0, 2, 0, 0, 0, 0, 0), &[Effect::VictoryPoints(3)]),
+    (
+        c(0, 0, 0, 2, 0, 1, 0),
+        &[Effect::OneOf(&[
+            &[Effect::Coins(7), Effect::VictoryPoints(2)],
+            &[Effect::Military(1), Effect::VictoryPoints(2)],
+        ])],
+    ),
+    (c(0, 0, 3, 0, 0, 0, 0), &[Effect::VictoryPoints(7)]),
+];
 
-const E_VP3: Effect = Effect::VictoryPoints(3);
-const E_VP4: Effect = Effect::VictoryPoints(4);
-const E_VP5: Effect = Effect::VictoryPoints(5);
-const E_VP6: Effect = Effect::VictoryPoints(6);
-const E_VP7: Effect = Effect::VictoryPoints(7);
-const E_MONETARY_LOSS_1: Effect = Effect::MonetaryLoss(1);
+static CARTHAGE_NIGHT: &[(Cost, &[Effect])] = &[
+    (
+        c(0, 0, 0, 3, 0, 1, 0),
+        &[Effect::OneOf(&[
+            &[Effect::Coins(7), Effect::VictoryPoints(4)],
+            &[Effect::Military(2)],
+        ])],
+    ),
+    (
+        c(3, 0, 0, 0, 0, 0, 1),
+        &[Effect::OneOf(&[
+            &[Effect::BuildFromDiscard],
+            &[Effect::WildcardScience],
+        ])],
+    ),
+];
 
 pub fn edifice_wonders() -> Vec<RawWonder> {
+    let board = |name, side, stages, resource| RawWonder {
+        name,
+        side,
+        expansion: "edifice",
+        stages,
+        base_resource: Some(resource),
+        power: &[],
+    };
     vec![
-        RawWonder {
-            name: "Ur",
-            side: WonderSide::Day,
-            expansion: "edifice",
-            stages: UR_A,
-            base_resource: None,
-        },
-        RawWonder {
-            name: "Carthage",
-            side: WonderSide::Day,
-            expansion: "edifice",
-            stages: CARTHAGE_A,
-            base_resource: None,
-        },
+        board("Ur", WonderSide::Day, UR_DAY, Resource::Wood),
+        board("Ur", WonderSide::Night, UR_NIGHT, Resource::Wood),
+        board("Carthage", WonderSide::Day, CARTHAGE_DAY, Resource::Ore),
+        board("Carthage", WonderSide::Night, CARTHAGE_NIGHT, Resource::Ore),
     ]
 }
 
@@ -221,33 +203,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edifice_cards_count() {
-        let defs = edifice_card_defs();
-        assert_eq!(defs.len(), 15);
+    fn five_edifices_per_age() {
+        let registry = build_edifice_registry();
+        assert_eq!(registry.count(), 15);
         for age in [Age::I, Age::II, Age::III] {
-            let count = defs.iter().filter(|d| d.age == age).count();
-            assert_eq!(count, 5, "age {:?} should have 5 edifice cards", age);
+            assert_eq!(registry.for_age(age).len(), 5, "{age:?}");
         }
     }
 
     #[test]
-    fn edifice_registry_builds() {
-        let reg = build_edifice_registry();
-        assert_eq!(reg.count(), 15);
-        assert_eq!(reg.for_age(Age::I).len(), 5);
-        assert_eq!(reg.for_age(Age::II).len(), 5);
-        assert_eq!(reg.for_age(Age::III).len(), 5);
-    }
-
-    #[test]
-    fn edifice_wonders_count() {
-        let wonders = edifice_wonders();
-        assert_eq!(wonders.len(), 2);
-        assert_eq!(wonders[0].name, "Ur");
-        assert_eq!(wonders[1].name, "Carthage");
-        // Ur has 4 stages.
-        assert_eq!(wonders[0].stages.len(), 4);
-        // Carthage has 3 stages.
-        assert_eq!(wonders[1].stages.len(), 3);
+    fn wonder_sides() {
+        let stages: Vec<(&str, WonderSide, usize)> = edifice_wonders()
+            .iter()
+            .map(|w| (w.name, w.side, w.stages.len()))
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                ("Ur", WonderSide::Day, 3),
+                ("Ur", WonderSide::Night, 3),
+                ("Carthage", WonderSide::Day, 3),
+                ("Carthage", WonderSide::Night, 2),
+            ]
+        );
     }
 }

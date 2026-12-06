@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 use content::BaseContent;
 use engine::actions::{
-    Action, JointAction, LeaderJointAction, LeaderPlayerAction, LeaderRecruitAction, PlayerAction,
-    leader_legal_actions, legal_actions,
+    Action, JointAction, LeaderJointAction, LeaderPlayerAction, LeaderRecruitAction, Pick,
+    PlayerAction, leader_legal_actions, legal_actions,
 };
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
@@ -45,7 +45,11 @@ mod vec_env;
 /// Convert a Rust `Action` into a Python tuple.
 fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
     match action {
-        Action::BuildCard { card, payment } => ("build", card.0, payment_to_py(py, payment))
+        Action::BuildCard {
+            card,
+            payment,
+            naval,
+        } => ("build", card.0, payment_to_py(py, payment), *naval)
             .into_pyobject(py)
             .unwrap()
             .into_any()
@@ -54,7 +58,16 @@ fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
             card,
             stage,
             payment,
-        } => ("wonder", card.0, *stage, payment_to_py(py, payment))
+            naval,
+            edifice,
+        } => (
+            "wonder",
+            card.0,
+            *stage,
+            payment_to_py(py, payment),
+            *naval,
+            *edifice,
+        )
             .into_pyobject(py)
             .unwrap()
             .into_any()
@@ -64,6 +77,12 @@ fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
             .unwrap()
             .into_any()
             .unbind(),
+        Action::DiscardForFleet { card } => ("discard_fleet", card.0)
+            .into_pyobject(py)
+            .unwrap()
+            .into_any()
+            .unbind(),
+        Action::Choose(pick) => pick_to_py(py, pick),
         Action::BuildBabelTile { card, tile } => ("babel", card.0, *tile)
             .into_pyobject(py)
             .unwrap()
@@ -72,10 +91,74 @@ fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
     }
 }
 
+/// Convert a pick into `("choose", kind, value)`. Ages are 0..=2; returned
+/// tokens are a per-Age list.
+fn pick_to_py(py: Python, pick: &Pick) -> Py<PyAny> {
+    fn tuple<'py, T: IntoPyObject<'py>>(py: Python<'py>, kind: &str, value: T) -> Py<PyAny> {
+        ("choose", kind, value)
+            .into_pyobject(py)
+            .unwrap_or_else(|_| panic!("a {kind} pick converts to Python"))
+            .into_any()
+            .unbind()
+    }
+    match *pick {
+        Pick::Fleets(mask) => tuple(py, "fleets", mask),
+        Pick::Island(island) => tuple(py, "island", island),
+        Pick::Option(index) => tuple(py, "option", index),
+        Pick::Age(age) => tuple(py, "age", age.index() as u8),
+        Pick::Card(card) => tuple(py, "card", card.0),
+        Pick::Tokens(tokens) => tuple(py, "tokens", tokens.to_vec()),
+    }
+}
+
+/// Parse `("choose", kind, value)`, the inverse of [`pick_to_py`].
+fn py_to_pick(tuple: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<Pick> {
+    let kind: String = tuple.get_item(1)?.extract()?;
+    let value = tuple.get_item(2)?;
+    Ok(match kind.as_str() {
+        "fleets" => Pick::Fleets(value.extract()?),
+        "island" => Pick::Island(value.extract()?),
+        "option" => Pick::Option(value.extract()?),
+        "age" => {
+            let index: u8 = value.extract()?;
+            if index > 2 {
+                return Err(PyRuntimeError::new_err(format!("age index {index} > 2")));
+            }
+            Pick::Age(Age::from_index(index as usize))
+        }
+        "card" => Pick::Card(CardId(value.extract()?)),
+        "tokens" => Pick::Tokens(value.extract()?),
+        other => {
+            return Err(PyRuntimeError::new_err(format!(
+                "unknown pick kind {other:?}"
+            )));
+        }
+    })
+}
+
+/// An optional trailing flag of an action tuple, `false` when absent.
+fn flag(tuple: &Bound<'_, pyo3::types::PyTuple>, index: usize) -> PyResult<bool> {
+    if index < tuple.len() {
+        tuple.get_item(index)?.extract()
+    } else {
+        Ok(false)
+    }
+}
+
 /// Convert a Rust `LeaderRecruitAction` into a Python tuple.
 fn leader_action_to_py(py: Python, action: &LeaderRecruitAction) -> Py<PyAny> {
     match action {
         LeaderRecruitAction::Recruit { leader } => ("recruit", leader.0)
+            .into_pyobject(py)
+            .unwrap()
+            .into_any()
+            .unbind(),
+        LeaderRecruitAction::Keep { leader } => ("keep", leader.0)
+            .into_pyobject(py)
+            .unwrap()
+            .into_any()
+            .unbind(),
+        LeaderRecruitAction::Entomb { leader } => ("entomb", leader.0)
             .into_pyobject(py)
             .unwrap()
             .into_any()
@@ -89,11 +172,15 @@ fn leader_action_to_py(py: Python, action: &LeaderRecruitAction) -> Py<PyAny> {
             leader,
             stage,
             payment,
+            naval,
+            edifice,
         } => (
             "wonder_leader",
             leader.0,
             *stage,
             payment_to_py(py, payment),
+            *naval,
+            *edifice,
         )
             .into_pyobject(py)
             .unwrap()
@@ -124,7 +211,17 @@ fn payment_to_py(py: Python, p: &engine::payment::PaymentPlan) -> Py<PyAny> {
         engine::payment::FreeReason::Wonder => "wonder",
         engine::payment::FreeReason::Discard => "discard",
     };
-    (left, right, p.coins, p.coins_left, p.coins_right, free)
+    (
+        left,
+        right,
+        p.coins,
+        p.coins_left,
+        p.coins_right,
+        free,
+        p.bank,
+        p.far_left.to_vec(),
+        p.far_right.to_vec(),
+    )
         .into_pyobject(py)
         .unwrap()
         .into_any()
@@ -149,6 +246,7 @@ fn py_to_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
             Ok(Action::BuildCard {
                 card: CardId(card_id),
                 payment,
+                naval: flag(tuple, 3)?,
             })
         }
         "wonder" => {
@@ -159,6 +257,8 @@ fn py_to_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
                 card: CardId(card_id),
                 stage,
                 payment,
+                naval: flag(tuple, 4)?,
+                edifice: flag(tuple, 5)?,
             })
         }
         "discard" => {
@@ -167,6 +267,13 @@ fn py_to_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
                 card: CardId(card_id),
             })
         }
+        "discard_fleet" => {
+            let card_id: u32 = tuple.get_item(1)?.extract()?;
+            Ok(Action::DiscardForFleet {
+                card: CardId(card_id),
+            })
+        }
+        "choose" => Ok(Action::Choose(py_to_pick(tuple)?)),
         "babel" => {
             let card_id: u32 = tuple.get_item(1)?.extract()?;
             let tile: u8 = tuple.get_item(2)?.extract()?;
@@ -199,6 +306,18 @@ fn py_to_leader_action(obj: &Bound<'_, PyAny>) -> PyResult<LeaderRecruitAction> 
                 leader: LeaderId(leader_id),
             })
         }
+        "keep" => {
+            let leader_id: u32 = tuple.get_item(1)?.extract()?;
+            Ok(LeaderRecruitAction::Keep {
+                leader: LeaderId(leader_id),
+            })
+        }
+        "entomb" => {
+            let leader_id: u32 = tuple.get_item(1)?.extract()?;
+            Ok(LeaderRecruitAction::Entomb {
+                leader: LeaderId(leader_id),
+            })
+        }
         "discard_leader" => {
             let leader_id: u32 = tuple.get_item(1)?.extract()?;
             Ok(LeaderRecruitAction::Discard {
@@ -213,6 +332,8 @@ fn py_to_leader_action(obj: &Bound<'_, PyAny>) -> PyResult<LeaderRecruitAction> 
                 leader: LeaderId(leader_id),
                 stage,
                 payment,
+                naval: flag(tuple, 4)?,
+                edifice: flag(tuple, 5)?,
             })
         }
         _ => Err(PyRuntimeError::new_err(format!(
@@ -252,18 +373,32 @@ fn py_to_payment(obj: &Bound<'_, PyAny>) -> PyResult<engine::payment::PaymentPla
             )));
         }
     };
-    let mut left_arr = [0u8; 7];
-    let mut right_arr = [0u8; 7];
-    for i in 0..7 {
-        left_arr[i] = *left.get(i).unwrap_or(&0);
-        right_arr[i] = *right.get(i).unwrap_or(&0);
-    }
+    // Bank purchases (Bilkis) ride in an optional seventh slot.
+    let bank: u8 = if len > 6 {
+        tuple.get_item(6)?.extract()?
+    } else {
+        0
+    };
+    // Far-trade purchases (Armada Emporiums) ride in slots eight and nine.
+    let far = |index: usize| -> PyResult<Vec<u8>> {
+        if index < len {
+            tuple.get_item(index)?.extract()
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let (far_left, far_right) = (far(7)?, far(8)?);
+    let counts =
+        |values: &[u8]| -> [u8; 7] { std::array::from_fn(|i| values.get(i).copied().unwrap_or(0)) };
     Ok(engine::payment::PaymentPlan {
-        left: left_arr,
-        right: right_arr,
+        left: counts(&left),
+        right: counts(&right),
         coins,
         coins_left,
         coins_right,
+        bank,
+        far_left: counts(&far_left),
+        far_right: counts(&far_right),
         free,
     })
 }
@@ -307,10 +442,12 @@ fn player_view_to_dict(
     dict.set_item("debt_tokens", debt).unwrap();
     dict.set_item("diplomacy_tokens", ps.diplomacy_tokens)
         .unwrap();
-    dict.set_item("fleet_positions", ps.fleet_positions.to_vec())
+    dict.set_item("fleets", view.fleets.to_vec()).unwrap();
+    dict.set_item("naval_points", view.naval_points).unwrap();
+    dict.set_item("islands", view.islands).unwrap();
+    dict.set_item("edifice_pawns", view.edifice_pawns.to_vec())
         .unwrap();
-    dict.set_item("naval_tokens", ps.naval_tokens).unwrap();
-    dict.set_item("edifice_participated", ps.edifice_participated)
+    dict.set_item("edifice_debts", view.edifice_debts.to_vec())
         .unwrap();
     dict.set_item("babel_tiles_built", ps.babel_tiles_built)
         .unwrap();
@@ -354,16 +491,18 @@ impl PyEnv {
     /// Args:
     ///     players: Number of players (3-7).
     ///     seed: RNG seed for deterministic games.
-    ///     agents: Optional list of agent names ("random", "greedy", "heuristic")
+    ///     agents: Optional list of agent names ("random", "greedy", "heuristic", "tuned")
     ///             per seat. If provided, `play()` auto-plays all seats.
     ///     leaders: Enable the Leaders expansion.
     ///     cities: Enable the Cities expansion.
     ///     armada: Enable the Armada expansion.
     ///     edifice: Enable the Edifice expansion.
     ///     babel: Enable the Babel expansion (includes Great Projects).
+    ///     promos: Add the promo guilds (Architects, Mourners; with
+    ///         cities, also the Shadow Guild). On by default.
     ///     wonder_sides: "day", "night" or "random" (one draw per board).
     #[new]
-    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, wonder_sides="day"))]
+    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=true, wonder_sides="day"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         players: u8,
@@ -374,6 +513,7 @@ impl PyEnv {
         armada: bool,
         edifice: bool,
         babel: bool,
+        promos: bool,
         wonder_sides: &str,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
@@ -384,6 +524,7 @@ impl PyEnv {
             edifice,
             babel,
             great_projects: babel, // great_projects comes with babel
+            promos,
         };
         let mut config = GameConfig::standard(players);
         config.expansions = expansions;
@@ -480,8 +621,10 @@ impl PyEnv {
     ///     ("discard", card_id)
     ///     ("babel", card_id, tile)
     ///
-    /// During the Leader Recruitment phase (Leaders expansion), returns leader
-    /// recruitment actions instead:
+    /// During the leader phases (Leaders expansion), returns leader actions
+    /// instead; a seat with none sits the step out:
+    ///     ("keep", leader_id)        draft: keep one, pass the rest
+    ///     ("entomb", leader_id)      Abu Simbel: entomb a recruited leader
     ///     ("recruit", leader_id)
     ///     ("discard_leader", leader_id)
     ///     ("wonder_leader", leader_id, stage, (left, right, coins, free_reason))
@@ -490,7 +633,7 @@ impl PyEnv {
             .state
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
-        if matches!(state.phase, GamePhase::LeaderRecruitment { .. }) {
+        if state.phase.is_leader_phase() {
             let actions = leader_legal_actions(state, player as PlayerId);
             Ok(actions.iter().map(|a| leader_action_to_py(py, a)).collect())
         } else {
@@ -500,11 +643,14 @@ impl PyEnv {
     }
 
     /// Index into `legal_actions(player)` that built-in `agent` ("random",
-    /// "greedy" or "heuristic") would choose now. Lets Rust baselines play
-    /// individual seats in mixed games; `seed` only affects "random".
+    /// "greedy", "heuristic", "tuned", "rollout" or "rollout-points") would choose now. Lets Rust baselines play
+    /// individual seats in mixed games; `seed` only affects "random" and the rollouts.
     #[pyo3(signature = (agent, player, seed=0))]
     fn builtin_action_index(&self, agent: &str, player: u8, seed: u64) -> PyResult<usize> {
-        if !matches!(agent, "random" | "greedy" | "heuristic") {
+        if !matches!(
+            agent,
+            "random" | "greedy" | "heuristic" | "tuned" | "rollout" | "rollout-points"
+        ) {
             return Err(PyRuntimeError::new_err(format!("unknown agent {agent:?}")));
         }
         let state = self
@@ -513,8 +659,13 @@ impl PyEnv {
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
         let mut a = agents::make_agent(agent, seed);
         let p = player as PlayerId;
-        if matches!(state.phase, GamePhase::LeaderRecruitment { .. }) {
+        if state.phase.is_leader_phase() {
             let legal = leader_legal_actions(state, p);
+            if legal.is_empty() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "player {player} has no action this step"
+                )));
+            }
             let chosen = a.choose_leader_action(state, p, &legal);
             Ok(legal.iter().position(|x| *x == chosen).unwrap_or(0))
         } else {
@@ -550,7 +701,7 @@ impl PyEnv {
         let n = state.num_players();
 
         // Leader Recruitment phase (Leaders expansion): use leader actions.
-        if matches!(state.phase, GamePhase::LeaderRecruitment { .. }) {
+        if state.phase.is_leader_phase() {
             let joint: LeaderJointAction = if let Some(acts) = actions {
                 if acts.len() != n {
                     return Err(PyRuntimeError::new_err(format!(
@@ -560,10 +711,9 @@ impl PyEnv {
                 }
                 let mut joint = Vec::with_capacity(n);
                 for (p, obj) in acts.iter().enumerate() {
+                    // A None from a seat that must act fails validation.
                     let Some(obj) = obj else {
-                        return Err(PyRuntimeError::new_err(format!(
-                            "player {p} must recruit or discard a leader"
-                        )));
+                        continue;
                     };
                     let action = py_to_leader_action(obj.bind(py))?;
                     joint.push(LeaderPlayerAction {
@@ -580,6 +730,9 @@ impl PyEnv {
                 let mut joint = Vec::with_capacity(n);
                 for (p, agent) in agent_objs.iter_mut().enumerate().take(n) {
                     let legal = leader_legal_actions(state, p as PlayerId);
+                    if legal.is_empty() {
+                        continue;
+                    }
                     let action = agent.choose_leader_action(state, p as PlayerId, &legal);
                     joint.push(LeaderPlayerAction {
                         player: p as PlayerId,
@@ -1102,7 +1255,7 @@ struct PyBatch {
 impl PyBatch {
     /// Create `num_envs` independent environments.
     #[new]
-    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, wonder_sides="day"))]
+    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=true, wonder_sides="day"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
@@ -1114,6 +1267,7 @@ impl PyBatch {
         armada: bool,
         edifice: bool,
         babel: bool,
+        promos: bool,
         wonder_sides: &str,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
@@ -1130,6 +1284,7 @@ impl PyBatch {
             edifice,
             babel,
             great_projects: babel,
+            promos,
         };
         let mut config = GameConfig::standard(players);
         config.expansions = expansions;

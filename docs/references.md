@@ -10,6 +10,36 @@ expansions. Saved here for future iterations.
 > `vpcincy-*`, `bgg-*`) mostly describe **First Edition**. Use them for
 > orientation only, never for card or Wonder data.
 
+### Base card data (checked 2026-12-06)
+
+The official card sheet (`base-chains.pdf`) shows every card's effect, player
+counts and chains, but not its cost; costs are printed only on the cards. The
+data in `crates/content/src/base.rs` matches the sheet exactly. Costs were
+compared against two Second Edition datasets:
+[theKidOfArcrania/seven_wonders_assets](https://github.com/theKidOfArcrania/seven_wonders_assets)
+(`cards.yaml`, read from card photos) and
+[Bjonze/seven_wonders](https://github.com/Bjonze/seven_wonders) (from the fandom
+wiki). 76 of 80 agree with both. Arena, Circus and Town Hall follow the photo
+reading and the First Edition, which the edition change list leaves unchanged.
+
+A third source, the play.7wonders-online card database, agrees with all 80
+base costs and with every standard and Cities Leader.
+
+### Cities card data (checked 2026-12-06)
+
+`crates/content/src/cities.rs` holds the 42 Second Edition Black cards, read
+from card scans and matching both the play.7wonders-online database and the
+fandom wiki; effects follow the official effects sheet. The Petra and
+Byzantium boards (both sides) match board scans. The Mourners, Shadow and
+Architects Guilds match their official promo sheets. Not modelled: the
+Engineers Guild (needs Edifice pawns), the Gamers Guild, the 15 Expert
+Leaders and the team variant.
+
+Checked against a physical Second Edition copy: the disputed and new Age III
+costs (Gardens is 2 Clay + Wood; Arena, Circus, Town Hall, Craftsmens Guild,
+Ludus, Castrum, Decorators Guild), the Leaders names and costs that the
+unnamed effect sheet left open, and the Roma and Abu Simbel Night sides.
+
 ---
 
 ## Base Game
@@ -61,46 +91,91 @@ expansions. Saved here for future iterations.
   - 8 cards per hand (extra turn per age)
   - Mask symbols: copy science symbols from neighbors
   - Mercenaries/Contingent: high-shield military cards
-  - Secret Warehouse / Black Market: produce any resource you don't already produce
-  - Architect Cabinet: wonder stages become free (resource cost only)
+  - Secret Warehouse (one more of a resource you make) / Black Market (one you don't)
+  - Architect Firm: wonder stages cost no resources (coins still paid)
   - 2 new wonders: Petra (coin-based), Byzantium (diplomacy)
-  - 3 new guilds: Counterfeiters, Shadows, Mourners
   - 6 bonus leaders (Berenice, Caligula, Diocletian, Darius, Aspasia, Semiramis)
-  - Team play variant (4/6/8 players)
-  - Up to 8 players
+  - Team play variant (4/6 players; not modelled)
+- **The ubg summary above is First Edition.** The Second Edition has 42 Black
+  cards (14 per Age) and no guilds; the Mourners and Shadow Guilds are
+  separate promos (official sheets in `rules/official/`).
 
 ### Armada (2020, second edition)
-- **Files**: `docs/rules/ubg-armada.md`, `docs/rules/fandom-armada.md`
+- **Files**: `docs/rules/ubg-armada.md`, `docs/rules/fandom-armada.md` (orientation only)
 - **Sources**:
   - https://www.ultraboardgames.com/7wonders/armada.php
   - https://7-wonders.fandom.com/wiki/Armada_(expansion)
 - **Key mechanics**:
   - Shipyard boards (individual player boards with 4 fleet tracks: Red/Yellow/Blue/Green)
-  - 24 Armada age cards (8 per age), randomly mixed into age decks
-  - 27 Island cards (9 per age, 3 levels) — separate deck, unique backs
-  - Naval construction: when building R/Y/B/G card or wonder stage, optionally upgrade fleet
-  - Red fleet = naval strength; Yellow = commerce; Blue = VP; Green = island exploration
-  - Naval conflicts at end of each age (after military conflicts)
-  - Naval Victory tokens (+1/+3/+5/+7) and Naval Defeat tokens (-1/-2/-3)
-  - Boarding: triggered by certain red cards, creates extra military conflict
-  - Selling: discard for 3 coins OR advance Yellow fleet for free
-  - 8 cards per hand (extra turn per age)
-  - 1 new wonder: Siracusa
-  - Team play variant
+  - 24 Armada Age cards (2 per colour per Age); each Age deals as many as there
+    are players, drawn at random; "4+" cards leave the game at 3 players
+  - 27 Island cards (9 per level, 3 levels), a separate deck
+  - Naval construction: when building a R/Y/B/G card or a Wonder stage, optionally
+    also pay the next shipyard space to advance that fleet
+  - Red fleet = naval strength; Yellow = commerce, coins and Taxes; Blue = VP;
+    Green = Island exploration
+  - Naval Conflicts at the end of each Age (after Military and Boarding conflicts)
+  - Boarding: some Red cards add a Military Conflict with a seat two away
+  - Selling: discard for 3 coins, or advance the Yellow fleet instead
+  - One more card per hand (8; 9 with Cities)
+  - 1 new Wonder: Siracusa
+  - Team play variant (not modelled)
+
+**Card data (checked 2026-12-06).** `crates/content/src/armada.rs` holds the 24
+Age cards, 27 Islands and the shipyard costs, checked against the official
+rulebook and the fandom wiki. Interpretations and gaps:
+
+- One shipyard board is used for every seat. The rulebook says "the effects
+  of spaces are identical on each Shipyard board. Only the construction costs
+  and placement of the Wonder symbol are different" (7 boards). No source
+  found prints the other six boards' costs (official rules in both editions,
+  wiki, 7wonders-online, GitHub; the wiki's shipyard image has its costs
+  blurred out).
+- Dry Hold and Construction Zone (Age I Blue) print no cost and are free.
+- Pier's Boarding goes two seats to the left: two wiki tables say left, its
+  Military page says right, and no card image was found. The First Edition
+  rulebook confirms only the Age II card (Quay, now Ballista) goes left.
+  Pier is a 4+ card and at 4 players both directions reach the same seat.
+- Two seats resolve at most one Military Conflict per Age, so a Boarding
+  between seats that Diplomacy already made neighbours adds nothing (First
+  Edition Armada FAQ; the Second Edition rulebook is silent).
+- Siracusa Day and Night match photos of the printed boards. Its stages can
+  be built in any order (official FAQ, rprod.com/en/7-wonders/faq).
+- Wonderous Oasis gives 1 coin per fleet step after it is taken.
+- Two different level 1 Islands are both printed "Topaz Island" (Blue and Yellow).
+- Selling a Leader never advances the Yellow fleet; only Age cards can.
+- Forgotten Oasis sits out a Naval Conflict only when its owner would be last,
+  re-ranking until nobody else drops out.
+- When several Taxes are raised in one turn, only the highest is collected
+  (every raiser of that amount is exempt).
+- Most-owned science (Emerald Archipelago and three Green cards) copies the
+  symbol held most; on a tie it copies whichever tied symbol scores best.
+- Production from Islands cannot be bought by neighbours, like Wonder production.
 
 ### Edifice (2023, second edition)
-- **File**: `docs/rules/fandom-edifice.md`
+- **File**: `docs/rules/fandom-edifice.md` (orientation only)
 - **Source**: https://7-wonders.fandom.com/wiki/Edifice_(expansion)
 - **Key mechanics**:
-  - 15 Edifice cards (5 per age) — communal projects
-  - 1 random edifice per age placed in center (Project side up)
-  - Participation pawns (2-5 per age depending on player count)
-  - Once per age, when building a wonder stage, optionally participate in edifice
-    (pay wonder stage cost + participation cost, take a pawn)
-  - If all pawns taken: edifice constructed, participants gain reward
-  - If pawns remain: edifice fails, non-participants suffer penalty
-  - If can't pay penalty: take Debt token (-2/-3/-5 VP by age)
-  - 2 new wonders: Ur, Carthage (alternative wonder construction)
+  - 15 Edifice cards (5 per Age); one per Age at random, beside the table
+  - Participation pawns per Age: 2/3/3/4/5 at 3/4/5/6/7 players
+  - Once per Age, when building a Wonder stage, optionally participate
+    (pay the stage plus the Edifice's coin cost, take a pawn); players who
+    participate in the same turn past the last pawn take theirs from the box
+  - All pawns taken: the Edifice is built and every pawn earns its reward
+  - Pawns left at the Age end: each player without a pawn suffers the penalty
+  - A player who cannot pay a penalty takes a Debt token (-2/-3/-5 VP by Age)
+  - 2 new Wonders: Ur (pawns from its stages) and Carthage (choose an effect)
+
+**Card data (checked 2026-12-06).** `crates/content/src/edifice.rs` holds the 15
+Edifices (cost, reward, penalty) from the official rulebook, and Ur and Carthage.
+Ur (Day) and Carthage (Night) match photos of the printed boards. Edifice
+production, like Island production, cannot be bought by neighbours.
+When several discard builds are owed at once they resolve one at a time:
+Solomon, Halikarnassos, Carthage, then the Forging Agency (official FAQ).
+
+**ML limitation.** Observation schemas v1–v3 predate Armada and Edifice: they
+do not encode fleets, Islands, pawns, naval or Edifice options, or the Choose
+decisions (encoded as zeros). Training on these expansions needs a schema v4.
 
 ### Babel (2014, first edition)
 - **File**: `docs/rules/ubg-babel.md`
@@ -132,8 +207,8 @@ expansions. Saved here for future iterations.
 - Leaders + Cities: compatible, 6 bonus leaders ship with Cities
 - Leaders + Babel: Leaders phase before Babel tile draft; can discard leader card to build tile
 - Cities + Babel: can discard Cities card to build Babel tile
-- Armada + Cities: both add extra turn (8 cards), effects stack (still 8 cards, not 9)
-- Armada + Edifice: both can add extra turn, but only one extra (not cumulative in some rulesets)
+- Armada + Cities: each adds a card per hand, 9 cards with both (both rulebooks)
+- Edifice adds no cards to the hand
 - Diplomacy tokens (Cities) do not affect Boarding (Armada) — all boardings must be resolved
 - Full game order: Leaders draft → Babel tile draft → [each age: Leader recruitment → Great Project setup → deal cards]
 

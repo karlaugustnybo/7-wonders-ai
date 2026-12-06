@@ -68,9 +68,10 @@ pub fn card_vocab_size_v3(state: &GameState) -> usize {
     state.cards.len() + 1
 }
 
-/// The integer card id reported for `action` (`id + 1`; 0 means padding).
+/// The integer card id reported for `action` (`id + 1`; 0 means padding,
+/// also used for a [`Action::Choose`], which plays no card).
 pub fn action_card_id_v3(action: &Action) -> u32 {
-    action.card().0 + 1
+    action.card().map_or(0, |card| card.0 + 1)
 }
 
 /// Seats ordered by distance from `viewer`: self, left, right, left², right², ….
@@ -142,7 +143,7 @@ fn encode_seat(w: &mut Writer, state: &GameState, seat: PlayerId) {
     w.push(1.0); // present
     w.push(p.coins as f32 / 10.0);
     w.push(p.military_strength as f32 / 5.0);
-    w.push(p.military_tokens as f32 / 10.0);
+    w.push(p.military_points() as f32 / 10.0);
     for c in p.science.counts {
         w.push(c as f32 / 4.0);
     }
@@ -198,13 +199,19 @@ pub fn encode_action_v3(state: &GameState, player: PlayerId, action: &Action, ou
     assert_eq!(out.len(), ACTION_FEATURES_V3);
     out.fill(0.0);
     let mut w = Writer { out, at: 0 };
-    let def = state.card_def(action.card());
+    // v3 predates the Armada and Edifice choices: a pick encodes as all
+    // zeros, and the naval and Edifice parts only through the payment.
+    let Some(card) = action.card() else {
+        return;
+    };
+    let def = state.card_def(card);
 
     let kind = match action {
         Action::BuildCard { .. } => 0,
         Action::BuildWonder { .. } => 1,
-        Action::Discard { .. } => 2,
+        Action::Discard { .. } | Action::DiscardForFleet { .. } => 2,
         Action::BuildBabelTile { .. } => 3,
+        Action::Choose(_) => unreachable!("a pick plays no card"),
     };
     w.one_hot(kind, 4);
     // The card's identity matters for every type (denying it to a neighbour),
@@ -233,7 +240,7 @@ pub fn encode_action_v3(state: &GameState, player: PlayerId, action: &Action, ou
             encode_gain(&mut w, state, player, effects);
             encode_payment(&mut w, payment);
         }
-        Action::Discard { .. } => {}
+        Action::Discard { .. } | Action::DiscardForFleet { .. } | Action::Choose(_) => {}
         Action::BuildBabelTile { tile, .. } => w.push((*tile as f32 + 1.0) / 10.0),
     }
     debug_assert!(w.at <= ACTION_FEATURES_V3);

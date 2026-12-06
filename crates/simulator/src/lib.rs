@@ -101,11 +101,14 @@ pub fn play_game_with_leaders(
 
     loop {
         match state.phase {
-            GamePhase::LeaderRecruitment { .. } => {
+            ref phase if phase.is_leader_phase() => {
                 let mut joint = Vec::with_capacity(n);
                 for (p, agent) in agents.iter_mut().enumerate().take(n) {
                     let legal = leader_legal_actions(&state, p as PlayerId);
-                    // Discard is always legal, so `legal` is never empty.
+                    // Only the seat a leader power is waiting on acts in that step.
+                    if legal.is_empty() {
+                        continue;
+                    }
                     let action = agent.choose_leader_action(&state, p as PlayerId, &legal);
                     decisions += 1;
                     joint.push(LeaderPlayerAction {
@@ -115,7 +118,10 @@ pub fn play_game_with_leaders(
                 }
                 advance_leader_recruitment(&mut state, &joint)?;
             }
-            GamePhase::Drafting { .. } | GamePhase::DiscardBuild { .. } => {
+            GamePhase::Drafting { .. }
+            | GamePhase::DiscardBuild { .. }
+            | GamePhase::Choice { .. }
+            | GamePhase::EdificePenalty { .. } => {
                 joint.clear();
                 for (p, agent) in agents.iter_mut().enumerate().take(n) {
                     legal_actions_into(&state, p as PlayerId, &mut legal);
@@ -474,10 +480,13 @@ impl Replay {
         )?;
         loop {
             match state.phase {
-                GamePhase::LeaderRecruitment { .. } => {
+                ref phase if phase.is_leader_phase() => {
                     let mut joint = Vec::with_capacity(n as usize);
                     for (p, agent) in agents.iter_mut().enumerate().take(n as usize) {
                         let legal = leader_legal_actions(&state, p as PlayerId);
+                        if legal.is_empty() {
+                            continue;
+                        }
                         let action = agent.choose_leader_action(&state, p as PlayerId, &legal);
                         joint.push(LeaderPlayerAction {
                             player: p as PlayerId,
@@ -486,7 +495,10 @@ impl Replay {
                     }
                     advance_leader_recruitment(&mut state, &joint)?;
                 }
-                GamePhase::Drafting { .. } | GamePhase::DiscardBuild { .. } => {
+                GamePhase::Drafting { .. }
+                | GamePhase::DiscardBuild { .. }
+                | GamePhase::Choice { .. }
+                | GamePhase::EdificePenalty { .. } => {
                     let mut joint = Vec::with_capacity(n as usize);
                     for (p, agent) in agents.iter_mut().enumerate().take(n as usize) {
                         legal_actions_into(&state, p as PlayerId, &mut legal);
@@ -567,9 +579,9 @@ mod tests {
         .unwrap();
         assert_eq!(result.scores.len(), 3);
         assert!(result.ranks.contains(&1));
-        // With leaders, each player makes 3 recruitment decisions + 18 card
-        // decisions = 21 total per player.
-        assert_eq!(result.decisions, 3 * 21);
+        // Each player keeps 4 drafted leaders, recruits 3 times and plays 18
+        // cards; board powers (Roma, Abu Simbel) may add leader-power steps.
+        assert!(result.decisions >= 3 * 25, "{}", result.decisions);
     }
 
     #[test]
@@ -788,8 +800,9 @@ mod tests {
         let result = play_game(armada_config(3), cards, wonders, Seed(42), &mut agents).unwrap();
         assert_eq!(result.scores.len(), 3);
         assert!(result.ranks.contains(&1));
-        // Armada: 7 turns * 3 ages = 21 decisions per player.
-        assert_eq!(result.decisions, 3 * 21);
+        // Armada: 7 turns * 3 ages = 21 plays per player, plus the picks
+        // (fleets, Islands) some of them owe.
+        assert!(result.decisions >= 3 * 21, "{}", result.decisions);
     }
 
     #[test]
@@ -896,8 +909,9 @@ mod tests {
         .unwrap();
         assert_eq!(result.scores.len(), 3);
         assert!(result.ranks.contains(&1));
-        // Edifice does not change hand size or turns: 6 turns * 3 ages = 18 per player.
-        assert_eq!(result.decisions, 3 * 18);
+        // Edifice does not change hand size or turns: 6 turns * 3 ages = 18
+        // plays per player, plus the picks penalties and Wonders owe.
+        assert!(result.decisions >= 3 * 18, "{}", result.decisions);
     }
 
     #[test]
@@ -1248,7 +1262,8 @@ mod tests {
                 let legal = legal_actions(&state, p as PlayerId);
                 assert!(!legal.is_empty());
                 for a in &legal {
-                    assert!(state.cards_in_hand(p as PlayerId).contains(&a.card()));
+                    let card = a.card().expect("a drafting action plays a card");
+                    assert!(state.cards_in_hand(p as PlayerId).contains(&card));
                 }
                 let action = agent.choose(&state, p as PlayerId, &legal);
                 assert!(legal.contains(&action), "agent picked an illegal action");

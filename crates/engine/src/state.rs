@@ -99,25 +99,47 @@ pub enum WonderSidePolicy {
 pub enum GamePhase {
     /// Not yet started; setup is being performed.
     Setup,
-    /// Leaders expansion: drafting leader cards.
-    LeaderDraft,
+    /// Leaders expansion: draft round `round` (0..4). Each player keeps one
+    /// leader from `leader_draft`; the rest pass right.
+    LeaderDraft { round: u8 },
     /// Leaders expansion: recruiting a leader before an Age.
     LeaderRecruitment { age: Age },
+    /// Leaders expansion, after `turn` (0: after recruitment): players owed
+    /// a Wonder leader power recruit an extra leader (Roma) or entomb one
+    /// (Abu Simbel).
+    LeaderPower { age: Age, turn: Turn },
     /// Players are drafting and choosing actions within `age`/`turn`. Turn
     /// `turns_for_age + 1` is Babylon (Night)'s extra turn: only players
     /// still holding a card act.
     Drafting { age: Age, turn: Turn },
     /// End of `turn`: players with a pending Halikarnassos power each build
-    /// one card from the discard pile for free.
+    /// one card from the discard pile for free. `turn` is 0 when Solomon was
+    /// just recruited, before the first drafting turn of the Age.
     DiscardBuild { age: Age, turn: Turn },
-    /// Military conflict is being resolved at the end of `age`.
-    MilitaryResolution { age: Age },
-    /// Armada: naval conflict resolution after military, at end of age.
-    NavalResolution { age: Age },
+    /// After `turn` (0: after recruitment): players owing a decision
+    /// ([`PlayerState::decisions`]) make it with [`crate::actions::Action::Choose`].
+    Choice { age: Age, turn: Turn },
+    /// End of `age`: players punished by an unfinished Edifice choose the
+    /// card or tokens they return.
+    EdificePenalty { age: Age },
     /// Age transition / setup between ages.
     AgeSetup,
     /// Game over; final scores are available via [`crate::rules::final_rewards`].
     GameOver,
+}
+
+impl GamePhase {
+    /// Whether players act with leader actions
+    /// ([`crate::actions::leader_legal_actions`],
+    /// [`crate::rules::advance_leader_recruitment`]) rather than card actions.
+    pub fn is_leader_phase(&self) -> bool {
+        matches!(
+            self,
+            GamePhase::LeaderDraft { .. }
+                | GamePhase::LeaderRecruitment { .. }
+                | GamePhase::LeaderPower { .. }
+        )
+    }
 }
 
 /// Per-player science state: count of each symbol plus wildcards (Babylon,
@@ -141,6 +163,24 @@ impl ScienceState {
     }
 }
 
+/// A power that builds a card from the discard pile for free. When several
+/// are owed at once they resolve one at a time in this order (official FAQ),
+/// each seeing the pile the previous one left.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DiscardBuild {
+    Solomon,
+    Halikarnassos,
+    Carthage,
+    ForgingAgency,
+}
+
+impl PlayerState {
+    /// Owe a free build from the discard pile at the end of this step.
+    pub fn owe_discard_build(&mut self, power: DiscardBuild) {
+        self.discard_builds_owed |= 1 << power as u8;
+    }
+}
+
 /// A player's full state.
 #[derive(Clone, Debug)]
 pub struct PlayerState {
@@ -155,15 +195,19 @@ pub struct PlayerState {
 
     /// Sum of red/wonder military shields.
     pub military_strength: i16,
-    /// Accumulated conflict tokens (wins minus losses).
-    pub military_tokens: i16,
-    /// Number of military victories (for leader VP-bonus-per-victory-token).
-    pub victory_token_count: u8,
+    /// Military victory tokens held, by the Age they were won in (worth 1,
+    /// 3 and 5). Kept per Age because cards score and take them by Age.
+    pub victory_tokens: [u8; 3],
+    /// Military defeat tokens held (worth -1 each).
+    pub defeat_tokens: u8,
 
     pub science: ScienceState,
 
     /// Aggregate production from built cards and wonder stages.
     pub production: Production,
+    /// The part of `production` neighbours may buy: the starting resource
+    /// and Brown and Grey cards. Yellow cards and Wonder stages are excluded.
+    pub trade_production: Production,
 
     /// Active per-direction/per-category purchase discounts.
     pub discounts: Vec<Discount>,
@@ -188,13 +232,30 @@ pub struct PlayerState {
     /// Whether the player has built a card this Age (for `free_first_of_age`).
     pub built_card_this_age: bool,
 
-    /// Halikarnassos: a free build from the discard pile is owed at the end
-    /// of this turn.
-    pub discard_build_pending: bool,
+    /// Free builds from the discard pile owed at the end of this step, one
+    /// bit per [`DiscardBuild`] power.
+    pub discard_builds_owed: u8,
 
     // ---- Leaders expansion state ----
     /// Leaders in hand (not yet recruited). Drafted at game start.
     pub leader_hand: Vec<crate::types::LeaderId>,
+
+    /// During the leader draft: the hand being picked from, passed right
+    /// each round.
+    pub leader_draft: Vec<crate::types::LeaderId>,
+
+    /// Coins off every leader this player recruits (Roma Night: 2 for its
+    /// owner, 1 for each neighbour).
+    pub leader_discount: u16,
+
+    /// Extra recruitments owed by Roma Night stages.
+    pub leader_recruits_pending: u8,
+
+    /// Entombments owed by Abu Simbel stages.
+    pub entombs_pending: u8,
+
+    /// Leaders entombed at Abu Simbel: no effect, double cost in points.
+    pub entombed_leaders: Vec<crate::types::LeaderId>,
 
     /// Leaders that have been recruited (played to the table).
     pub recruited_leaders: Vec<crate::types::LeaderId>,
@@ -202,35 +263,26 @@ pub struct PlayerState {
     /// Whether all future leader recruitment is free (Maecenas effect).
     pub free_leader_recruitment: bool,
 
-    /// Whether guilds can be built for free (Ramses effect).
-    pub free_guilds: bool,
+    /// Whether Purple cards are built for free (Ramses).
+    pub free_purple_cards: bool,
 
-    /// Whether the player can build from discard for free (Solomon effect).
-    pub free_build_from_discard: bool,
+    /// Whether the player may buy one resource per turn from the bank for
+    /// 1 coin (Bilkis).
+    pub bank_purchase: bool,
 
-    /// Once per turn cheap purchase available (Bilkis effect).
-    pub cheap_purchase_used: bool,
-
-    /// Defeat tokens go to neighbor (Tomyris effect).
-    pub defeat_tokens_to_neighbor: bool,
-
-    /// Coins per purchase from neighbor (Hatshepsut: 1 coin, once per neighbor per turn).
-    pub coin_per_purchase: bool,
-
-    /// Coins per yellow card built (Xenophon: 2 coins).
-    pub coins_per_yellow: i16,
+    /// Coins per Yellow card built (Xenophon: 2 coins).
+    pub coins_per_yellow: u16,
 
     /// Coins per victory token earned (Nero: 2 coins).
-    pub coins_per_victory_token: i16,
+    pub coins_per_victory_token: u16,
 
     /// Coins per chain build (Vitruvius: 2 coins).
-    pub coins_per_chain_build: i16,
+    pub coins_per_chain_build: u16,
 
-    /// Resource discount for building structures of specific colour (Archimedes etc.).
-    pub resource_discount_category: Option<crate::types::CardCategory>,
-
-    /// Resource discount for wonder stages (Imhotep).
-    pub wonder_resource_discount: bool,
+    /// Categories the player builds for 1 fewer resource (Archimedes,
+    /// Leonidas, Hammurabi; `CardCategory::Wonder` for Imhotep). Empty
+    /// outside Leaders games, so pricing checks stay cheap.
+    pub fewer_resources: Vec<crate::types::CardCategory>,
 
     // ---- Cities expansion state ----
     /// Debt tokens accumulated (-1 VP each).
@@ -244,42 +296,43 @@ pub struct PlayerState {
     /// Mask symbols: copy a science symbol from a neighbor's green card at game end.
     pub mask_symbols: u8,
 
-    /// Commercial rebate: first resource from left costs 1 less (Clandestine Dock West).
+    /// Purchases from the left cost 1 coin less per turn (West Clandestine
+    /// Wharf).
     pub rebate_left: bool,
-    /// Commercial rebate: first resource from right costs 1 less (Clandestine Dock East).
+    /// Purchases from the right cost 1 coin less per turn (East Clandestine
+    /// Wharf).
     pub rebate_right: bool,
+    /// Each neighbour's starting resource costs 1 coin less (Smuggler's
+    /// Cache).
+    pub starting_resource_rebate: bool,
+    /// One extra resource the player already produces (Secret Warehouse).
+    pub produce_extra_owned: bool,
+    /// One resource the player does not produce (Black Market).
+    pub produce_missing: bool,
 
-    /// Wonder stages cost no resources (Architect Cabinet).
+    /// Wonder stages cost no resources (Architect Firm).
     pub free_wonder_stages: bool,
 
     /// Coins per black card built (Diocletian: 2 coins).
-    pub coins_per_black: i16,
+    pub coins_per_black: u16,
 
-    // ---- Armada expansion state ----
-    /// Fleet positions: [red, yellow, blue, green], 0=start, 1..=6=upgrade spaces.
-    pub fleet_positions: [u8; 4],
+    /// Once per Age, build a Black card for free (Caligula).
+    pub free_black_per_age: bool,
 
-    /// Which fleet is linked to the wonder (advances on wonder stage build).
-    pub wonder_fleet: Option<crate::types::FleetColor>,
+    /// Whether Caligula's free Black card was used this Age.
+    pub free_black_used: bool,
 
-    /// Naval conflict tokens accumulated (wins minus losses).
-    pub naval_tokens: i16,
+    /// Each Wonder stage gives 2 coins and costs every other player 1
+    /// (Octavia).
+    pub wonder_stage_coins: bool,
 
-    /// Island cards owned by the player (indices into a shared island deck).
-    pub islands: Vec<u8>,
+    // ---- Armada and Edifice expansion state ----
+    pub armada: crate::armada::ArmadaState,
+    pub edifice: crate::edifice::EdificeState,
 
-    /// Boarding targets for this age (players 2 seats away to fight at age end).
-    pub boarding_targets: Vec<crate::types::PlayerId>,
-
-    /// Bonus naval shields from Coastal Defenses / islands (Armada).
-    pub naval_shields_bonus: i16,
-
-    // ---- Edifice expansion state ----
-    /// Whether the player has participated in the current age's edifice.
-    pub edifice_participated: bool,
-
-    /// Edifice participation pawns owned by the player (one per age participated).
-    pub edifice_pawns: u8,
+    /// Choices the player still owes this step, front first (fleets to
+    /// advance, an Island to keep, a Carthage option, an Edifice penalty).
+    pub decisions: Vec<Decision>,
 
     // ---- Babel expansion state ----
     /// Babel tiles in hand (not yet built).
@@ -302,10 +355,11 @@ impl PlayerState {
             built_names: Vec::with_capacity(24),
             coins,
             military_strength: 0,
-            military_tokens: 0,
-            victory_token_count: 0,
+            victory_tokens: [0; 3],
+            defeat_tokens: 0,
             science: ScienceState::default(),
             production: Production::empty(),
+            trade_production: Production::empty(),
             discounts: Vec::new(),
             flat_vp: 0,
             pending_vp_effects: Vec::new(),
@@ -314,36 +368,38 @@ impl PlayerState {
             free_first_of_age: false,
             free_last_of_age: false,
             built_card_this_age: false,
-            discard_build_pending: false,
+            discard_builds_owed: 0,
             leader_hand: Vec::new(),
+            leader_draft: Vec::new(),
+            leader_discount: 0,
+            leader_recruits_pending: 0,
+            entombs_pending: 0,
+            entombed_leaders: Vec::new(),
             recruited_leaders: Vec::new(),
             free_leader_recruitment: false,
-            free_guilds: false,
-            free_build_from_discard: false,
-            cheap_purchase_used: false,
-            defeat_tokens_to_neighbor: false,
-            coin_per_purchase: false,
+            free_purple_cards: false,
+            bank_purchase: false,
             coins_per_yellow: 0,
             coins_per_victory_token: 0,
             coins_per_chain_build: 0,
-            resource_discount_category: None,
-            wonder_resource_discount: false,
+            fewer_resources: Vec::new(),
             debt_tokens_1: 0,
             debt_tokens_5: 0,
             diplomacy_tokens: 0,
             mask_symbols: 0,
             rebate_left: false,
             rebate_right: false,
+            starting_resource_rebate: false,
+            produce_extra_owned: false,
+            produce_missing: false,
             free_wonder_stages: false,
             coins_per_black: 0,
-            fleet_positions: [0; 4],
-            wonder_fleet: None,
-            naval_tokens: 0,
-            islands: Vec::new(),
-            boarding_targets: Vec::new(),
-            naval_shields_bonus: 0,
-            edifice_participated: false,
-            edifice_pawns: 0,
+            free_black_per_age: false,
+            free_black_used: false,
+            wonder_stage_coins: false,
+            armada: crate::armada::ArmadaState::default(),
+            edifice: crate::edifice::EdificeState::default(),
+            decisions: Vec::new(),
             babel_tiles: Vec::new(),
             babel_tiles_built: 0,
             great_project_participated: false,
@@ -361,10 +417,47 @@ impl PlayerState {
         self.military_strength
     }
 
+    /// Victory points from military tokens: victories minus defeats.
+    pub fn military_points(&self) -> i16 {
+        let [one, three, five] = self.victory_tokens.map(i16::from);
+        one + 3 * three + 5 * five - i16::from(self.defeat_tokens)
+    }
+
+    /// Number of military victory tokens held, of any Age.
+    pub fn victory_token_count(&self) -> u8 {
+        self.victory_tokens.iter().sum()
+    }
+
     /// Coins available to spend.
     pub fn coin_balance(&self) -> u16 {
         self.coins
     }
+}
+
+/// A choice a player owes before the game moves on.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Decision {
+    /// Advance this many different fleets one space each.
+    Fleets(u8),
+    /// Keep one Island card of this offer.
+    Island(Vec<u8>),
+    /// Take one of these effect lists (Carthage).
+    OneOf(&'static [&'static [Effect]]),
+    /// Take a Participation pawn of an Age of choice (Ur).
+    PawnAge,
+    /// Return a built card of this colour (Edifice penalty).
+    RemoveCard(crate::types::CardColor),
+    /// Return this many Military Victory tokens (Edifice penalty).
+    LoseVictoryTokens(u8),
+}
+
+/// The tax raised in a turn (Armada): only the highest counts, and every
+/// player who raised it is exempt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Tax {
+    pub amount: u8,
+    /// Seats that raised `amount`, as a bit mask.
+    pub raisers: u8,
 }
 
 /// The complete, mutable game state.
@@ -405,6 +498,14 @@ pub struct GameState {
     /// Edifice expansion: remaining participation pawns per age.
     pub edifice_pawns_remaining: [u8; 3],
 
+    /// Armada: face-down Island decks, per level; the top is the end.
+    pub island_decks: [Vec<u8>; 3],
+    /// Armada: the highest tax raised this turn, collected at its end.
+    pub tax: Tax,
+    /// Coin losses waiting for the end of the turn, after every gain
+    /// (Cities, Armada): `(owner, effect)`.
+    pub pending_losses: Vec<(PlayerId, Effect)>,
+
     /// Shared, immutable Babel tile definitions (Babel expansion; empty if not used).
     pub babel: Arc<crate::babel::BabelTileRegistry>,
     /// Shared, immutable Great Project card definitions (Babel expansion; empty if not used).
@@ -415,6 +516,9 @@ pub struct GameState {
     pub great_project_tokens_remaining: [u8; 3],
     /// Babel expansion: tiles currently on the Babel board (active tiles).
     pub active_babel_tiles: Vec<u8>,
+    /// Leaders expansion: leaders in the box (not dealt, or returned), which
+    /// Roma Night draws from.
+    pub leader_box: Vec<crate::types::LeaderId>,
 }
 
 impl GameState {

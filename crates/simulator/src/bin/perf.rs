@@ -132,6 +132,7 @@ impl Ctx {
                 edifice: true,
                 babel: true,
                 great_projects: true,
+                promos: true,
             };
             config.starting_coins = 6;
         }

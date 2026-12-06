@@ -202,13 +202,13 @@ fn encode_player_view_v2(out: &mut Vec<f32>, view: &PublicPlayerView, expansions
 
     // Armada: fleet positions [red, yellow, blue, green].
     for i in 0..4 {
-        out.push(view.fleet_positions[i] as f32);
+        out.push(view.fleets[i] as f32);
     }
-    out.push(view.naval_tokens as f32);
+    out.push(view.naval_points as f32);
 
-    // Edifice: participation flag + pawns owned.
-    out.push(if view.edifice_participated { 1.0 } else { 0.0 });
-    out.push(view.edifice_pawns as f32);
+    // Edifice: pawns held and Debt tokens, over all Ages.
+    out.push(view.edifice_pawns.iter().sum::<u8>() as f32);
+    out.push(view.edifice_debts.iter().sum::<u8>() as f32);
 
     // Babel: tiles built by this player.
     out.push(view.babel_tiles_built as f32);
@@ -291,7 +291,7 @@ fn encode_hand_card(
 pub fn action_tensor_v1(action: &Action, state: &GameState) -> Vec<f32> {
     let mut out = Vec::with_capacity(ACTION_FEATURES);
     match action {
-        Action::BuildCard { card, payment } => {
+        Action::BuildCard { card, payment, .. } => {
             // type one-hot: build=1, wonder=0, discard=0
             out.push(1.0);
             out.push(0.0);
@@ -304,6 +304,7 @@ pub fn action_tensor_v1(action: &Action, state: &GameState) -> Vec<f32> {
             card,
             stage,
             payment,
+            ..
         } => {
             out.push(0.0);
             out.push(1.0);
@@ -312,7 +313,7 @@ pub fn action_tensor_v1(action: &Action, state: &GameState) -> Vec<f32> {
             out.push(*stage as f32);
             encode_payment(&mut out, payment);
         }
-        Action::Discard { card } => {
+        Action::Discard { card } | Action::DiscardForFleet { card } => {
             out.push(0.0);
             out.push(0.0);
             out.push(1.0);
@@ -330,6 +331,8 @@ pub fn action_tensor_v1(action: &Action, state: &GameState) -> Vec<f32> {
             out.push(0.0); // stage
             out.extend(std::iter::repeat_n(0.0, 18));
         }
+        // v1 predates the Armada and Edifice choices.
+        Action::Choose(_) => out.resize(ACTION_FEATURES, 0.0),
     }
     debug_assert_eq!(out.len(), ACTION_FEATURES);
     out
@@ -343,7 +346,7 @@ pub fn action_tensor_v1(action: &Action, state: &GameState) -> Vec<f32> {
 pub fn action_tensor_v2(action: &Action, state: &GameState) -> Vec<f32> {
     let mut out = Vec::with_capacity(ACTION_FEATURES_V2);
     match action {
-        Action::BuildCard { card, payment } => {
+        Action::BuildCard { card, payment, .. } => {
             out.push(1.0);
             out.push(0.0);
             out.push(0.0);
@@ -355,6 +358,7 @@ pub fn action_tensor_v2(action: &Action, state: &GameState) -> Vec<f32> {
             card,
             stage,
             payment,
+            ..
         } => {
             out.push(0.0);
             out.push(1.0);
@@ -363,7 +367,7 @@ pub fn action_tensor_v2(action: &Action, state: &GameState) -> Vec<f32> {
             out.push(*stage as f32);
             encode_payment(&mut out, payment);
         }
-        Action::Discard { card } => {
+        Action::Discard { card } | Action::DiscardForFleet { card } => {
             out.push(0.0);
             out.push(0.0);
             out.push(1.0);
@@ -379,6 +383,7 @@ pub fn action_tensor_v2(action: &Action, state: &GameState) -> Vec<f32> {
             out.push(*tile as f32 + 1.0);
             out.extend(std::iter::repeat_n(0.0, 18));
         }
+        Action::Choose(_) => out.resize(ACTION_FEATURES_V2, 0.0),
     }
     debug_assert_eq!(out.len(), ACTION_FEATURES_V2);
     out
@@ -388,8 +393,11 @@ pub fn action_tensor_v2(action: &Action, state: &GameState) -> Vec<f32> {
 /// tensor of size [`LEADER_ACTION_FEATURES_V2`].
 pub fn leader_action_tensor_v2(action: &LeaderRecruitAction, state: &GameState) -> Vec<f32> {
     let mut out = Vec::with_capacity(LEADER_ACTION_FEATURES_V2);
+    // The width is fixed for trained checkpoints, so the phase-specific
+    // actions share a slot: keeping a leader in the draft encodes like
+    // recruiting it, entombing like selling it. The phase tells them apart.
     match action {
-        LeaderRecruitAction::Recruit { leader } => {
+        LeaderRecruitAction::Recruit { leader } | LeaderRecruitAction::Keep { leader } => {
             out.push(1.0);
             out.push(0.0);
             out.push(0.0);
@@ -397,7 +405,7 @@ pub fn leader_action_tensor_v2(action: &LeaderRecruitAction, state: &GameState) 
             out.push(0.0);
             out.extend(std::iter::repeat_n(0.0, 18));
         }
-        LeaderRecruitAction::Discard { leader } => {
+        LeaderRecruitAction::Discard { leader } | LeaderRecruitAction::Entomb { leader } => {
             out.push(0.0);
             out.push(1.0);
             out.push(0.0);
@@ -409,6 +417,7 @@ pub fn leader_action_tensor_v2(action: &LeaderRecruitAction, state: &GameState) 
             leader,
             stage,
             payment,
+            ..
         } => {
             out.push(0.0);
             out.push(0.0);
@@ -425,7 +434,7 @@ pub fn leader_action_tensor_v2(action: &LeaderRecruitAction, state: &GameState) 
 fn encode_leader_info(out: &mut Vec<f32>, leader: crate::types::LeaderId, state: &GameState) {
     let def = state.leader_def(leader);
     out.push(leader.0 as f32 / 50.0);
-    out.push(def.cost as f32 / 10.0);
+    out.push(def.cost.coins(crate::actions::leader_age(state)) as f32 / 10.0);
 }
 
 fn encode_card_info(out: &mut Vec<f32>, card_id: crate::types::CardId, state: &GameState) {
@@ -562,6 +571,7 @@ mod tests {
                 ],
                 chains_to: &[],
                 base_resource: None,
+                power: Vec::new(),
             });
         }
         let mut config = GameConfig::standard(players);

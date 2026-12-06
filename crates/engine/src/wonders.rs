@@ -39,6 +39,8 @@ pub struct WonderDefinition {
     pub chains_to: &'static [&'static str],
     /// Resource printed on the board, produced from the start of the game.
     pub base_resource: Option<crate::types::Resource>,
+    /// Powers printed on the board, applied at setup (Roma's leader costs).
+    pub power: Vec<crate::effects::Effect>,
 }
 
 impl WonderDefinition {
@@ -75,6 +77,7 @@ impl WonderRegistry {
                     stages: Vec::new(),
                     chains_to: &[],
                     base_resource: None,
+                    power: Vec::new(),
                 },
             );
         }
@@ -106,35 +109,60 @@ impl WonderRegistry {
     }
 }
 
-/// Per-stage build state for a player's wonder.
+/// Which stages of a player's wonder are built.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
 pub struct StageState {
-    /// Number of stages built so far.
-    pub built: u8,
-    /// Whether the wonder's maximum stage count has been reached.
+    /// Built stages, one bit per stage index.
+    pub built_mask: u8,
+    /// Stages on the board.
     pub max: u8,
+    /// Stages may be built in any order (Siracusa); otherwise left to right.
+    pub any_order: bool,
 }
 
 impl StageState {
     pub fn new(max: u8) -> StageState {
-        StageState { built: 0, max }
-    }
-    pub fn build_next(&mut self) -> bool {
-        if self.built < self.max {
-            self.built += 1;
-            true
-        } else {
-            false
+        assert!(max <= 8, "a board has at most 8 stages");
+        StageState {
+            built_mask: 0,
+            max,
+            any_order: false,
         }
     }
+
+    pub fn build(&mut self, stage: u8) {
+        assert!(self.can_build(stage), "stage {stage} is not buildable");
+        self.built_mask |= 1 << stage;
+    }
+
+    pub fn is_built(&self, stage: u8) -> bool {
+        self.built_mask & (1 << stage) != 0
+    }
+
     pub fn is_complete(&self) -> bool {
-        self.built >= self.max
+        self.built() >= self.max
     }
-    pub fn next_stage_index(&self) -> u8 {
-        self.built
-    }
+
+    /// Number of stages built.
     pub fn built(&self) -> u8 {
-        self.built
+        self.built_mask.count_ones() as u8
+    }
+
+    /// Indices of the built stages, in board order.
+    pub fn built_stages(&self) -> impl Iterator<Item = u8> + '_ {
+        (0..self.max).filter(|&stage| self.is_built(stage))
+    }
+
+    /// Indices of the stages that can be built next.
+    pub fn buildable(&self) -> impl Iterator<Item = u8> + '_ {
+        (0..self.max).filter(|&stage| self.can_build(stage))
+    }
+
+    pub fn can_build(&self, stage: u8) -> bool {
+        if stage >= self.max || self.is_built(stage) {
+            return false;
+        }
+        self.any_order || stage == self.built()
     }
 }
 
