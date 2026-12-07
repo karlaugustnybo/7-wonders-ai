@@ -360,6 +360,48 @@ def test_vec_env_observe_shapes_and_validation():
     venv.step(np.zeros(rows, np.int32).tobytes())  # valid choices still step
 
 
+def test_vec_env_observe_matches_single_env():
+    """VecEnv's batched observe, which scores and encodes each seat once per
+    table, equals the single-table encoders for every seat of a whole game."""
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    for players, seed in ((3, 5), (7, 6)):
+        venv = py7wonders.VecEnv(num_envs=1, players=players, seed=seed, canonical_payments=True, pass_gain=True)
+        env = py7wonders.SevenWondersEnv(players=players, seed=seed)
+        env.reset()
+        for _ in range(64):
+            counts, obs, features, ids = venv.observe()
+            counts = np.frombuffer(counts, np.int32)
+            obs = np.frombuffer(obs, np.float32).reshape(-1, venv.observation_size)
+            features = np.frombuffer(features, np.float32).reshape(-1, venv.action_size)
+            ids = np.frombuffer(ids, np.int32)
+            row = start = 0
+            choices, actions = [], []
+            for seat in range(players):
+                legal = env.legal_actions(seat, canonical=True)
+                assert counts[seat] == len(legal)
+                if not legal:
+                    choices.append(-1)
+                    actions.append(None)
+                    continue
+                single_features, single_ids = env.action_features_v3(seat, canonical=True, pass_gain=True)
+                end = start + len(legal)
+                assert np.array_equal(obs[row], np.asarray(env.observation_tensor_v3(seat), np.float32))
+                assert np.array_equal(features[start:end].ravel(), np.asarray(single_features, np.float32))
+                assert ids[start:end].tolist() == list(single_ids)
+                pick = int(rng.integers(len(legal)))
+                choices.append(pick)
+                actions.append(legal[pick])
+                row, start = row + 1, end
+            done, _, _ = venv.step(np.asarray(choices, np.int32).tobytes())
+            env.step(actions)
+            if np.frombuffer(done, np.uint8)[0]:
+                break
+        else:
+            raise AssertionError("game did not finish")
+
+
 def test_vec_env_branch_determinizes_and_freezes():
     """branch keeps the viewer's view, resamples what it cannot see by world
     seed, and its copies sit out after game over instead of re-dealing."""
@@ -479,6 +521,7 @@ if __name__ == "__main__":
     test_vec_env_heuristic_matches_autoplay()
     print("  test_vec_env_heuristic_matches_autoplay passed")
     test_vec_env_observe_shapes_and_validation()
+    test_vec_env_observe_matches_single_env()
     print("  test_vec_env_observe_shapes_and_validation passed")
     test_vec_env_branch_determinizes_and_freezes()
     print("  test_vec_env_branch_determinizes_and_freezes passed")

@@ -499,7 +499,8 @@ def observe_rows(
     acting = counts > 0
     index = np.nonzero(acting if encode is None else acting & encode)[0]
     counts_kept = torch.from_numpy(counts[index].astype(np.int64))
-    action_features = torch.from_numpy(np.frombuffer(features, np.float32).reshape(-1, venv.action_size).copy())
+    # obs and features arrive as writable bytearrays, so the tensors share them.
+    action_features = torch.from_numpy(np.frombuffer(features, np.float32).reshape(-1, venv.action_size))
     assert len(action_features) == int(counts_kept.sum()), "observe returned a different action count"
     n = len(index)
     if hand_slots:
@@ -509,7 +510,7 @@ def observe_rows(
     else:
         hands = torch.zeros((n, 0, action_net.HAND_CARDS), dtype=torch.int16)
     rows = Rows(
-        obs=torch.from_numpy(np.frombuffer(obs, np.float32).reshape(n, venv.observation_size).copy()),
+        obs=torch.from_numpy(np.frombuffer(obs, np.float32).reshape(n, venv.observation_size)),
         action_features=action_features.half() if half else action_features,
         action_ids=torch.from_numpy(np.frombuffer(ids, np.int32).astype(np.int64)),
         offsets=torch.cumsum(counts_kept, 0) - counts_kept,
@@ -584,8 +585,13 @@ def policy_act(model: ActionScoringNet, rows: Rows, sample: bool) -> tuple[torch
     choice = torch.zeros(n, dtype=torch.int64)
     logp = torch.zeros(n)
     value = torch.zeros(n)
+    groups = width_groups(rows.counts, INFERENCE_SLOTS, None)
+    if device_of(model).type != "cpu":
+        # Ship the ragged rows once and pad them on the device, instead of
+        # padding on the CPU and shipping the padding.
+        rows = rows.to(device_of(model))
     with torch.no_grad():
-        for index in width_groups(rows.counts, INFERENCE_SLOTS, None):
+        for index in groups:
             logits, v = model(*rows.batch(index, device_of(model)))
             dist = torch.distributions.Categorical(logits=logits)
             a = dist.sample() if sample else logits.argmax(-1)
@@ -1009,8 +1015,13 @@ def value_act(model, rows: Rows, temperature: float) -> tuple[torch.Tensor, torc
     choice = torch.zeros(n, dtype=torch.int64)
     logp = torch.zeros(n)
     value = torch.zeros(n)
+    groups = width_groups(rows.counts, INFERENCE_SLOTS, None)
+    if device_of(model).type != "cpu":
+        # Ship the ragged rows once and pad them on the device, instead of
+        # padding on the CPU and shipping the padding.
+        rows = rows.to(device_of(model))
     with torch.no_grad():
-        for index in width_groups(rows.counts, INFERENCE_SLOTS, None):
+        for index in groups:
             obs, features, ids, hands = rows.batch(index, device_of(model))
             q = torch.sigmoid(model(obs, features, ids, hands)[0])
             dist = torch.distributions.Categorical(logits=(q / temperature).masked_fill(ids == 0, action_net.MASKED_LOGIT))

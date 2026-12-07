@@ -34,14 +34,14 @@
 use std::sync::Arc;
 
 use content::BaseContent;
-use engine::actions::{Action, PlayerAction, canonical_payments, legal_actions_into};
+use engine::actions::{Action, PlayerAction, canonical_payments_given, legal_actions_into};
 use engine::cards::CardRegistry;
 use engine::rng::RngState;
 use engine::rules::{advance, setup};
 use engine::schema_v3::{
     ACTION_FEATURES_V3, HAND_CARDS_V3, HAND_SEATS_V3, OBSERVATION_SIZE_V3, PASS_GAIN_FEATURES_V3,
-    action_card_id_v3, card_vocab_size_v3, encode_action_v3, encode_hands_v3,
-    encode_observation_v3, encode_pass_gain_v3,
+    SEAT_FEATURES_V3, action_card_id_v3, card_vocab_size_v3, encode_action_v3, encode_hands_v3,
+    encode_observation_from_seats_v3, encode_pass_gain_v3, encode_seats_v3,
 };
 use engine::scoring::{final_ranks, final_score};
 use engine::state::{GameConfig, GamePhase, GameState};
@@ -50,7 +50,7 @@ use engine::wonders::WonderRegistry;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyByteArray, PyBytes};
 
 /// Upper bound on tables per `VecEnv`, so buffers stay far below the 4 GB
 /// budget (1024 × 7 seats × ~90 actions × 46 floats ≈ 120 MB worst case).
@@ -67,10 +67,12 @@ const ARCHIVE_MAX: usize = 4096;
 const ARCHIVE_SHARE: f64 = 0.05;
 
 /// `observe`'s result: counts, obs, features and card ids as raw bytes.
+/// The two large arrays are writable `bytearray`s, so Python can wrap them
+/// as tensors without another copy.
 type Observation<'py> = (
     Bound<'py, PyBytes>,
-    Bound<'py, PyBytes>,
-    Bound<'py, PyBytes>,
+    Bound<'py, PyByteArray>,
+    Bound<'py, PyByteArray>,
     Bound<'py, PyBytes>,
 );
 
@@ -215,11 +217,20 @@ impl PyVecEnv {
         let pass_gain = self.pass_gain;
         let width = action_width(pass_gain);
         let (counts, obs, features, ids) = py.detach(move || {
+            // Each seat is scored and encoded once per table, then shared by
+            // the table's viewers and the payment rule.
+            let scores: Vec<i16> = envs
+                .iter()
+                .flat_map(|state| (0..players).map(|p| final_score(state, p as PlayerId)))
+                .collect();
             for (row, actions) in legal.iter_mut().enumerate() {
                 let (state, seat) = (&envs[row / players], (row % players) as PlayerId);
                 legal_actions_into(state, seat, actions);
                 if canonical {
-                    canonical_payments(state, seat, actions);
+                    let table = &scores[row - row % players..][..players];
+                    let left_ahead =
+                        table[state.left(seat) as usize] > table[state.right(seat) as usize];
+                    canonical_payments_given(left_ahead, actions);
                 }
             }
             let counts: Vec<i32> = legal.iter().map(|a| a.len() as i32).collect();
@@ -230,12 +241,21 @@ impl PyVecEnv {
             let mut obs = vec![0.0f32; selected.len() * OBSERVATION_SIZE_V3];
             let mut features = vec![0.0f32; actions_total * width];
             let mut ids = Vec::with_capacity(actions_total);
+            let mut seats = vec![0.0f32; players * SEAT_FEATURES_V3];
+            let mut seats_table = usize::MAX;
             for (k, &row) in selected.iter().enumerate() {
-                let state = &envs[row / players];
+                let table = row / players;
+                let state = &envs[table];
                 let seat = (row % players) as PlayerId;
-                encode_observation_v3(
+                // Rows are in table order, so each table's blocks are made once.
+                if seats_table != table {
+                    encode_seats_v3(state, &scores[table * players..][..players], &mut seats);
+                    seats_table = table;
+                }
+                encode_observation_from_seats_v3(
                     state,
                     seat,
+                    &seats,
                     &mut obs[k * OBSERVATION_SIZE_V3..(k + 1) * OBSERVATION_SIZE_V3],
                 );
                 for action in &legal[row] {
@@ -255,8 +275,8 @@ impl PyVecEnv {
         self.observed = true;
         Ok((
             i32_bytes(py, &counts),
-            f32_bytes(py, &obs),
-            f32_bytes(py, &features),
+            f32_bytearray(py, &obs),
+            f32_bytearray(py, &features),
             i32_bytes(py, &ids),
         ))
     }
@@ -606,6 +626,13 @@ fn f32_bytes<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyBytes> {
     let bytes =
         unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
     PyBytes::new(py, bytes)
+}
+
+fn f32_bytearray<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyByteArray> {
+    // SAFETY: as in `f32_bytes`.
+    let bytes =
+        unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
+    PyByteArray::new(py, bytes)
 }
 
 fn i32_bytes<'py>(py: Python<'py>, values: &[i32]) -> Bound<'py, PyBytes> {

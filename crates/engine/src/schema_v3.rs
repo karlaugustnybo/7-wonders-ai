@@ -35,6 +35,7 @@ use crate::actions::Action;
 use crate::apply::{count_category, points_per_value, target_seats};
 use crate::effects::Effect;
 use crate::payment::{FreeReason, PaymentPlan};
+use crate::scoring::final_score;
 use crate::state::{GamePhase, GameState};
 use crate::types::{Age, CardColor, Direction, PlayerId, ResourceCategory};
 
@@ -111,7 +112,49 @@ pub fn seat_order_v3(state: &GameState, viewer: PlayerId) -> ([PlayerId; SEATS_V
 
 /// Encode `viewer`'s observation into `out` (length `OBSERVATION_SIZE_V3`).
 pub fn encode_observation_v3(state: &GameState, viewer: PlayerId, out: &mut [f32]) {
+    let n = state.num_players();
+    let scores: [i16; SEATS_V3] = std::array::from_fn(|seat| {
+        if seat < n {
+            final_score(state, seat as PlayerId)
+        } else {
+            0
+        }
+    });
+    let mut seats = [0.0f32; SEATS_V3 * SEAT_FEATURES_V3];
+    encode_seats_v3(state, &scores[..n], &mut seats[..n * SEAT_FEATURES_V3]);
+    encode_observation_from_seats_v3(state, viewer, &seats[..n * SEAT_FEATURES_V3], out);
+}
+
+/// Every seat's block of the observation in seat id order, so a batch can
+/// encode a table's seats once and share them between its viewers
+/// (`encode_observation_from_seats_v3`). `scores` holds each seat's
+/// `final_score`; `out` has `num_players * SEAT_FEATURES_V3` floats.
+pub fn encode_seats_v3(state: &GameState, scores: &[i16], out: &mut [f32]) {
+    let n = state.num_players();
+    assert_eq!(scores.len(), n);
+    assert_eq!(out.len(), n * SEAT_FEATURES_V3);
+    out.fill(0.0);
+    for (seat, block) in out
+        .as_chunks_mut::<SEAT_FEATURES_V3>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let mut w = Writer { out: block, at: 0 };
+        encode_seat(&mut w, state, seat as PlayerId, scores[seat]);
+    }
+}
+
+/// `viewer`'s observation from seat blocks made by `encode_seats_v3` for
+/// the same state; equal to `encode_observation_v3`.
+pub fn encode_observation_from_seats_v3(
+    state: &GameState,
+    viewer: PlayerId,
+    seats: &[f32],
+    out: &mut [f32],
+) {
     assert_eq!(out.len(), OBSERVATION_SIZE_V3);
+    assert_eq!(seats.len(), state.num_players() * SEAT_FEATURES_V3);
     out.fill(0.0);
     let mut w = Writer { out, at: 0 };
 
@@ -129,8 +172,11 @@ pub fn encode_observation_v3(state: &GameState, viewer: PlayerId, out: &mut [f32
     debug_assert_eq!(w.at, GLOBAL_FEATURES_V3);
 
     let (order, count) = seat_order_v3(state, viewer);
-    for &seat in &order[..count] {
-        encode_seat(&mut w, state, seat);
+    for (slot, &seat) in order[..count].iter().enumerate() {
+        let source = seat as usize * SEAT_FEATURES_V3;
+        let target = GLOBAL_FEATURES_V3 + slot * SEAT_FEATURES_V3;
+        w.out[target..target + SEAT_FEATURES_V3]
+            .copy_from_slice(&seats[source..source + SEAT_FEATURES_V3]);
     }
     w.at = GLOBAL_FEATURES_V3 + SEATS_V3 * SEAT_FEATURES_V3;
 
@@ -144,7 +190,7 @@ pub fn encode_observation_v3(state: &GameState, viewer: PlayerId, out: &mut [f32
     debug_assert_eq!(w.at, OBSERVATION_SIZE_V3);
 }
 
-fn encode_seat(w: &mut Writer, state: &GameState, seat: PlayerId) {
+fn encode_seat(w: &mut Writer, state: &GameState, seat: PlayerId, score: i16) {
     let start = w.at;
     let p = state.player(seat);
     w.push(1.0); // present
@@ -197,7 +243,7 @@ fn encode_seat(w: &mut Writer, state: &GameState, seat: PlayerId) {
     w.flag(p.free_first_of_age);
     w.flag(p.free_last_of_age);
     w.flag(p.built_card_this_age);
-    w.push(crate::scoring::final_score(state, seat) as f32 / 50.0);
+    w.push(score as f32 / 50.0);
     debug_assert_eq!(w.at - start, SEAT_FEATURES_V3);
 }
 

@@ -145,6 +145,15 @@ pub fn canonical_payments(state: &GameState, player: PlayerId, actions: &mut Vec
     }
     let left_ahead = crate::scoring::final_score(state, state.left(player))
         > crate::scoring::final_score(state, state.right(player));
+    canonical_payments_given(left_ahead, actions);
+}
+
+/// `canonical_payments` for a caller that already knows whether the left
+/// neighbour has more points than the right (a batch scores each seat once).
+pub fn canonical_payments_given(left_ahead: bool, actions: &mut Vec<Action>) {
+    if actions.len() < 2 {
+        return;
+    }
     let rank = |action: &Action| match payment_of(action) {
         None => (0, std::cmp::Reverse(0)),
         Some(plan) => {
@@ -157,21 +166,26 @@ pub fn canonical_payments(state: &GameState, player: PlayerId, actions: &mut Vec
         }
     };
     // Plays per decision are few (<= ~21), so a linear scan beats hashing.
-    let mut best: Vec<(Action, usize)> = Vec::with_capacity(24);
+    // Payment variants of one play are listed together, so the scan starts
+    // from the newest play. `best` holds the kept index of each play.
+    let mut best: Vec<usize> = Vec::with_capacity(24);
     for (index, action) in actions.iter().enumerate() {
-        let play = without_payment(action);
-        match best.iter_mut().find(|(p, _)| *p == play) {
-            None => best.push((play, index)),
-            Some(entry) => {
-                if rank(action) < rank(&actions[entry.1]) {
-                    entry.1 = index;
+        match best
+            .iter_mut()
+            .rev()
+            .find(|kept| same_play(&actions[**kept], action))
+        {
+            None => best.push(index),
+            Some(kept) => {
+                if rank(action) < rank(&actions[*kept]) {
+                    *kept = index;
                 }
             }
         }
     }
     let mut keep = vec![false; actions.len()];
-    for (_, index) in &best {
-        keep[*index] = true;
+    for &index in &best {
+        keep[index] = true;
     }
     let mut index = 0;
     actions.retain(|_| {
@@ -188,13 +202,41 @@ fn payment_of(action: &Action) -> Option<&PaymentPlan> {
     }
 }
 
-/// The action with its payment zeroed: what `canonical_payments` groups by.
-fn without_payment(action: &Action) -> Action {
-    let mut play = action.clone();
-    if let Action::BuildCard { payment, .. } | Action::BuildWonder { payment, .. } = &mut play {
-        *payment = PaymentPlan::free();
+/// Whether `a` and `b` are the same play, ignoring how they pay: what
+/// `canonical_payments` groups by.
+fn same_play(a: &Action, b: &Action) -> bool {
+    match (a, b) {
+        (
+            Action::BuildCard { card, naval, .. },
+            Action::BuildCard {
+                card: other_card,
+                naval: other_naval,
+                ..
+            },
+        ) => card == other_card && naval == other_naval,
+        (
+            Action::BuildWonder {
+                card,
+                stage,
+                naval,
+                edifice,
+                ..
+            },
+            Action::BuildWonder {
+                card: other_card,
+                stage: other_stage,
+                naval: other_naval,
+                edifice: other_edifice,
+                ..
+            },
+        ) => {
+            card == other_card
+                && stage == other_stage
+                && naval == other_naval
+                && edifice == other_edifice
+        }
+        _ => a == b,
     }
-    play
 }
 
 /// One way to build a Wonder stage, whichever card is buried.
