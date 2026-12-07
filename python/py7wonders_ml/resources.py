@@ -129,3 +129,25 @@ def _torch_importable() -> bool:
     import importlib.util
 
     return importlib.util.find_spec("torch") is not None
+
+
+def take_threads_arg(argv: list[str]) -> list[str]:
+    """Remove ``--threads N`` from ``argv`` and give torch, and so ``VecEnv``,
+    N threads; returns the remaining arguments.
+
+    The molab queue worker starts every run with ``OMP_NUM_THREADS=1`` so
+    parallel runs share the 4 cores, and this flag lets one run take more.
+    Under the project budget N may not exceed ``MAX_THREADS``.
+    """
+    if "--threads" not in argv:
+        return argv
+    index = argv.index("--threads")
+    assert index + 1 < len(argv), "--threads takes a count"
+    threads = int(argv[index + 1])
+    assert threads >= 1, f"--threads must be at least 1, got {threads}"
+    if os.environ.get(LIMITS_ENV) != "off":
+        assert threads <= MAX_THREADS, f"--threads {threads} exceeds the {MAX_THREADS}-thread project budget"
+    import torch
+
+    torch.set_num_threads(threads)
+    return argv[:index] + argv[index + 2 :]

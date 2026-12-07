@@ -39,7 +39,7 @@ imitation replay buffer is capped by ``--buffer-mb``.
 
 from __future__ import annotations
 
-from .resources import apply_limits, footprint_mb
+from .resources import apply_limits, footprint_mb, take_threads_arg
 
 apply_limits()
 
@@ -76,6 +76,8 @@ WANDB_PROJECT = "7-wonders"
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
+    # Before anything builds a VecEnv: observe_threads() reads torch's count.
+    argv = take_threads_arg(argv)
     if argv[:1] == ["search-arena"]:
         # The molab queue only starts trainer modes; this one runs the search
         # arena instead, its results in train.log and npz files in --out.
