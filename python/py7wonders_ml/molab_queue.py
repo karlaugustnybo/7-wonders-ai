@@ -47,6 +47,9 @@ class Entry:
     args: tuple[str, ...]
 
 
+SLOTS_DEFAULT = 4  # molab's CPU allotment; one trainer per core
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     assert os.environ.get("HF_TOKEN"), "HF_TOKEN is required: runs must leave the machine"
@@ -101,7 +104,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--repo", required=True, help="Hugging Face repo holding queue.txt and the runs")
     parser.add_argument("--runs", type=Path, default=Path.home() / "runs", help="local run directories")
     parser.add_argument("--worktrees", type=Path, default=Path.home() / "worktrees", help="one checkout per run")
-    parser.add_argument("--slots", type=int, default=os.cpu_count() or 1, help="runs training at once")
+    # molab allots 4 cores but os.cpu_count() reports the host's 20, and 15
+    # runs at once each trained ~14x slower; so the default is fixed.
+    parser.add_argument("--slots", type=int, default=SLOTS_DEFAULT, help="runs training at once")
     parser.add_argument("--poll-s", type=float, default=60.0, help="seconds between queue reads")
     parser.add_argument("--hours", type=float, default=12.0, help="worker lifetime")
     return parser.parse_args(argv)

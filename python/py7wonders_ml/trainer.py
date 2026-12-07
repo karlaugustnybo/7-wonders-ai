@@ -1086,7 +1086,10 @@ def exit_iteration(args, model, optimizer, venvs, state: ImitationState, rng, cl
             if len(pick):
                 labeled = rows.select(torch.from_numpy(pick))
                 with clock("search"):
-                    if args.gumbel:
+                    if args.mcts:
+                        best, gain, top, policy = mcts_search(model, venv, labeled, seat_index[pick], args, rng)
+                        labeled.policy_target = torch.from_numpy(policy)
+                    elif args.gumbel:
                         best, gain, top, policy = gumbel_search(model, venv, labeled, seat_index[pick], args, rng)
                         labeled.policy_target = torch.from_numpy(policy)
                     else:
@@ -1106,7 +1109,7 @@ def exit_iteration(args, model, optimizer, venvs, state: ImitationState, rng, cl
                 settle(pending, done, rank_score, scores)
     admit_ready(args, state)
     with clock("update"):
-        losses = train_imitation(args, model, optimizer, state.buffer, rng, soft=args.gumbel) if state.buffer is not None else {}
+        losses = train_imitation(args, model, optimizer, state.buffer, rng, soft=args.gumbel or args.mcts > 0) if state.buffer is not None else {}
     buffer_mb = state.buffer.nbytes() / 2**20 if state.buffer is not None else 0.0
     gain = float(np.concatenate(gains).mean()) if gains else 0.0
     return {"searched": searched, "search_agree": agree / max(1, searched), "search_gain": gain, **losses, "buffer_mb": buffer_mb}
@@ -1207,19 +1210,152 @@ def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.nda
     return best, gain, top, flat
 
 
+@dataclass
+class MctsNode:
+    """One information set of the searching seat: its statistics per action
+    key, shared by every sampled world that reaches it."""
+
+    value: float  # value head's estimate where the node was expanded
+    visits: dict  # action key -> visit count
+    total: dict  # action key -> summed value
+    children: dict  # action key -> MctsNode
+
+
+def action_keys(rows: Rows) -> np.ndarray:
+    """An integer per action that names the play across sampled worlds:
+    card id, action type and Wonder stage. With canonical payments it is
+    unique within a row."""
+    features = rows.action_features
+    kind = features[:, :4].float().argmax(1).numpy()
+    stage = np.rint(features[:, 14].float().numpy() * 4).astype(np.int64)
+    return rows.action_ids.numpy() * 64 + kind * 8 + stage
+
+
+def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng) -> tuple[np.ndarray, ...]:
+    """Information-set MCTS (Cowling et al. 2012) over the searching seat's
+    own decisions, one tree per row.
+
+    Each of ``--mcts`` simulations deals every row a fresh determinized
+    world, then plays it on: the searching seat descends its tree by PUCT
+    (priors from the policy in that world, keyed by ``action_keys`` so
+    worlds share statistics), the other seats sample from the policy, and
+    the first decision outside the tree is expanded and scored by the value
+    head, or the game's result if it ends first. A simulation thus costs a
+    couple of table steps instead of a rollout's ~18.
+
+    Returns per row: the most visited move, its mean value minus the policy
+    top move's, the policy's top move, and the visit share of every legal
+    move flattened like the row's actions (the soft target).
+    """
+    players = venv.players
+    n = len(rows)
+    tables, seats = seat_index // players, seat_index % players
+    logits, value = root_heads(model, rows)
+    keys = action_keys(rows)
+    counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
+    roots = [MctsNode(float(value[i]), {}, {}, {}) for i in range(n)]
+    hand_slots = acting_hand_slots(model)
+    for _ in range(args.mcts):
+        world_base = int(rng.integers(2**62))
+        branch = venv.branch(tables.tolist(), seats.tolist(), (world_base + np.arange(n)).tolist())
+        node: list = list(roots)
+        trail: list[list] = [[] for _ in range(n)]
+        result = np.full(n, np.nan)
+        for t in range(ROLLOUT_STEPS_MAX):
+            if not np.isnan(result).any():
+                break
+            step_rows, step_index = observe_rows(branch, None, half=False, hand_slots=hand_slots)
+            step_logits, step_value = root_heads(model, step_rows)
+            choices = sample_segments(step_logits, step_rows, rng)
+            row_of_seat = np.full(n * players, -1)
+            row_of_seat[step_index] = np.arange(len(step_index))
+            searcher_rows = row_of_seat[np.arange(n) * players + seats]
+            if t == 0:
+                assert (step_rows.counts.numpy()[searcher_rows] == counts).all(), "a determinized world changed the root's moves"
+            step_keys = action_keys(step_rows)
+            for i in np.nonzero(np.isnan(result) & (searcher_rows >= 0))[0]:
+                r = searcher_rows[i]
+                start, count = int(step_rows.offsets[r]), int(step_rows.counts[r])
+                if node[i] is None:
+                    # The first decision outside the tree: expand it under the
+                    # move that led here, and score it by the value head.
+                    parent, key = trail[i][-1]
+                    parent.children[key] = MctsNode(float(step_value[r]), {}, {}, {})
+                    result[i] = step_value[r]
+                    continue
+                choice = puct_choice(node[i], step_keys[start : start + count], step_logits[start : start + count], args.mcts_c)
+                key = int(step_keys[start + choice])
+                trail[i].append((node[i], key))
+                choices[r] = choice
+                node[i] = node[i].children.get(key)
+            full = np.full(n * players, -1, np.int32)
+            full[step_index] = choices
+            done, rank_score, _ = step(branch, full)
+            finished = done & np.isnan(result)
+            result[finished] = rank_score[finished, seats[finished]]
+        assert not np.isnan(result).any(), f"simulations did not finish in {ROLLOUT_STEPS_MAX} steps"
+        for i in range(n):
+            for visited, key in trail[i]:
+                visited.visits[key] = visited.visits.get(key, 0) + 1
+                visited.total[key] = visited.total.get(key, 0.0) + result[i]
+    return mcts_root_results(roots, keys, logits, counts, offsets)
+
+
+def puct_choice(node: MctsNode, keys: np.ndarray, logits: np.ndarray, c: float) -> int:
+    """The index among one row's legal moves that PUCT picks at ``node``.
+    An unvisited move takes the node's own value as its q."""
+    visits = np.array([node.visits.get(int(k), 0) for k in keys], np.float64)
+    total = np.array([node.total.get(int(k), 0.0) for k in keys], np.float64)
+    q = np.where(visits > 0, total / np.maximum(visits, 1), node.value)
+    prior = np.exp(logits - logits.max())
+    prior /= prior.sum()
+    return int(np.argmax(q + c * prior * math.sqrt(visits.sum() + 1) / (1 + visits)))
+
+
+def sample_segments(logits: np.ndarray, rows: Rows, rng) -> np.ndarray:
+    """One move per row sampled from the softmax of its logits (Gumbel-max)."""
+    counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
+    slots = np.arange(int(counts.max()))
+    legal = slots[None, :] < counts[:, None]
+    positions = np.minimum(offsets[:, None] + slots[None, :], len(logits) - 1)
+    padded = np.where(legal, logits[positions] + rng.gumbel(size=positions.shape), -np.inf)
+    return padded.argmax(1).astype(np.int32)
+
+
+def mcts_root_results(roots: list[MctsNode], keys, logits, counts, offsets) -> tuple[np.ndarray, ...]:
+    """``mcts_search``'s returns from the root statistics."""
+    n = len(roots)
+    best, top, gain = np.zeros(n, np.int64), np.zeros(n, np.int64), np.zeros(n)
+    policy = np.zeros(len(keys), np.float32)
+    for i, root in enumerate(roots):
+        start, count = int(offsets[i]), int(counts[i])
+        row_keys, row_logits = keys[start : start + count], logits[start : start + count]
+        visits = np.array([root.visits.get(int(k), 0) for k in row_keys], np.float64)
+        total = np.array([root.total.get(int(k), 0.0) for k in row_keys], np.float64)
+        q = np.where(visits > 0, total / np.maximum(visits, 1), root.value)
+        top[i] = int(row_logits.argmax())
+        # Ties in visits go to the policy's preference.
+        best[i] = int(np.lexsort((-row_logits, -visits))[0])
+        gain[i] = q[best[i]] - q[top[i]]
+        policy[start : start + count] = visits / max(visits.sum(), 1)
+    return best, gain, top, policy
+
+
 def root_heads(model, rows: Rows) -> tuple[np.ndarray, np.ndarray]:
     """The policy's logit for every action, flattened like the rows' actions
     [M], and the value head's estimate per row [N]."""
     logits = np.zeros(len(rows.action_ids), np.float64)
     value = np.zeros(len(rows), np.float64)
+    counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
     with torch.no_grad():
         for index in width_groups(rows.counts, INFERENCE_SLOTS, None):
             row_logits, row_value, _ = model.heads(*rows.batch(index, device_of(model)))
             row_logits, row_value = row_logits.double().cpu().numpy(), row_value.double().cpu().numpy()
-            for j, i in enumerate(index.tolist()):
-                start, count = int(rows.offsets[i]), int(rows.counts[i])
-                logits[start : start + count] = row_logits[j, :count]
-            value[index.numpy()] = row_value
+            at = index.numpy()
+            slots = np.arange(row_logits.shape[1])
+            valid = slots[None, :] < counts[at][:, None]
+            logits[(offsets[at][:, None] + slots[None, :])[valid]] = row_logits[valid]
+            value[at] = row_value
     return logits, value
 
 
@@ -1256,6 +1392,16 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         action="store_true",
         help="network rollouts sample each move from the policy instead of playing its top move",
     )
+    ap.add_argument(
+        "--mcts",
+        type=int,
+        default=0,
+        help="search with IS-MCTS and this many simulations instead of candidate rollouts (0: off)",
+    )
+    # The policy is sharp (entropy ~0.24) and values are rank scores in
+    # [0, 1], so AlphaZero's 1.25 lets the prior decide alone: the search
+    # agreed with the policy on 99% of moves, against 94% at 0.1.
+    ap.add_argument("--mcts-c", type=float, default=0.1, help="--mcts: PUCT exploration constant")
 
 
 def rollout_values(

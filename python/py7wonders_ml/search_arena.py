@@ -8,8 +8,9 @@ searches each decision with rollouts it plays itself?
 One seat per table, rotating with the table, is the searching agent; the
 other seats play ``--opponent`` greedily. Search is the trainer's ``exit``
 search: the top ``--candidates`` policy moves, each played to the end in
-``--worlds`` determinized worlds. ``--candidates 1`` turns search off and
-gives the baseline on the same deals, so compare the two runs pairwise.
+``--worlds`` determinized worlds, or with ``--mcts SIMS`` its IS-MCTS.
+``--candidates 1`` turns search off and gives the baseline on the same
+deals, so compare the runs pairwise.
 
 The deals are held out from training but are not the strength arena's, so
 the numbers are comparable to each other, not to the leaderboard.
@@ -34,6 +35,7 @@ from .trainer import (  # noqa: E402
     BRANCH_TABLES_MAX,
     acting_hand_slots,
     add_rollout_args,
+    mcts_search,
     observe_rows,
     policy_act,
     search,
@@ -120,14 +122,16 @@ def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rn
     """The searcher's move for rows ``mine``: greedy, or searched in chunks
     that fit one branch."""
     choice = policy_act(model, rows.select(torch.from_numpy(mine)), sample=False)[0].numpy()
-    if args.candidates == 1:
+    if args.candidates == 1 and not args.mcts:
         return choice
     open_rows = np.nonzero(rows.counts.numpy()[mine] > 1)[0]
-    chunk = BRANCH_TABLES_MAX // (args.candidates * args.worlds)
+    # IS-MCTS forks one world per row per simulation; rollouts fork candidates x worlds.
+    chunk = BRANCH_TABLES_MAX if args.mcts else BRANCH_TABLES_MAX // (args.candidates * args.worlds)
+    decide = mcts_search if args.mcts else search
     for start in range(0, len(open_rows), chunk):
         part = open_rows[start : start + chunk]
         picked = rows.select(torch.from_numpy(mine[part]))
-        choice[part] = search(model, venv, picked, seat_index[mine[part]], args, rng)[0]
+        choice[part] = decide(model, venv, picked, seat_index[mine[part]], args, rng)[0]
     return choice
 
 
