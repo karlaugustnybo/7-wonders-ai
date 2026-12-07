@@ -151,3 +151,57 @@ def take_threads_arg(argv: list[str]) -> list[str]:
 
     torch.set_num_threads(threads)
     return argv[:index] + argv[index + 2 :]
+
+
+class GpuMonitor:
+    """Whole-device GPU load, for the trainer's per-iteration log line.
+
+    A daemon thread samples NVML's utilisation and memory every ``interval``
+    seconds, so ``take()`` reports the mean busy share and the peak memory
+    over the whole iteration rather than the instant after the update. Those
+    are for the device, not this process, so with several runs on one GPU
+    they show what is left; ``run_peak`` is this process's own peak.
+    Construct it only when CUDA is in use; NVML comes with ``nvidia-ml-py``.
+    """
+
+    def __init__(self, interval: float = 0.5) -> None:
+        import pynvml
+
+        pynvml.nvmlInit()
+        self._nvml = pynvml
+        self._handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        self._lock = threading.Lock()
+        self._busy_sum = 0
+        self._samples = 0
+        self._used_max = 0
+        threading.Thread(target=self._sample, args=(interval,), daemon=True).start()
+
+    def _sample(self, interval: float) -> None:
+        while True:  # Runs for the life of the process, as a daemon.
+            busy = self._nvml.nvmlDeviceGetUtilizationRates(self._handle).gpu
+            used = self._nvml.nvmlDeviceGetMemoryInfo(self._handle).used
+            with self._lock:
+                self._busy_sum += busy
+                self._samples += 1
+                self._used_max = max(self._used_max, used)
+            time.sleep(interval)
+
+    def take(self) -> str:
+        """``gpu=B% gpu_mem_max=M/TGB run_peak=RGB``: since the last call,
+        the device's mean busy share and peak memory in use; and this
+        process's peak memory reserved by torch over its whole life."""
+        import torch
+
+        memory = self._nvml.nvmlDeviceGetMemoryInfo(self._handle)
+        with self._lock:
+            busy, samples, used_max = self._busy_sum, self._samples, self._used_max
+            self._busy_sum = self._samples = 0
+            self._used_max = 0
+        # An iteration shorter than one interval has no samples yet.
+        busy_text = f"{busy / samples:.0f}%" if samples else "n/a"
+        used_max = max(used_max, memory.used)
+        run_peak = torch.cuda.max_memory_reserved() / 2**30
+        return (
+            f"gpu={busy_text} gpu_mem_max={used_max / 2**30:.1f}/{memory.total / 2**30:.0f}GB"
+            f" run_peak={run_peak:.1f}GB"
+        )

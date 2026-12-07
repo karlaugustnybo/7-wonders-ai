@@ -36,7 +36,7 @@ BUILD_INPUTS = ["crates", "Cargo.toml", "Cargo.lock", "pyproject.toml", ".cargo"
 # Packages a run needs beyond the notebook's header. molab installs the header
 # only when a server starts, so a ref that needs a newer package installs it
 # here, on the running server. A no-op once present.
-RUNTIME_PACKAGES = ["wandb>=0.19"]
+RUNTIME_PACKAGES = ["wandb>=0.19", "nvidia-ml-py>=12"]  # nvidia-ml-py: GpuMonitor
 
 T = TypeVar("T")
 

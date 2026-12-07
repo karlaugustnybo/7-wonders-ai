@@ -39,7 +39,7 @@ imitation replay buffer is capped by ``--buffer-mb``.
 
 from __future__ import annotations
 
-from .resources import apply_limits, footprint_mb, take_threads_arg
+from .resources import GpuMonitor, apply_limits, footprint_mb, take_threads_arg
 
 apply_limits()
 
@@ -118,6 +118,7 @@ def main(argv: list[str] | None = None) -> None:
     tracker = start_tracking(args, param_count(model))
     budget_s = args.minutes * 60 if args.minutes else math.inf
     stale_evals = 0  # evals in a row without a new best, for --patience
+    gpu = GpuMonitor() if str(args.device).startswith("cuda") else None
     for iteration in range(1, args.iterations + 1):
         clock = Stopwatch()
         # Share of the run done, by iterations or by the clock, whichever is further.
@@ -133,7 +134,8 @@ def main(argv: list[str] | None = None) -> None:
             stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock, opponents, regulariser)
         current, peak = footprint_mb()
         line = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in stats.items())
-        print(f"[{iteration:>4}] {time.time() - t0:6.0f}s  {line}  mem={current:.0f}/{peak:.0f}MB", flush=True)
+        gpu_text = f"  {gpu.take()}" if gpu is not None else ""
+        print(f"[{iteration:>4}] {time.time() - t0:6.0f}s  {line}  mem={current:.0f}/{peak:.0f}MB{gpu_text}", flush=True)
         print(f"       seconds {clock}", flush=True)
         metrics = {**stats, **{f"seconds/{phase}": s for phase, s in clock.seconds.items()}, "memory_mb": current}
         last = iteration == args.iterations or time.time() - t0 >= budget_s
