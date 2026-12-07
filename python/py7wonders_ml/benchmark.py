@@ -9,8 +9,8 @@ Headline metric: **strength** = mean rank score x 100 over the vs-champion
 suites, where rank score = fraction of opponents beaten per game (ties
 count half). 50 means on par with the champion (``bench/champion.pt``, a
 frozen checkpoint), 100 means winning every game. Older schemas measured
-against the heuristic (1) and `tuned` (2); their entries are kept in the
-history but not compared.
+against the heuristic (1), `tuned` (2) and the first champion,
+action-ppo-v1 (3); their entries are kept in the history but not compared.
 
     PYTHONPATH=python uv run python -m py7wonders_ml.benchmark strength --agent tuned
     PYTHONPATH=python uv run python -m py7wonders_ml.benchmark strength \\
@@ -51,8 +51,9 @@ REPO = Path(__file__).resolve().parents[2]
 HISTORY = REPO / "bench" / "strength-history.jsonl"
 # Bump when the suites change: entries are only compared within one schema.
 # Schema 2 replaced the heuristic with `tuned` as the headline opponent;
-# schema 3 replaced `tuned` with the champion checkpoint.
-SCHEMA = 3
+# schema 3 replaced `tuned` with the champion checkpoint; schema 4 froze
+# big-ppo-shaping as the champion (the old one is bench/champion-ppo-v1.pt).
+SCHEMA = 4
 # Rules the engine plays. Results under other rules are not comparable, so the
 # leaderboard and `compare` only read entries logged under this one. Bump it
 # whenever card, Wonder or scoring data changes. "2e.1": the audited Second
@@ -64,11 +65,11 @@ DEAL_BASE = 900_000_000
 # Agents implemented in Rust (`agents::make_agent`), played via
 # `builtin_action_index`.
 BUILTINS = ("random", "greedy", "heuristic", "tuned", "rollout", "rollout-points")
-# The headline opponent: action-ppo-v1, frozen. It is a file, never retrained in
+# The headline opponent: big-ppo-shaping, frozen. It is a file, never retrained in
 # place; replacing it means bumping SCHEMA and re-logging the baselines.
 CHAMPION = f"ckpt:{REPO / 'bench' / 'champion.pt'}"
 # The strongest network when the field suite was added (soup-w2, 75.9 against
-# the champion), frozen like the champion. Beating the champion stopped
+# the first champion), frozen like the champion. Beating the champion stopped
 # separating good candidates; the field suite measures against this instead.
 RIVAL = f"ckpt:{REPO / 'bench' / 'rival.pt'}"
 # Mixed tables: "mix:A|B|..." seats a different opponent at each seat after the
