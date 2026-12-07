@@ -442,6 +442,29 @@ def test_vec_env_branch_determinizes_and_freezes():
     done, _, _ = branch.step(np.full(9, -1, np.int32).tobytes())
     assert not np.frombuffer(done, np.uint8).any()
 
+    # A retired copy has no moves and stands still; the others play on.
+    branch = venv.branch([0, 1], [0, 0], [1, 2])
+    branch.observe()
+    branch.retire([1])
+    points = np.frombuffer(branch.points(), np.float32).copy()
+    finished = 0
+    for _ in range(64):
+        counts = np.frombuffer(branch.observe()[0], np.int32)
+        if (counts == 0).all():
+            break
+        assert (counts[3:] == 0).all()
+        done, _, _ = branch.step(np.where(counts > 0, 0, -1).astype(np.int32).tobytes())
+        finished += np.frombuffer(done, np.uint8)
+    assert finished.tolist() == [1, 0], "the live copy finishes, the retired one never reports done"
+    after = np.frombuffer(branch.points(), np.float32)
+    assert (after[3:] == points[3:]).all() and (after[:3] != points[:3]).any()
+    for bad_retire in ((venv, [0]), (branch, [2])):
+        try:
+            bad_retire[0].retire(bad_retire[1])
+            raise AssertionError(f"retire{bad_retire[1]} must be rejected")
+        except ValueError:
+            pass
+
     for bad in (([0, 1], [0], [1, 2]), ([2], [0], [1]), ([0], [3], [1])):
         try:
             venv.branch(*bad)

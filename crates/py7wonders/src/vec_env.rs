@@ -102,6 +102,8 @@ pub struct PyVecEnv {
     archive_rng: RngState,
     /// Append `encode_pass_gain_v3` to every action's features.
     pass_gain: bool,
+    /// Per table: retired by `retire` (branch copies only); it sits out.
+    retired: Vec<bool>,
 }
 
 #[pymethods]
@@ -151,6 +153,7 @@ impl PyVecEnv {
             archive_next: 0,
             archive_rng: RngState::from_seed(seed ^ 0x9E37_79B9_7F4A_7C15),
             pass_gain,
+            retired: vec![false; num_envs],
         };
         for _ in 0..num_envs {
             let (state, deal_seed) = venv.deal()?;
@@ -215,6 +218,7 @@ impl PyVecEnv {
         let legal = &mut self.legal;
         let canonical = self.canonical;
         let pass_gain = self.pass_gain;
+        let retired = &self.retired;
         let width = action_width(pass_gain);
         let (counts, obs, features, ids) = py.detach(move || {
             // Each seat is scored and encoded once per table, then shared by
@@ -224,6 +228,10 @@ impl PyVecEnv {
                 .flat_map(|state| (0..players).map(|p| final_score(state, p as PlayerId)))
                 .collect();
             for (row, actions) in legal.iter_mut().enumerate() {
+                if retired[row / players] {
+                    actions.clear();
+                    continue;
+                }
                 let (state, seat) = (&envs[row / players], (row % players) as PlayerId);
                 legal_actions_into(state, seat, actions);
                 if canonical {
@@ -391,8 +399,32 @@ impl PyVecEnv {
             archive_next: 0,
             archive_rng: RngState::from_seed(0),
             pass_gain: self.pass_gain,
+            retired: vec![false; count],
             envs,
         })
+    }
+
+    /// Stop branch copies `tables` for good, as if their games had ended:
+    /// from the next `observe` on they have no legal actions, sit out every
+    /// `step` and never report `done`. A search calls it once a copy has
+    /// told it what it needs, so the copy costs nothing more.
+    fn retire(&mut self, tables: Vec<usize>) -> PyResult<()> {
+        if self.redeal {
+            return Err(PyValueError::new_err("retire takes branch copies only"));
+        }
+        for &table in &tables {
+            if table >= self.envs.len() {
+                return Err(PyValueError::new_err(format!(
+                    "no table {table} in {} tables",
+                    self.envs.len()
+                )));
+            }
+        }
+        for table in tables {
+            self.retired[table] = true;
+        }
+        self.observed = false;
+        Ok(())
     }
 
     /// Built-in `agent`'s choice per (table, seat) for the last `observe`, as
@@ -461,10 +493,11 @@ impl PyVecEnv {
         let mut scores = vec![0.0f32; num_envs * players];
         let envs = &mut self.envs;
         let legal = &self.legal;
+        let retired = &self.retired;
         let advanced: Result<(), String> = py.detach(|| {
             for (e, state) in envs.iter_mut().enumerate() {
-                // Only branch copies stay finished; they sit out.
-                if matches!(state.phase, GamePhase::GameOver) {
+                // Only branch copies stay finished or retire; they sit out.
+                if retired[e] || matches!(state.phase, GamePhase::GameOver) {
                     continue;
                 }
                 let joint: Vec<PlayerAction> = (0..players)

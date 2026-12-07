@@ -1349,6 +1349,7 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
         node = np.arange(n)  # each row's node; -1 once it left the tree
         trail: list[list[int]] = [[] for _ in range(n)]
         result = np.full(n, np.nan)
+        retired = np.zeros(n, bool)
         for t in range(ROLLOUT_STEPS_MAX):
             if not np.isnan(result).any():
                 break
@@ -1379,6 +1380,9 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
             done, rank_score, _ = step(branch, full)
             finished = done & np.isnan(result)
             result[finished] = rank_score[finished, seats[finished]]
+            # Rows whose leaf was scored this step stop costing anything.
+            branch.retire(np.nonzero(~np.isnan(result) & ~retired)[0].tolist())
+            retired = ~np.isnan(result)
         assert not np.isnan(result).any(), f"simulations did not finish in {ROLLOUT_STEPS_MAX} steps"
         for i in range(n):
             tree.backup(trail[i], float(result[i]))
