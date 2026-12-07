@@ -624,6 +624,8 @@ def flat_forward(model, rows: Rows) -> tuple[torch.Tensor, torch.Tensor] | None:
     device = device_of(model)
     counts = rows.counts.to(device)
     assert torch.equal(rows.offsets, torch.cumsum(rows.counts, 0) - rows.counts), "flat_forward needs back-to-back rows"
+    if len(rows) == 0:  # e.g. every searching seat sits this step out
+        return torch.zeros(0, device=device), torch.zeros(0, device=device)
     logits, values = [], []
     for start, stop in contiguous_chunks(rows.counts, INFERENCE_SLOTS):
         first, last = int(rows.offsets[start]), int(rows.offsets[stop - 1] + rows.counts[stop - 1])
@@ -1335,7 +1337,9 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
     (priors from the policy in that world, keyed by ``action_keys`` so
     worlds share statistics), the other seats sample from the policy, and
     the first decision outside the tree is expanded and scored by the value
-    head, or the game's result if it ends first. A simulation thus costs a
+    head, or the game's result if it ends first. ``--mcts-opponents tuned``
+    plays the other seats with the built-in agent instead, so only the
+    searching seat is scored by the network. A simulation thus costs a
     couple of table steps instead of a rollout's ~18.
 
     Returns per row: the most visited move, its mean value minus the policy
@@ -1350,6 +1354,11 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
     counts = rows.counts.numpy()
     tree = MctsTree(value)
     hand_slots = acting_hand_slots(model)
+    # With a built-in opponent model only the searching seats need the network.
+    searcher_mask = None
+    if args.mcts_opponents != "network":
+        searcher_mask = np.zeros(n * players, bool)
+        searcher_mask[np.arange(n) * players + seats] = True
     for _ in range(args.mcts):
         world_base = int(rng.integers(2**62))
         branch = venv.branch(tables.tolist(), seats.tolist(), (world_base + np.arange(n)).tolist())
@@ -1360,7 +1369,7 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
         for t in range(ROLLOUT_STEPS_MAX):
             if not np.isnan(result).any():
                 break
-            step_rows, step_index = observe_rows(branch, None, half=False, hand_slots=hand_slots)
+            step_rows, step_index = observe_rows(branch, searcher_mask, half=False, hand_slots=hand_slots)
             step_logits, step_value = root_heads(model, step_rows)
             choices = sample_segments(step_logits, step_rows, rng)
             row_of_seat = np.full(n * players, -1)
@@ -1382,7 +1391,10 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
                 for i, edge in zip(descend.tolist(), edges.tolist(), strict=True):
                     trail[i].append(edge)
                     node[i] = tree.child.get(edge, -1)
-            full = np.full(n * players, -1, np.int32)
+            if searcher_mask is None:
+                full = np.full(n * players, -1, np.int32)
+            else:
+                full = np.frombuffer(branch.agent_choices(args.mcts_opponents), np.int32).copy()
             full[step_index] = choices
             done, rank_score, _ = step(branch, full)
             finished = done & np.isnan(result)
@@ -1421,6 +1433,8 @@ def puct_choices(tree: MctsTree, nodes: np.ndarray, rows: Rows, index: np.ndarra
 
 def sample_segments(logits: np.ndarray, rows: Rows, rng) -> np.ndarray:
     """One move per row sampled from the softmax of its logits (Gumbel-max)."""
+    if len(rows) == 0:
+        return np.zeros(0, np.int32)
     counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
     slots = np.arange(int(counts.max()))
     legal = slots[None, :] < counts[:, None]
@@ -1509,6 +1523,12 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
     # [0, 1], so AlphaZero's 1.25 lets the prior decide alone: the search
     # agreed with the policy on 99% of moves, against 94% at 0.1.
     ap.add_argument("--mcts-c", type=float, default=0.1, help="--mcts: PUCT exploration constant")
+    ap.add_argument(
+        "--mcts-opponents",
+        choices=["network", "tuned", "heuristic"],
+        default="network",
+        help="--mcts: who plays the other seats in simulations: the policy, sampled, or a built-in agent (much cheaper)",
+    )
 
 
 def rollout_values(
