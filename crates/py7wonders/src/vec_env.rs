@@ -235,19 +235,19 @@ impl PyVecEnv {
         let width = action_width(pass_gain);
         // Tables are independent, so both passes split them into one
         // contiguous range per thread, each writing its own output slices.
-        let tables_per_thread = envs.len().div_ceil(self.threads);
+        let tables_per_thread = tables_per_thread(envs.len(), self.threads);
         let (counts, obs, features, ids) = py.detach(move || {
             let mut scores = vec![0i16; envs.len() * players];
-            std::thread::scope(|scope| {
-                let chunks = envs
-                    .chunks(tables_per_thread)
-                    .zip(retired.chunks(tables_per_thread))
-                    .zip(legal.chunks_mut(tables_per_thread * players))
-                    .zip(scores.chunks_mut(tables_per_thread * players));
-                for (((envs, retired), legal), scores) in chunks {
-                    scope.spawn(move || observe_legal(envs, retired, legal, scores, canonical));
-                }
-            });
+            let jobs: Vec<_> = envs
+                .chunks(tables_per_thread)
+                .zip(retired.chunks(tables_per_thread))
+                .zip(legal.chunks_mut(tables_per_thread * players))
+                .zip(scores.chunks_mut(tables_per_thread * players))
+                .map(|(((envs, retired), legal), scores)| {
+                    move || observe_legal(envs, retired, legal, scores, canonical)
+                })
+                .collect();
+            run_jobs(jobs);
             let counts: Vec<i32> = legal.iter().map(|a| a.len() as i32).collect();
             let selected: Vec<usize> = (0..rows)
                 .filter(|&row| !legal[row].is_empty() && encode.is_none_or(|m| m[row] != 0))
@@ -258,7 +258,8 @@ impl PyVecEnv {
             let mut ids = vec![0i32; actions_total];
             let legal = &*legal;
             let scores = &scores;
-            std::thread::scope(|scope| {
+            {
+                let mut jobs = Vec::new();
                 let (mut obs, mut features, mut ids) =
                     (&mut obs[..], &mut features[..], &mut ids[..]);
                 let mut rest = &selected[..];
@@ -281,12 +282,11 @@ impl PyVecEnv {
                         players,
                         pass_gain,
                     };
-                    scope.spawn(move || {
-                        encoding.encode(chunk, chunk_obs, chunk_features, chunk_ids)
-                    });
+                    jobs.push(move || encoding.encode(chunk, chunk_obs, chunk_features, chunk_ids));
                 }
                 debug_assert!(obs.is_empty() && features.is_empty() && ids.is_empty());
-            });
+                run_jobs(jobs);
+            }
             (counts, obs, features, ids)
         });
         self.observed = true;
@@ -451,16 +451,17 @@ impl PyVecEnv {
         // The heuristic agents are deterministic, so each thread can hold
         // its own and the choices match a serial pass.
         let mut choices = vec![-1i32; self.legal.len()];
-        let rows_per_thread = self.envs.len().div_ceil(self.threads).max(1) * players;
+        let rows_per_thread = tables_per_thread(self.envs.len(), self.threads) * players;
         let (envs, legal) = (&self.envs, &self.legal);
         py.detach(|| {
-            std::thread::scope(|scope| {
-                let chunks = legal
-                    .chunks(rows_per_thread)
-                    .zip(choices.chunks_mut(rows_per_thread));
-                for (chunk, (legal, choices)) in chunks.enumerate() {
+            let chunks = legal
+                .chunks(rows_per_thread)
+                .zip(choices.chunks_mut(rows_per_thread));
+            let jobs: Vec<_> = chunks
+                .enumerate()
+                .map(|(chunk, (legal, choices))| {
                     let first = chunk * rows_per_thread;
-                    scope.spawn(move || {
+                    move || {
                         let mut agent = agents::make_agent(agent, 0);
                         for (offset, (actions, choice)) in legal.iter().zip(choices).enumerate() {
                             if actions.is_empty() {
@@ -472,9 +473,10 @@ impl PyVecEnv {
                             let index = actions.iter().position(|a| *a == chosen);
                             *choice = index.expect("agent chose a legal action") as i32;
                         }
-                    });
-                }
-            });
+                    }
+                })
+                .collect();
+            run_jobs(jobs);
         });
         Ok(i32_bytes(py, &choices))
     }
@@ -517,32 +519,28 @@ impl PyVecEnv {
         let retired = &self.retired;
         let choices = &choices;
         // Tables advance independently: one contiguous range per thread.
-        let tables_per_thread = num_envs.div_ceil(self.threads).max(1);
+        let tables_per_thread = tables_per_thread(num_envs, self.threads);
         let envs = &mut self.envs;
         let advanced: Result<(), String> = py.detach(|| {
-            std::thread::scope(|scope| {
-                let chunks = envs
-                    .chunks_mut(tables_per_thread)
-                    .zip(done.chunks_mut(tables_per_thread))
-                    .zip(rank_score.chunks_mut(tables_per_thread * players))
-                    .zip(scores.chunks_mut(tables_per_thread * players))
-                    .enumerate();
-                let handles: Vec<_> = chunks
-                    .map(|(chunk, (((envs, done), rank_score), scores))| {
-                        let first = chunk * tables_per_thread;
-                        let tables = TableStep {
-                            legal,
-                            retired,
-                            choices,
-                            players,
-                        };
-                        scope.spawn(move || tables.advance(first, envs, done, rank_score, scores))
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .try_for_each(|h| h.join().expect("a step thread panicked"))
-            })
+            let chunks = envs
+                .chunks_mut(tables_per_thread)
+                .zip(done.chunks_mut(tables_per_thread))
+                .zip(rank_score.chunks_mut(tables_per_thread * players))
+                .zip(scores.chunks_mut(tables_per_thread * players))
+                .enumerate();
+            let jobs: Vec<_> = chunks
+                .map(|(chunk, (((envs, done), rank_score), scores))| {
+                    let first = chunk * tables_per_thread;
+                    let tables = TableStep {
+                        legal,
+                        retired,
+                        choices,
+                        players,
+                    };
+                    move || tables.advance(first, envs, done, rank_score, scores)
+                })
+                .collect();
+            run_jobs(jobs).into_iter().collect()
         });
         advanced.map_err(PyRuntimeError::new_err)?;
         if self.restart_share > 0.0 {
@@ -668,6 +666,30 @@ fn observe_legal(
             }
         }
     }
+}
+
+/// Fewest tables worth a thread of their own: spawning one costs about as
+/// much as observing this many tables.
+const TABLES_PER_THREAD_MIN: usize = 32;
+
+/// Tables in each thread's contiguous range, so at most `threads` ranges.
+fn tables_per_thread(tables: usize, threads: usize) -> usize {
+    tables.div_ceil(threads).max(TABLES_PER_THREAD_MIN)
+}
+
+/// Run each job, on scoped threads when there are several, and return their
+/// results in order. A single job runs inline.
+fn run_jobs<R: Send>(jobs: Vec<impl FnOnce() -> R + Send>) -> Vec<R> {
+    if jobs.len() <= 1 {
+        return jobs.into_iter().map(|job| job()).collect();
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("a VecEnv worker thread panicked"))
+            .collect()
+    })
 }
 
 /// What `step` reads; `advance` applies one range of tables.
