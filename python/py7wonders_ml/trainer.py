@@ -89,6 +89,9 @@ def main(argv: list[str] | None = None) -> None:
         rest[rest.index("--out") + 1] = str(out / "arena")
         search_arena.main(rest)
         return
+    if argv[:1] == ["chain"]:
+        run_chain(argv[1:])
+        return
     args = parse_args(argv)
     # TF32 matmuls: several times faster on the GPU's tensor cores, and
     # plenty precise for a policy trained with clipped, noisy gradients.
@@ -114,6 +117,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"{args.mode}: players={args.players} envs={args.num_envs} params={param_count(model):,} device={args.device}")
     tracker = start_tracking(args, param_count(model))
     budget_s = args.minutes * 60 if args.minutes else math.inf
+    stale_evals = 0  # evals in a row without a new best, for --patience
     for iteration in range(1, args.iterations + 1):
         clock = Stopwatch()
         # Share of the run done, by iterations or by the clock, whichever is further.
@@ -141,18 +145,59 @@ def main(argv: list[str] | None = None) -> None:
             note = ""
             if strength > best:
                 best = strength
+                stale_evals = 0
                 action_net.save(model, out / "best.pt", **meta)
                 note = "  (new best)"
+            else:
+                stale_evals += 1
             print(f"       quick arena strength {strength:.1f}{note} ({time.perf_counter() - eval_start:.1f} s)", flush=True)
             metrics |= {"quick_strength": strength, "quick_strength_best": best, "seconds/eval": time.perf_counter() - eval_start}
         if tracker is not None:
             tracker.log(metrics, step=iteration)
         if last:
             break
+        if args.patience and stale_evals >= args.patience:
+            print(f"plateau: {stale_evals} quick-arena evals without a new best", flush=True)
+            break
     print(f"done; best quick strength {best:.1f}; checkpoints in {out}")
     if tracker is not None:
         tracker.summary["best_quick_strength"] = best
         tracker.finish()
+
+
+CHAIN_STAGE_SEPARATOR = "--then"
+
+
+def run_chain(argv: list[str]) -> None:
+    """``chain --out OUT --minutes M FIRST... --then SECOND...``: train the
+    FIRST mode, then the SECOND from FIRST's best checkpoint, in one run.
+
+    The molab queue starts one command per entry, so a run that distils until
+    a plateau (``--patience``) and then switches to PPO is one chain. Both
+    stages write to OUT; FIRST's best is kept as ``first-best.pt`` because
+    SECOND writes its own ``best.pt``. SECOND gets ``--init`` and whatever
+    is left of the chain's ``--minutes``.
+    """
+    assert argv[:1] == ["--out"], "chain: the worker passes --out first"
+    out = Path(argv[1])
+    assert argv[2:3] == ["--minutes"], "chain: --minutes M must follow --out"
+    budget_s = float(argv[3]) * 60
+    assert budget_s > 0, "chain: --minutes must be positive"
+    rest = argv[4:]
+    assert rest.count(CHAIN_STAGE_SEPARATOR) == 1, f"chain: expected one {CHAIN_STAGE_SEPARATOR}"
+    split = rest.index(CHAIN_STAGE_SEPARATOR)
+    first, second = rest[:split], rest[split + 1 :]
+    assert first and second, "chain: both stages need a mode"
+    assert "--init" not in second, "chain: the second stage starts from the first's best"
+    assert "--minutes" not in second, "chain: the second stage gets the time that is left"
+    t0 = time.time()
+    main([first[0], "--out", str(out), *first[1:]])
+    first_best = out / "first-best.pt"
+    os.replace(out / "best.pt", first_best)
+    left_minutes = (budget_s - (time.time() - t0)) / 60
+    assert left_minutes > 1, f"chain: the first stage used the whole budget ({left_minutes:.1f} min left)"
+    print(f"chain: {second[0]} from {first_best} for {left_minutes:.0f} minutes", flush=True)
+    main([second[0], "--out", str(out), "--init", str(first_best), "--minutes", f"{left_minutes:.1f}", *second[1:]])
 
 
 def start_tracking(args, params: int):
@@ -180,6 +225,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--eval-every", type=int, default=10, help="0: evaluate only at the end")
     ap.add_argument("--minutes", type=float, default=0.0, help="stop after this much wall clock (0: no limit)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--patience",
+        type=int,
+        default=0,
+        help="stop after this many quick-arena evals in a row without a new best (0: off)",
+    )
     ap.add_argument(
         "--device",
         default="cuda" if torch.cuda.is_available() else "cpu",
