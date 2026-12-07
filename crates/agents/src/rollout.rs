@@ -3,10 +3,11 @@
 //! (winning) or own final score (points), chosen by [`Objective`].
 //!
 //! Every rollout first samples a world consistent with what the player can
-//! see: the other players' hands are reshuffled from the pool of cards the
-//! player cannot see, and the RNG that deals later ages is reseeded, so the
-//! agent never reads hidden cards. (The discard pile stays as it is; in the
-//! base game only Halikarnassos ever looks at it.) Then the candidate move is
+//! see: the hands it has not held this age are reshuffled among themselves,
+//! the hands it passed on keep their cards (it remembers them), and the RNG
+//! that deals later ages is reseeded. (Face-down cards are the one leak: the
+//! discard pile stays as it is, and a remembered hand keeps its real cards,
+//! so the agent knows which card went face down from it.) Then the candidate move is
 //! played alongside the opponents' simultaneous choices, and the rest of the
 //! game is played by the tuned heuristic in every seat.
 //!
@@ -19,7 +20,7 @@ use engine::rng::RngState;
 use engine::rules::advance;
 use engine::scoring::{final_ranks, final_score};
 use engine::state::{GamePhase, GameState};
-use engine::types::{ExpansionSet, PlayerId};
+use engine::types::{Direction, ExpansionSet, PlayerId};
 
 use crate::{Agent, HeuristicAgent};
 
@@ -216,36 +217,149 @@ fn rollout(
     beaten / others + MARGIN_TIE_BREAK * margin
 }
 
-/// Turn `world` into one sample of what `me` cannot see: the other players'
-/// hands are redealt from the cards hidden from `me`, and the RNG that deals
-/// later ages is reseeded. The same `world_seed` gives the same sample, so
-/// search can compare candidate moves in shared worlds.
+/// Turn `world` into one sample of what `me` cannot see: the hands `me` has
+/// not held this age are redealt from the cards hidden in them, and the RNG
+/// that deals later ages is reseeded. The same `world_seed` gives the same
+/// sample, so search can compare candidate moves in shared worlds.
+///
+/// A hand `me` already held keeps its real cards. `me` saw every card in it
+/// and has watched its later holders build in public; what it cannot see is
+/// which card went face down (a discard or a wonder stage). Keeping the real
+/// hand treats those as known, the same leak as leaving the discard pile
+/// as it is.
 pub fn determinize(world: &mut GameState, me: PlayerId, world_seed: u64) {
     let mut rng = RngState::from_seed(world_seed);
-    resample_hidden_hands(world, me, &mut rng);
+    resample_unseen_hands(world, me, &mut rng);
     world.rng = RngState::from_seed(rng.next_u64());
 }
 
-/// Deal the other players' hands afresh from the cards `me` cannot see,
-/// keeping every hand's size.
-fn resample_hidden_hands(world: &mut GameState, me: PlayerId, rng: &mut RngState) {
+/// Deal the hands `me` has not held afresh from the cards in them, keeping
+/// every hand's size.
+fn resample_unseen_hands(world: &mut GameState, me: PlayerId, rng: &mut RngState) {
+    let unseen: Vec<bool> = (0..world.num_players())
+        .map(|seat| seat != me as usize && !held_this_age(world, me, seat))
+        .collect();
     let mut pool = Vec::new();
-    for (p, hand) in world.hands.iter().enumerate() {
-        if p != me as usize {
-            pool.extend_from_slice(hand);
-        }
+    for (hand, _) in world.hands.iter().zip(&unseen).filter(|(_, u)| **u) {
+        pool.extend_from_slice(hand);
     }
     rng.shuffle(&mut pool);
     let mut cards = pool.into_iter();
-    for (p, hand) in world.hands.iter_mut().enumerate() {
-        if p != me as usize {
-            let size = hand.len();
-            hand.clear();
-            hand.extend(cards.by_ref().take(size));
-        }
+    for (hand, _) in world.hands.iter_mut().zip(&unseen).filter(|(_, u)| **u) {
+        let size = hand.len();
+        hand.clear();
+        hand.extend(cards.by_ref().take(size));
     }
     assert!(
         cards.next().is_none(),
         "resampled pool must refill hands exactly"
     );
+}
+
+/// Whether `me` held the hand now at `seat` earlier this age. Hands rotate
+/// once per drafting turn, starting at turn 1, so on turn `t` the hand at
+/// `seat` has passed through the `t - 1` seats behind it.
+fn held_this_age(world: &GameState, me: PlayerId, seat: usize) -> bool {
+    let GamePhase::Drafting { age, turn } = world.phase else {
+        return false;
+    };
+    let n = world.num_players();
+    let me = me as usize;
+    // Seats `seat` is downstream of `me` in this age's passing direction.
+    let distance = match age.pass_direction() {
+        Direction::Left => (seat + n - me) % n,
+        Direction::Right => (me + n - seat) % n,
+    };
+    assert!(turn >= 1, "drafting turns start at 1");
+    distance >= 1 && distance < turn as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use content::BaseContent;
+    use engine::rules::setup;
+    use engine::state::GameConfig;
+    use engine::types::Seed;
+
+    /// Play `turns` drafting turns of a 3-player game with the tuned heuristic.
+    fn after_turns(turns: usize) -> GameState {
+        let content = BaseContent::build();
+        let mut state = setup(
+            GameConfig::standard(3),
+            content.cards.clone(),
+            content.wonders.clone(),
+            Seed(7),
+        )
+        .unwrap();
+        let mut policy = HeuristicAgent::tuned();
+        let mut legal = Vec::new();
+        for _ in 0..turns {
+            let mut joint = Vec::new();
+            for p in 0..3 {
+                legal_actions_into(&state, p, &mut legal);
+                if !legal.is_empty() {
+                    let action = policy.choose(&state, p, &legal);
+                    joint.push(PlayerAction { player: p, action });
+                }
+            }
+            assert!(!advance(&mut state, &joint).unwrap());
+        }
+        state
+    }
+
+    fn sorted(hand: &[engine::types::CardId]) -> Vec<engine::types::CardId> {
+        let mut hand = hand.to_vec();
+        hand.sort_by_key(|c| c.0);
+        hand
+    }
+
+    #[test]
+    fn first_turn_reshuffles_both_other_hands() {
+        let state = after_turns(0);
+        let mut changed = false;
+        for seed in 0..32 {
+            let mut world = state.clone();
+            determinize(&mut world, 0, seed);
+            assert_eq!(world.hands[0], state.hands[0], "own hand is known");
+            let mut before = [state.hands[1].clone(), state.hands[2].clone()].concat();
+            let mut after = [world.hands[1].clone(), world.hands[2].clone()].concat();
+            before.sort_by_key(|c| c.0);
+            after.sort_by_key(|c| c.0);
+            assert_eq!(before, after, "the hidden cards stay the same multiset");
+            changed |= sorted(&world.hands[1]) != sorted(&state.hands[1]);
+        }
+        assert!(changed, "unseen hands must be resampled");
+    }
+
+    #[test]
+    fn passed_hand_keeps_its_cards() {
+        // Turn 2 of Age I passes left: seat 0's first hand is now at seat 1,
+        // and the hand at seat 2 is still unseen by seat 0.
+        let state = after_turns(1);
+        assert!(held_this_age(&state, 0, 1));
+        assert!(!held_this_age(&state, 0, 2));
+        for seed in 0..32 {
+            let mut world = state.clone();
+            determinize(&mut world, 0, seed);
+            assert_eq!(world.hands[1], state.hands[1]);
+            assert_eq!(
+                sorted(&world.hands[2]),
+                sorted(&state.hands[2]),
+                "a lone unseen hand has one deal"
+            );
+        }
+    }
+
+    #[test]
+    fn every_hand_is_known_once_all_were_held() {
+        // From turn 3 on, every 3-player hand has passed through seat 0.
+        let state = after_turns(2);
+        for seat in 1..3 {
+            assert!(held_this_age(&state, 0, seat));
+        }
+        let mut world = state.clone();
+        determinize(&mut world, 0, 1);
+        assert_eq!(world.hands, state.hands);
+    }
 }
