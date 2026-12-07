@@ -44,6 +44,7 @@ from .trainer import (  # noqa: E402
 )
 
 DEAL_BASE = 950_000_000  # above the trainer's seeds and away from the arena's
+ROUND_TABLES_MAX = 1024  # VecEnv's limit on tables
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -87,20 +88,36 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One game per table; returns the searcher's rank score and points, and
-    the mean points of its opponents, per table."""
+    the mean points of its opponents, per table.
+
+    ``VecEnv`` holds at most ``ROUND_TABLES_MAX`` tables, so larger counts
+    play in rounds. Table ``t`` always gets deal ``DEAL_BASE + t`` and seat
+    ``t % players``, so a run's first N tables match any shorter run's."""
+    rounds = [
+        play_round(args, model, opponent, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
+        for start in range(0, args.tables, ROUND_TABLES_MAX)
+    ]
+    rank, points, others = (np.concatenate(parts) for parts in zip(*rounds))
+    assert len(rank) == args.tables
+    return rank, points, others
+
+
+def play_round(
+    args, model, opponent, players: int, start: int, count: int, rng
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     canonical = action_net.plays_canonical(model)
     pass_gain = action_net.uses_pass_gain(model) or action_net.uses_pass_gain(opponent)
     venv = py7wonders.VecEnv(
-        num_envs=args.tables,
+        num_envs=count,
         players=players,
-        seed=DEAL_BASE,
+        seed=DEAL_BASE + start,
         canonical_payments=canonical,
         pass_gain=pass_gain,
         threads=observe_threads(),
     )
     tables = venv.num_envs
     searcher = np.zeros(tables * players, bool)
-    searcher[np.arange(tables) * players + np.arange(tables) % players] = True
+    searcher[np.arange(tables) * players + (start + np.arange(tables)) % players] = True
     rank = np.full(tables, np.nan)
     points = np.full(tables, np.nan)
     others = np.full(tables, np.nan)
@@ -116,7 +133,7 @@ def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarr
         choices[seat_index[mine]] = choose(args, model, venv, rows, seat_index, np.nonzero(mine)[0], rng)
         done, rank_score, scores = step(venv, choices)
         for e in np.nonzero(done & np.isnan(rank))[0]:
-            seat = e % players
+            seat = (start + e) % players
             rank[e] = rank_score[e, seat]
             points[e] = scores[e, seat]
             others[e] = (scores[e].sum() - scores[e, seat]) / (players - 1)
