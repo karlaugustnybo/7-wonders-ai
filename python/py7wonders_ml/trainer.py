@@ -591,14 +591,73 @@ def policy_act(model: ActionScoringNet, rows: Rows, sample: bool) -> tuple[torch
         # padding on the CPU and shipping the padding.
         rows = rows.to(device_of(model))
     with torch.no_grad():
+        flat = flat_forward(model, rows)
         for index in groups:
-            logits, v = model(*rows.batch(index, device_of(model)))
+            if flat is None:
+                logits, v = model(*rows.batch(index, device_of(model)))
+            else:
+                logits, v = pad_logits(rows, flat[0], index), flat[1][index.to(flat[1].device)]
             dist = torch.distributions.Categorical(logits=logits)
             a = dist.sample() if sample else logits.argmax(-1)
             choice[index] = a.cpu()
             logp[index] = dist.log_prob(a).cpu()
             value[index] = v.cpu()
     return choice, logp, value
+
+
+def flat_forward(model, rows: Rows) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """The policy's logits for every action [M], flattened like the rows'
+    actions, and the value per row [N], with ``action_net.flat_heads``: no
+    padding, so it costs what the rows hold. None for networks without that
+    path (``EntityNet``); callers then pad as before. Rows run in contiguous
+    chunks of at most ``INFERENCE_SLOTS`` actions to bound activation memory.
+    """
+    if type(model) is not ActionScoringNet:
+        return None
+    device = device_of(model)
+    counts = rows.counts.to(device)
+    assert torch.equal(rows.offsets, torch.cumsum(rows.counts, 0) - rows.counts), "flat_forward needs back-to-back rows"
+    logits, values = [], []
+    for start, stop in contiguous_chunks(rows.counts, INFERENCE_SLOTS):
+        first, last = int(rows.offsets[start]), int(rows.offsets[stop - 1] + rows.counts[stop - 1])
+        hands = rows.hands[start:stop].long().to(device)
+        chunk_logits, chunk_value = action_net.flat_heads(
+            model,
+            rows.obs[start:stop].to(device),
+            rows.action_features[first:last].float().to(device),
+            rows.action_ids[first:last].to(device),
+            counts[start:stop],
+            hands,
+        )
+        logits.append(chunk_logits)
+        values.append(chunk_value)
+    return torch.cat(logits), torch.cat(values)
+
+
+def contiguous_chunks(counts: torch.Tensor, slots_max: int) -> list[tuple[int, int]]:
+    """Split rows into contiguous runs [start, stop) of at most ``slots_max`` actions."""
+    sizes = counts.cpu().numpy()
+    assert sizes.max(initial=0) <= slots_max, "one row exceeds the slot budget"
+    ends = np.cumsum(sizes)
+    chunks = []
+    start = 0
+    while start < len(sizes):
+        base = ends[start - 1] if start > 0 else 0
+        stop = int(np.searchsorted(ends, base + slots_max, side="right"))
+        chunks.append((start, stop))
+        start = stop
+    return chunks
+
+
+def pad_logits(rows: Rows, logits: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+    """Flat logits [M] of rows ``index`` as [B, widest], padded with
+    ``MASKED_LOGIT`` like the padded forward."""
+    index = index.to(logits.device)
+    counts = rows.counts.to(logits.device)[index]
+    slots = torch.arange(int(counts.max()), device=logits.device)
+    valid = slots[None, :] < counts[:, None]
+    positions = (rows.offsets.to(logits.device)[index][:, None] + slots[None, :]).clamp(max=len(logits) - 1)
+    return logits[positions].masked_fill(~valid, action_net.MASKED_LOGIT)
 
 
 def device_of(model: torch.nn.Module) -> torch.device:
@@ -1344,10 +1403,13 @@ def mcts_root_results(roots: list[MctsNode], keys, logits, counts, offsets) -> t
 def root_heads(model, rows: Rows) -> tuple[np.ndarray, np.ndarray]:
     """The policy's logit for every action, flattened like the rows' actions
     [M], and the value head's estimate per row [N]."""
-    logits = np.zeros(len(rows.action_ids), np.float64)
-    value = np.zeros(len(rows), np.float64)
-    counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
     with torch.no_grad():
+        flat = flat_forward(model, rows)
+        if flat is not None:
+            return flat[0].double().cpu().numpy(), flat[1].double().cpu().numpy()
+        logits = np.zeros(len(rows.action_ids), np.float64)
+        value = np.zeros(len(rows), np.float64)
+        counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
         for index in width_groups(rows.counts, INFERENCE_SLOTS, None):
             row_logits, row_value, _ = model.heads(*rows.batch(index, device_of(model)))
             row_logits, row_value = row_logits.double().cpu().numpy(), row_value.double().cpu().numpy()

@@ -134,6 +134,38 @@ class ActionScoringNet(nn.Module):
         return logits.reshape(len(obs), HAND_SEATS, self.config["card_vocab"])
 
 
+def flat_heads(
+    model: ActionScoringNet, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor, counts: torch.Tensor, hands: torch.Tensor | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``heads`` for ragged rows, for acting: obs [B, D], features [M, F] and
+    card_ids [M] for every row's actions back to back, counts [B]. Returns
+    logits [M] and value [B].
+
+    The same function as ``heads``, laid out for inference. Nothing is padded,
+    so the action encoder sees M rows instead of B x widest. The scorer's
+    first layer reads cat([h, a, h * a]); it is applied as three blocks, so
+    the h block runs once per row, not once per action, and nothing is
+    concatenated. The card embedding goes through the action encoder's first
+    layer as a [vocab, H] table, gathered per action. Logits match ``heads``
+    up to float summation order.
+    """
+    h = model.state(obs, hands)
+    width = model.config["action_size"]
+    first = model.action_encoder[0][0]
+    weight_features, weight_cards = first.weight[:, :width], first.weight[:, width:]
+    card_table = model.card_embedding.weight @ weight_cards.T
+    a = torch.addmm(first.bias, features[:, :width], weight_features.T) + card_table[card_ids]
+    a = model.action_encoder[1:](model.action_encoder[0][1:](a))
+    scorer_first = model.scorer[0]
+    hidden = h.shape[1]
+    w_h, w_a, w_ha = scorer_first.weight.split(hidden, dim=1)
+    row = torch.repeat_interleave(torch.arange(len(counts), device=counts.device), counts)
+    z = torch.addmm(scorer_first.bias, a, w_a.T) + (h @ w_h.T)[row] + (h[row] * a) @ w_ha.T
+    logits = model.scorer[1:](z).squeeze(-1)
+    value = torch.sigmoid(model.value_head(_oracle_value_input(model, h, hands))).squeeze(-1)
+    return logits, value
+
+
 def add_belief_head(model) -> None:
     """Give an ``ActionScoringNet`` the belief head (fresh weights)."""
     assert isinstance(model, ActionScoringNet), "the belief head reads ActionScoringNet's state encoding"
