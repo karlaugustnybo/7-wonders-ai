@@ -13,6 +13,13 @@ Padding slots (card id 0) are masked out. ``EntityNet`` is the attention
 variant with the same inputs and outputs. Checkpoints record which one they
 hold (``architecture``) and load through ``load``.
 
+Either network can also read the other seats' hands as card ids
+(``VecEnv.hands``): ``memory`` adds the hands the viewer held this age (what
+a player remembers), ``oracle`` adds every hand to the value path only, a
+critic that sees hidden cards while training (PerfectDou's oracle critic).
+Acting never passes the oracle block, so the policy stays honest; its value
+estimate is then the plain one, so do not search with an oracle model's value.
+
 Either network can carry an auxiliary head (``aux_outputs``) that predicts
 final points of the viewer and both neighbours. It only shapes training
 (points are a denser signal than rank); acting ignores it.
@@ -31,6 +38,10 @@ import py7wonders
 ARCHITECTURE = "action-scoring"
 MASKED_LOGIT = -1e9
 AUX_OUTPUTS = 3  # final points / 50 of the viewer, its left and its right neighbour
+ACTION_FEATURES_V3 = 46  # schema v3's per-action floats
+PASS_GAIN_FEATURES = 25  # VecEnv(pass_gain=True) appends these: the card's gain to the next holder
+HAND_SEATS = 6  # other seats per hand block, as VecEnv.hands orders them
+HAND_CARDS = 7  # card slots per hand
 
 
 def _mlp(sizes: list[int]) -> nn.Sequential:
@@ -53,6 +64,9 @@ class ActionScoringNet(nn.Module):
         depth: int = 2,
         canonical_payments: bool = False,
         aux_outputs: int = 0,
+        memory: bool = False,
+        oracle: bool = False,
+        belief: bool = False,
     ):
         super().__init__()
         # ``canonical_payments``: the policy is offered one payment per play
@@ -76,34 +90,136 @@ class ActionScoringNet(nn.Module):
         self.scorer = _mlp([3 * hidden, hidden, 1])
         self.value_head = _mlp([hidden, hidden // 2, 1])
         self.aux_head = _mlp([hidden, hidden // 2, aux_outputs]) if aux_outputs else None
+        self.memory_encoder = self.oracle_encoder = None
+        add_hand_inputs(self, memory, oracle)
+        self.belief_head = None
+        if belief:
+            add_belief_head(self)
 
     def forward(
-        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor
+        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor, hands: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """obs [B, D], features [B, A, F], card_ids [B, A] (0 = padding).
+        """obs [B, D], features [B, A, F], card_ids [B, A] (0 = padding),
+        hands [B, S, HAND_CARDS] card ids (see ``add_hand_inputs``; ignored
+        by a model without hand inputs).
 
         Returns masked logits [B, A] and value [B] in (0, 1).
         """
-        logits, value, _ = self.heads(obs, features, card_ids)
+        logits, value, _ = self.heads(obs, features, card_ids, hands)
         return logits, value
 
     def heads(
-        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor
+        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor, hands: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """``forward`` plus the aux prediction [B, aux_outputs] (None without the head)."""
-        h = self.state_encoder(obs)
+        h = self.state(obs, hands)
+        # Tables may encode more action columns than this model reads (pass gain).
+        features = features[..., : self.config["action_size"]]
         a = self.action_encoder(torch.cat([features, self.card_embedding(card_ids)], dim=-1))
-        return _score(self, h, a, card_ids)
+        return _score(self, h, a, card_ids, _oracle_value_input(self, h, hands))
 
 
-def _score(model, h: torch.Tensor, a: torch.Tensor, card_ids: torch.Tensor):
-    """Shared output layer: logits from state ``h`` [B, H] and actions ``a`` [B, A, H]."""
+    def state(self, obs: torch.Tensor, hands: torch.Tensor | None = None) -> torch.Tensor:
+        """The state encoding [B, H] that the scorer and the value head read."""
+        h = self.state_encoder(obs)
+        if self.memory_encoder is not None:
+            h = h + self.memory_encoder(_pool_hands(self, hands, 0).flatten(1))
+        return h
+
+    def belief(self, obs: torch.Tensor, hands: torch.Tensor | None = None) -> torch.Tensor:
+        """Belief head: logits [B, HAND_SEATS, card_vocab] that each other
+        seat holds each card now. Training-only; acting never reads it."""
+        assert self.belief_head is not None, "this model has no belief head; see add_belief_head"
+        logits = self.belief_head(self.state(obs, hands))
+        return logits.reshape(len(obs), HAND_SEATS, self.config["card_vocab"])
+
+
+def add_belief_head(model) -> None:
+    """Give an ``ActionScoringNet`` the belief head (fresh weights)."""
+    assert isinstance(model, ActionScoringNet), "the belief head reads ActionScoringNet's state encoding"
+    if model.belief_head is None:
+        model.belief_head = nn.Linear(model.config["hidden"], HAND_SEATS * model.config["card_vocab"])
+    model.config["belief"] = True
+
+
+def _score(model, h: torch.Tensor, a: torch.Tensor, card_ids: torch.Tensor, value_h: torch.Tensor):
+    """Shared output layer: logits from state ``h`` [B, H] and actions ``a``
+    [B, A, H]; the value from ``value_h`` (``h``, plus the oracle's view)."""
     hb = h.unsqueeze(1).expand_as(a)
     logits = model.scorer(torch.cat([hb, a, hb * a], dim=-1)).squeeze(-1)
     logits = logits.masked_fill(card_ids == 0, MASKED_LOGIT)
-    value = torch.sigmoid(model.value_head(h)).squeeze(-1)
+    value = torch.sigmoid(model.value_head(value_h)).squeeze(-1)
     aux = model.aux_head(h) if model.aux_head is not None else None
     return logits, value, aux
+
+
+def _pool_hands(model, hands: torch.Tensor | None, block: int) -> torch.Tensor:
+    """Hand block ``block`` (0: remembered, 1: oracle) of ``hands`` as one
+    summed card embedding per seat: [B, HAND_SEATS, card_dim]."""
+    assert hands is not None, "this model reads hands; pass VecEnv.hands"
+    assert hands.shape[1] >= (block + 1) * HAND_SEATS, "hands lacks the requested block"
+    ids = hands[:, block * HAND_SEATS : (block + 1) * HAND_SEATS]
+    return model.card_embedding(ids).sum(2)
+
+
+def _oracle_value_input(model, h: torch.Tensor, hands: torch.Tensor | None) -> torch.Tensor:
+    """``h`` plus the oracle's view of every hand when this model has one and
+    ``hands`` carries the oracle block (training); else ``h`` (acting)."""
+    if model.oracle_encoder is None or hands is None or hands.shape[1] < 2 * HAND_SEATS:
+        return h
+    return h + model.oracle_encoder(_pool_hands(model, hands, 1).flatten(1))
+
+
+def hand_slots(model) -> int:
+    """Hand rows ``model`` reads per decision: 0, HAND_SEATS (memory) or
+    2 * HAND_SEATS (an oracle critic or a belief head, while training)."""
+    if model.config.get("oracle") or model.config.get("belief"):
+        return 2 * HAND_SEATS
+    return HAND_SEATS if model.config.get("memory") else 0
+
+
+def add_hand_inputs(model, memory: bool, oracle: bool) -> None:
+    """Give ``model`` the hand inputs it lacks. New layers start at zero, so
+    a trained checkpoint plays exactly as before until they learn."""
+    hidden, card_dim = model.config["hidden"], model.config["card_dim"]
+    # The entity network adds a seat's hand to that seat's token.
+    width = card_dim if isinstance(model, EntityNet) else HAND_SEATS * card_dim
+    if memory and model.memory_encoder is None:
+        model.memory_encoder = _zero_linear(width, hidden)
+    if oracle and model.oracle_encoder is None:
+        model.oracle_encoder = _zero_linear(HAND_SEATS * card_dim, hidden)
+    model.config["memory"] = model.memory_encoder is not None
+    model.config["oracle"] = model.oracle_encoder is not None
+
+
+def uses_pass_gain(model) -> bool:
+    """Whether ``model`` reads the pass-gain action columns."""
+    return model.config["action_size"] == ACTION_FEATURES_V3 + PASS_GAIN_FEATURES
+
+
+def add_pass_gain(model) -> None:
+    """Widen ``model``'s action input by the pass-gain columns, which sit
+    between the v3 features and the card embedding. The new weights start at
+    zero, so a trained checkpoint plays exactly as before until they learn."""
+    if uses_pass_gain(model):
+        return
+    assert model.config["action_size"] == ACTION_FEATURES_V3, "unexpected action width"
+    old = model.action_encoder[0][0]
+    grown = nn.Linear(old.in_features + PASS_GAIN_FEATURES, old.out_features)
+    with torch.no_grad():
+        grown.weight.zero_()
+        grown.weight[:, :ACTION_FEATURES_V3] = old.weight[:, :ACTION_FEATURES_V3]
+        grown.weight[:, ACTION_FEATURES_V3 + PASS_GAIN_FEATURES :] = old.weight[:, ACTION_FEATURES_V3:]
+        grown.bias.copy_(old.bias)
+    model.action_encoder[0][0] = grown
+    model.config["action_size"] = ACTION_FEATURES_V3 + PASS_GAIN_FEATURES
+
+
+def _zero_linear(a: int, b: int) -> nn.Linear:
+    layer = nn.Linear(a, b)
+    nn.init.zeros_(layer.weight)
+    nn.init.zeros_(layer.bias)
+    return layer
 
 
 class EntityNet(nn.Module):
@@ -134,6 +250,8 @@ class EntityNet(nn.Module):
         canonical_payments: bool = False,
         aux_outputs: int = 0,
         attention_heads: int = 4,
+        memory: bool = False,
+        oracle: bool = False,
     ):
         super().__init__()
         self.config = {
@@ -166,33 +284,39 @@ class EntityNet(nn.Module):
         self.scorer = _mlp([3 * hidden, hidden, 1])
         self.value_head = _mlp([hidden, hidden // 2, 1])
         self.aux_head = _mlp([hidden, hidden // 2, aux_outputs]) if aux_outputs else None
+        self.memory_encoder = self.oracle_encoder = None
+        add_hand_inputs(self, memory, oracle)
 
     def forward(
-        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor
+        self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor, hands: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        logits, value, _ = self.heads(obs, features, card_ids)
+        logits, value, _ = self.heads(obs, features, card_ids, hands)
         return logits, value
 
-    def heads(self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor):
+    def heads(self, obs: torch.Tensor, features: torch.Tensor, card_ids: torch.Tensor, hands: torch.Tensor | None = None):
         b = obs.shape[0]
         g, s = self.global_size, self.seat_size
         seats = obs[:, g : g + self.seats * s].reshape(b, self.seats, s)
         hand = obs[:, g + self.seats * s :]
+        seat_tokens = self.seat_token(seats) + self.seat_position
+        if self.memory_encoder is not None:
+            # Seat 0 is the viewer; hands cover the other seats in the same order.
+            remembered = self.memory_encoder(_pool_hands(self, hands, 0))
+            seat_tokens = seat_tokens + torch.cat([torch.zeros_like(remembered[:, :1]), remembered], dim=1)
         tokens = torch.cat(
-            [
-                self.global_token(torch.cat([obs[:, :g], hand], dim=-1)).unsqueeze(1),
-                self.seat_token(seats) + self.seat_position,
-            ],
+            [self.global_token(torch.cat([obs[:, :g], hand], dim=-1)).unsqueeze(1), seat_tokens],
             dim=1,
         )
         # Seat feature 0 is "present"; the global token is always kept.
         absent = torch.cat([torch.zeros(b, 1, dtype=torch.bool, device=obs.device), seats[..., 0] == 0], dim=1)
         table = self.norm(self.table(tokens, src_key_padding_mask=absent))
+        # Tables may encode more action columns than this model reads (pass gain).
+        features = features[..., : self.config["action_size"]]
         a = self.action_encoder(torch.cat([features, self.card_embedding(card_ids)], dim=-1))
         a = self.norm(
             self.actions(a, table, tgt_key_padding_mask=card_ids == 0, memory_key_padding_mask=absent)
         )
-        return _score(self, table[:, 0], a, card_ids)
+        return _score(self, table[:, 0], a, card_ids, _oracle_value_input(self, table[:, 0], hands))
 
 
 ARCHITECTURES = {ARCHITECTURE: ActionScoringNet, EntityNet.ARCHITECTURE: EntityNet}
@@ -267,12 +391,12 @@ class ActionScoringAgent:
 
     def __init__(self, model):
         self.model = model.eval()
-        self.action_size = py7wonders.SevenWondersEnv.action_size_v3()
+        self.action_size = model.config["action_size"]
 
     def act(self, env: py7wonders.SevenWondersEnv, player: int) -> int:
         """Index into the full ``env.legal_actions(player)``."""
         canonical = plays_canonical(self.model)
-        features, ids = env.action_features_v3(player, canonical=canonical)
+        features, ids = env.action_features_v3(player, canonical=canonical, pass_gain=uses_pass_gain(self.model))
         choice = 0 if len(ids) <= 1 else self._argmax(env, player, features, ids)
         if not canonical:
             return choice
@@ -282,8 +406,12 @@ class ActionScoringAgent:
         obs = torch.tensor(env.observation_tensor_v3(player)).unsqueeze(0)
         feats = torch.tensor(np.asarray(features, np.float32).reshape(1, len(ids), self.action_size))
         card_ids = torch.tensor(np.asarray(ids, np.int64)).unsqueeze(0)
+        hands = None
+        if hand_slots(self.model):
+            # Acting reads only what the seat remembers, never the oracle block.
+            hands = torch.tensor(env.hands_v3(player), dtype=torch.int64).reshape(1, HAND_SEATS, HAND_CARDS)
         with torch.no_grad():
-            logits, _ = self.model(obs, feats, card_ids)
+            logits, _ = self.model(obs, feats, card_ids, hands)
         return int(logits[0].argmax())
 
 

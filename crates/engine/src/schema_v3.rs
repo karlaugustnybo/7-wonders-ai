@@ -35,7 +35,7 @@ use crate::actions::Action;
 use crate::apply::{count_category, points_per_value, target_seats};
 use crate::effects::Effect;
 use crate::payment::{FreeReason, PaymentPlan};
-use crate::state::GameState;
+use crate::state::{GamePhase, GameState};
 use crate::types::{Age, CardColor, Direction, PlayerId, ResourceCategory};
 
 pub const OBSERVATION_SCHEMA_V3: &str = "observation_schema_v3";
@@ -48,7 +48,14 @@ pub const HAND_FEATURES_V3: usize = 8;
 pub const OBSERVATION_SIZE_V3: usize =
     GLOBAL_FEATURES_V3 + SEATS_V3 * SEAT_FEATURES_V3 + HAND_FEATURES_V3;
 
+/// Other seats in `hands_v3`, in `seat_order_v3` order without the viewer.
+pub const HAND_SEATS_V3: usize = SEATS_V3 - 1;
+/// Card slots per hand in `hands_v3`; a base-game hand starts with 7.
+pub const HAND_CARDS_V3: usize = 7;
+
 const GAIN_FEATURES_V3: usize = 25;
+/// Optional per-action block from `encode_pass_gain_v3`.
+pub const PASS_GAIN_FEATURES_V3: usize = GAIN_FEATURES_V3;
 pub const ACTION_FEATURES_V3: usize = 4 + 8 + 1 + 1 + 1 + GAIN_FEATURES_V3 + 6;
 
 const COLORS: [CardColor; 8] = [
@@ -246,6 +253,26 @@ pub fn encode_action_v3(state: &GameState, player: PlayerId, action: &Action, ou
     debug_assert!(w.at <= ACTION_FEATURES_V3);
 }
 
+/// What the action's card would give the seat this hand passes to next, as
+/// the same gain summary `encode_action_v3` gives the player: the card every
+/// action takes out of the hand is the one that neighbour no longer gets.
+/// `out` has `PASS_GAIN_FEATURES_V3` floats; all zero for an action without
+/// a card.
+pub fn encode_pass_gain_v3(state: &GameState, player: PlayerId, action: &Action, out: &mut [f32]) {
+    assert_eq!(out.len(), PASS_GAIN_FEATURES_V3);
+    out.fill(0.0);
+    let Some(card) = action.card() else {
+        return;
+    };
+    let next = match state.age.pass_direction() {
+        Direction::Left => state.left(player),
+        Direction::Right => state.right(player),
+    };
+    let mut w = Writer { out, at: 0 };
+    encode_gain(&mut w, state, next, &state.card_def(card).effects);
+    debug_assert_eq!(w.at, PASS_GAIN_FEATURES_V3);
+}
+
 /// Write the `GAIN_FEATURES_V3` summary of `effects` as gained by `player` now.
 fn encode_gain(w: &mut Writer, state: &GameState, player: PlayerId, effects: &[Effect]) {
     let start = w.at;
@@ -377,6 +404,50 @@ pub fn action_tensors_v3(
     }
     let ids = actions.iter().map(action_card_id_v3).collect();
     (features, ids)
+}
+
+/// Whether `viewer` held the hand now at `seat` earlier this age, and so
+/// knows its cards. Hands rotate once per drafting turn, starting at turn
+/// 1, so on turn `t` the hand at `seat` has passed through the `t - 1`
+/// seats behind it.
+pub fn hand_known_v3(state: &GameState, viewer: PlayerId, seat: usize) -> bool {
+    let GamePhase::Drafting { age, turn } = state.phase else {
+        return false;
+    };
+    let n = state.num_players();
+    let viewer = viewer as usize;
+    // How far `seat` sits downstream of `viewer` in this age's passing direction.
+    let distance = match age.pass_direction() {
+        Direction::Left => (seat + n - viewer) % n,
+        Direction::Right => (viewer + n - seat) % n,
+    };
+    assert!(turn >= 1, "drafting turns start at 1");
+    distance >= 1 && distance < turn as usize
+}
+
+/// The other seats' hands as card ids + 1 (0 = empty slot), one row of
+/// `HAND_CARDS_V3` per seat in `seat_order_v3` order without the viewer
+/// (left, right, left², …): `HAND_SEATS_V3 * HAND_CARDS_V3` ids in `out`.
+///
+/// Without `oracle` only hands the viewer held this age are written, which
+/// is exactly what a player remembers; the rest stay 0. With `oracle` every
+/// hand is written. That is hidden information, for a critic that trains
+/// on it and is never used to act.
+pub fn encode_hands_v3(state: &GameState, viewer: PlayerId, oracle: bool, out: &mut [i32]) {
+    assert_eq!(out.len(), HAND_SEATS_V3 * HAND_CARDS_V3);
+    out.fill(0);
+    let (order, count) = seat_order_v3(state, viewer);
+    for (slot, &seat) in order[1..count].iter().enumerate() {
+        if !oracle && !hand_known_v3(state, viewer, seat as usize) {
+            continue;
+        }
+        let hand = &state.hands[seat as usize];
+        assert!(hand.len() <= HAND_CARDS_V3, "a hand outgrew HAND_CARDS_V3");
+        let row = &mut out[slot * HAND_CARDS_V3..(slot + 1) * HAND_CARDS_V3];
+        for (id, card) in row.iter_mut().zip(hand) {
+            *id = card.0 as i32 + 1;
+        }
+    }
 }
 
 /// Convenience wrapper returning a fresh observation vector.

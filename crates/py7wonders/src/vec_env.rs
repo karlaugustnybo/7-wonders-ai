@@ -22,6 +22,11 @@
 //! once (seeds `seed, seed + 1, …` in the order tables finish after the first
 //! `num_envs`), so callers never call `reset`.
 //!
+//! With `restart_share > 0` (Go-Exploit, Trudeau & Bowling 2023), a finished
+//! table instead resumes, that share of the time, from a mid-game position
+//! archived from this env's own games, so later decisions are seen more often
+//! than a game's single pass gives them.
+//!
 //! `branch` forks determinized copies of chosen tables for search: each copy
 //! sees one seat's view with the hidden cards resampled, and copies are never
 //! re-dealt, so a finished copy sits out until the caller drops the branch.
@@ -31,10 +36,12 @@ use std::sync::Arc;
 use content::BaseContent;
 use engine::actions::{Action, PlayerAction, canonical_payments, legal_actions_into};
 use engine::cards::CardRegistry;
+use engine::rng::RngState;
 use engine::rules::{advance, setup};
 use engine::schema_v3::{
-    ACTION_FEATURES_V3, OBSERVATION_SIZE_V3, action_card_id_v3, card_vocab_size_v3,
-    encode_action_v3, encode_observation_v3,
+    ACTION_FEATURES_V3, HAND_CARDS_V3, HAND_SEATS_V3, OBSERVATION_SIZE_V3, PASS_GAIN_FEATURES_V3,
+    action_card_id_v3, card_vocab_size_v3, encode_action_v3, encode_hands_v3,
+    encode_observation_v3, encode_pass_gain_v3,
 };
 use engine::scoring::{final_ranks, final_score};
 use engine::state::{GameConfig, GamePhase, GameState};
@@ -53,6 +60,11 @@ const NUM_ENVS_MAX: usize = 1024;
 /// per decision; with canonical payments (~10 actions per seat) 8192 copies
 /// stay near the training tables' worst case.
 const BRANCH_TABLES_MAX: usize = 8192;
+
+/// Positions kept for `restart_share`; the oldest is overwritten once full.
+const ARCHIVE_MAX: usize = 4096;
+/// Chance that one table's position after one step enters the archive.
+const ARCHIVE_SHARE: f64 = 0.05;
 
 /// `observe`'s result: counts, obs, features and card ids as raw bytes.
 type Observation<'py> = (
@@ -79,19 +91,35 @@ pub struct PyVecEnv {
     canonical: bool,
     /// Deal a new game when a table finishes; false for `branch` copies.
     redeal: bool,
+    /// Share of finished tables that resume from `archive` instead (Go-Exploit).
+    restart_share: f64,
+    /// Mid-game positions from this env's own play, a ring of `ARCHIVE_MAX`.
+    archive: Vec<GameState>,
+    archive_next: usize,
+    /// Draws for archiving and restarts; seeded from `seed`, so runs repeat.
+    archive_rng: RngState,
+    /// Append `encode_pass_gain_v3` to every action's features.
+    pass_gain: bool,
 }
 
 #[pymethods]
 impl PyVecEnv {
     #[new]
-    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false))]
+    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false, restart_share=0.0, pass_gain=false))]
     fn new(
         num_envs: usize,
         players: u8,
         seed: u64,
         wonder_sides: &str,
         canonical_payments: bool,
+        restart_share: f64,
+        pass_gain: bool,
     ) -> PyResult<Self> {
+        if !(0.0..1.0).contains(&restart_share) {
+            return Err(PyValueError::new_err(format!(
+                "restart_share must be in [0, 1), got {restart_share}"
+            )));
+        }
         if num_envs == 0 || num_envs > NUM_ENVS_MAX {
             return Err(PyValueError::new_err(format!(
                 "num_envs must be in 1..={NUM_ENVS_MAX}, got {num_envs}"
@@ -116,6 +144,11 @@ impl PyVecEnv {
             observed: false,
             canonical: canonical_payments,
             redeal: true,
+            restart_share,
+            archive: Vec::new(),
+            archive_next: 0,
+            archive_rng: RngState::from_seed(seed ^ 0x9E37_79B9_7F4A_7C15),
+            pass_gain,
         };
         for _ in 0..num_envs {
             let (state, deal_seed) = venv.deal()?;
@@ -142,7 +175,7 @@ impl PyVecEnv {
 
     #[getter]
     fn action_size(&self) -> usize {
-        ACTION_FEATURES_V3
+        action_width(self.pass_gain)
     }
 
     #[getter]
@@ -179,6 +212,8 @@ impl PyVecEnv {
         let envs = &self.envs;
         let legal = &mut self.legal;
         let canonical = self.canonical;
+        let pass_gain = self.pass_gain;
+        let width = action_width(pass_gain);
         let (counts, obs, features, ids) = py.detach(move || {
             for (row, actions) in legal.iter_mut().enumerate() {
                 let (state, seat) = (&envs[row / players], (row % players) as PlayerId);
@@ -193,7 +228,7 @@ impl PyVecEnv {
                 .collect();
             let actions_total: usize = selected.iter().map(|&row| legal[row].len()).sum();
             let mut obs = vec![0.0f32; selected.len() * OBSERVATION_SIZE_V3];
-            let mut features = vec![0.0f32; actions_total * ACTION_FEATURES_V3];
+            let mut features = vec![0.0f32; actions_total * width];
             let mut ids = Vec::with_capacity(actions_total);
             for (k, &row) in selected.iter().enumerate() {
                 let state = &envs[row / players];
@@ -204,13 +239,13 @@ impl PyVecEnv {
                     &mut obs[k * OBSERVATION_SIZE_V3..(k + 1) * OBSERVATION_SIZE_V3],
                 );
                 for action in &legal[row] {
-                    let at = ids.len() * ACTION_FEATURES_V3;
-                    encode_action_v3(
-                        state,
-                        seat,
-                        action,
-                        &mut features[at..at + ACTION_FEATURES_V3],
-                    );
+                    let at = ids.len() * width;
+                    let row_features = &mut features[at..at + width];
+                    let (base, extra) = row_features.split_at_mut(ACTION_FEATURES_V3);
+                    encode_action_v3(state, seat, action, base);
+                    if pass_gain {
+                        encode_pass_gain_v3(state, seat, action, extra);
+                    }
                     ids.push(action_card_id_v3(action) as i32);
                 }
             }
@@ -224,6 +259,64 @@ impl PyVecEnv {
             f32_bytes(py, &features),
             i32_bytes(py, &ids),
         ))
+    }
+
+    /// The other seats' hands for the rows the last `observe` encoded with
+    /// the same `encode`, as int32 bytes `[rows, slots, HAND_CARDS_V3]` of
+    /// card id + 1 (see `engine::schema_v3::encode_hands_v3`). The first
+    /// `HAND_SEATS_V3` slots hold the hands the seat remembers; with
+    /// `oracle`, `HAND_SEATS_V3` more hold every hand (hidden information,
+    /// for a training-only critic).
+    #[pyo3(signature = (encode=None, oracle=false))]
+    fn hands<'py>(
+        &self,
+        py: Python<'py>,
+        encode: Option<&[u8]>,
+        oracle: bool,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        self.require_observed()?;
+        let rows = self.legal.len();
+        if let Some(mask) = encode
+            && mask.len() != rows
+        {
+            return Err(PyValueError::new_err(format!(
+                "encode takes one byte per row ({rows}), got {}",
+                mask.len()
+            )));
+        }
+        let players = self.players();
+        let block = HAND_SEATS_V3 * HAND_CARDS_V3;
+        let width = if oracle { 2 * block } else { block };
+        let ids = py.detach(|| {
+            let selected: Vec<usize> = (0..rows)
+                .filter(|&row| !self.legal[row].is_empty() && encode.is_none_or(|m| m[row] != 0))
+                .collect();
+            let mut ids = vec![0i32; selected.len() * width];
+            for (k, &row) in selected.iter().enumerate() {
+                let state = &self.envs[row / players];
+                let seat = (row % players) as PlayerId;
+                let out = &mut ids[k * width..(k + 1) * width];
+                encode_hands_v3(state, seat, false, &mut out[..block]);
+                if oracle {
+                    encode_hands_v3(state, seat, true, &mut out[block..]);
+                }
+            }
+            ids
+        });
+        Ok(i32_bytes(py, &ids))
+    }
+
+    /// Every seat's points if its game ended now, as float32 bytes `[E, P]`:
+    /// a running score for reward shaping.
+    fn points<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        let players = self.players();
+        let points: Vec<f32> = py.detach(|| {
+            self.envs
+                .iter()
+                .flat_map(|state| (0..players).map(|p| final_score(state, p as PlayerId) as f32))
+                .collect()
+        });
+        f32_bytes(py, &points)
     }
 
     /// Determinized copies for search: copy `i` is table `tables[i]` as seat
@@ -273,6 +366,11 @@ impl PyVecEnv {
             observed: false,
             canonical: self.canonical,
             redeal: false,
+            restart_share: 0.0,
+            archive: Vec::new(),
+            archive_next: 0,
+            archive_rng: RngState::from_seed(0),
+            pass_gain: self.pass_gain,
             envs,
         })
     }
@@ -372,9 +470,12 @@ impl PyVecEnv {
             Ok(())
         });
         advanced.map_err(PyRuntimeError::new_err)?;
+        if self.restart_share > 0.0 {
+            self.archive_positions();
+        }
         for e in 0..num_envs {
             if self.redeal && done[e] == 1 {
-                let (state, deal_seed) = self.deal()?;
+                let (state, deal_seed) = self.restart()?;
                 self.envs[e] = state;
                 self.seeds[e] = deal_seed;
             }
@@ -403,6 +504,42 @@ impl PyVecEnv {
         Ok((state, seed))
     }
 
+    /// The next game for a finished table: an archived position for a
+    /// `restart_share` of them, else a fresh deal. A restart still takes the
+    /// next seed, so seat assignment by seed varies, and its own RNG is
+    /// reseeded from it, so later deals differ from the archived game's.
+    fn restart(&mut self) -> PyResult<(GameState, u64)> {
+        let resume = !self.archive.is_empty() && unit(&mut self.archive_rng) < self.restart_share;
+        if !resume {
+            return self.deal();
+        }
+        let seed = self.next_seed;
+        self.next_seed = self.next_seed.wrapping_add(1);
+        let pick = self.archive_rng.range(self.archive.len());
+        let mut state = self.archive[pick].clone();
+        state.rng = RngState::from_seed(seed);
+        Ok((state, seed))
+    }
+
+    /// Archive a random `ARCHIVE_SHARE` of the tables still drafting.
+    fn archive_positions(&mut self) {
+        for e in 0..self.envs.len() {
+            if !matches!(self.envs[e].phase, GamePhase::Drafting { .. }) {
+                continue;
+            }
+            if unit(&mut self.archive_rng) >= ARCHIVE_SHARE {
+                continue;
+            }
+            let state = self.envs[e].clone();
+            if self.archive.len() < ARCHIVE_MAX {
+                self.archive.push(state);
+            } else {
+                self.archive[self.archive_next] = state;
+            }
+            self.archive_next = (self.archive_next + 1) % ARCHIVE_MAX;
+        }
+    }
+
     fn require_observed(&self) -> PyResult<()> {
         if self.observed {
             Ok(())
@@ -410,6 +547,16 @@ impl PyVecEnv {
             Err(PyRuntimeError::new_err("call observe() before this"))
         }
     }
+}
+
+/// Floats per action: the v3 features, plus the pass-gain block when asked.
+fn action_width(pass_gain: bool) -> usize {
+    ACTION_FEATURES_V3 + if pass_gain { PASS_GAIN_FEATURES_V3 } else { 0 }
+}
+
+/// A uniform draw in [0, 1).
+fn unit(rng: &mut RngState) -> f64 {
+    (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64
 }
 
 fn validate_choices(legal: &[Vec<Action>], choices: &[i32]) -> PyResult<()> {

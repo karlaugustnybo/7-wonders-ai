@@ -18,9 +18,10 @@
 use engine::actions::{Action, LeaderRecruitAction, PlayerAction, legal_actions_into};
 use engine::rng::RngState;
 use engine::rules::advance;
+use engine::schema_v3::hand_known_v3;
 use engine::scoring::{final_ranks, final_score};
 use engine::state::{GamePhase, GameState};
-use engine::types::{Direction, ExpansionSet, PlayerId};
+use engine::types::{ExpansionSet, PlayerId};
 
 use crate::{Agent, HeuristicAgent};
 
@@ -237,7 +238,7 @@ pub fn determinize(world: &mut GameState, me: PlayerId, world_seed: u64) {
 /// every hand's size.
 fn resample_unseen_hands(world: &mut GameState, me: PlayerId, rng: &mut RngState) {
     let unseen: Vec<bool> = (0..world.num_players())
-        .map(|seat| seat != me as usize && !held_this_age(world, me, seat))
+        .map(|seat| seat != me as usize && !hand_known_v3(world, me, seat))
         .collect();
     let mut pool = Vec::new();
     for (hand, _) in world.hands.iter().zip(&unseen).filter(|(_, u)| **u) {
@@ -254,24 +255,6 @@ fn resample_unseen_hands(world: &mut GameState, me: PlayerId, rng: &mut RngState
         cards.next().is_none(),
         "resampled pool must refill hands exactly"
     );
-}
-
-/// Whether `me` held the hand now at `seat` earlier this age. Hands rotate
-/// once per drafting turn, starting at turn 1, so on turn `t` the hand at
-/// `seat` has passed through the `t - 1` seats behind it.
-fn held_this_age(world: &GameState, me: PlayerId, seat: usize) -> bool {
-    let GamePhase::Drafting { age, turn } = world.phase else {
-        return false;
-    };
-    let n = world.num_players();
-    let me = me as usize;
-    // Seats `seat` is downstream of `me` in this age's passing direction.
-    let distance = match age.pass_direction() {
-        Direction::Left => (seat + n - me) % n,
-        Direction::Right => (me + n - seat) % n,
-    };
-    assert!(turn >= 1, "drafting turns start at 1");
-    distance >= 1 && distance < turn as usize
 }
 
 #[cfg(test)]
@@ -337,8 +320,8 @@ mod tests {
         // Turn 2 of Age I passes left: seat 0's first hand is now at seat 1,
         // and the hand at seat 2 is still unseen by seat 0.
         let state = after_turns(1);
-        assert!(held_this_age(&state, 0, 1));
-        assert!(!held_this_age(&state, 0, 2));
+        assert!(hand_known_v3(&state, 0, 1));
+        assert!(!hand_known_v3(&state, 0, 2));
         for seed in 0..32 {
             let mut world = state.clone();
             determinize(&mut world, 0, seed);
@@ -356,7 +339,7 @@ mod tests {
         // From turn 3 on, every 3-player hand has passed through seat 0.
         let state = after_turns(2);
         for seat in 1..3 {
-            assert!(held_this_age(&state, 0, seat));
+            assert!(hand_known_v3(&state, 0, seat));
         }
         let mut world = state.clone();
         determinize(&mut world, 0, 1);

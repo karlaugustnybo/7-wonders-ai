@@ -47,6 +47,7 @@ import argparse  # noqa: E402
 import copy  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
+import sys  # noqa: E402
 import time  # noqa: E402
 from collections import defaultdict  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
@@ -74,6 +75,18 @@ WANDB_PROJECT = "7-wonders"
 
 
 def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["search-arena"]:
+        # The molab queue only starts trainer modes; this one runs the search
+        # arena instead, its results in train.log and npz files in --out.
+        from . import search_arena
+
+        rest = argv[1:]
+        out = Path(rest[rest.index("--out") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        rest[rest.index("--out") + 1] = str(out / "arena")
+        search_arena.main(rest)
+        return
     args = parse_args(argv)
     # TF32 matmuls: several times faster on the GPU's tensor cores, and
     # plenty precise for a policy trained with clipped, noisy gradients.
@@ -89,6 +102,10 @@ def main(argv: list[str] | None = None) -> None:
     best = -math.inf
     t0 = time.time()
     imitation = ImitationState(venvs)
+    regulariser = None
+    if args.teacher_ckpt:
+        imitation.teacher = action_net.load(args.teacher_ckpt).to(args.device)
+        assert action_net.plays_canonical(imitation.teacher) == args.canonical_payments, "teacher plays other payments"
     # Frozen checkpoints in the non-learner seats of some tables: once the
     # learner beats the teacher, the teacher alone stops teaching it much.
     opponents = initial_opponents(args, venvs[0])
@@ -104,7 +121,10 @@ def main(argv: list[str] | None = None) -> None:
         elif args.mode == "exit":
             stats = exit_iteration(args, model, optimizer, venvs, imitation, rng, clock)
         else:
-            stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock, opponents)
+            if args.rnad and (iteration - 1) % args.rnad_every == 0:
+                # R-NaD's outer loop: the fixed point of one stage regularises the next.
+                regulariser = copy.deepcopy(model).eval()
+            stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock, opponents, regulariser)
         current, peak = footprint_mb()
         line = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in stats.items())
         print(f"[{iteration:>4}] {time.time() - t0:6.0f}s  {line}  mem={current:.0f}/{peak:.0f}MB", flush=True)
@@ -169,6 +189,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         default="tuned",
         help="built-in agent that labels imitation and plays the opponent seats",
     )
+    ap.add_argument(
+        "--teacher-ckpt",
+        help="imitate: distil this network instead of --teacher, matching its full move distribution",
+    )
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--hidden", type=int, default=128)
     ap.add_argument("--card-dim", type=int, default=32)
@@ -181,6 +205,33 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="offer one payment per play (cheapest; ties pay the richer neighbour)",
     )
     ap.add_argument("--aux-coef", type=float, default=0.0, help="weight of the final-points aux head (0: none)")
+    ap.add_argument(
+        "--memory",
+        action="store_true",
+        help="the network also reads the hands this seat held this age (zero-initialised on --init)",
+    )
+    ap.add_argument(
+        "--oracle",
+        action="store_true",
+        help="selfplay/imitate: the value head also sees every hidden hand while training (oracle critic)",
+    )
+    ap.add_argument(
+        "--restart-share",
+        type=float,
+        default=0.0,
+        help="Go-Exploit: share of finished tables that resume from an archived mid-game position",
+    )
+    ap.add_argument(
+        "--belief-coef",
+        type=float,
+        default=0.0,
+        help="weight of a belief head that predicts the cards in every hidden hand (mlp only; 0: none)",
+    )
+    ap.add_argument(
+        "--pass-gain",
+        action="store_true",
+        help="actions also describe what their card would give the next holder (zero-initialised on --init)",
+    )
     ap.add_argument("--minibatch-slots", type=int, default=16_384, help="padded action slots per minibatch")
     ap.add_argument("--value-coef", type=float, default=0.5)
     # Imitation.
@@ -218,6 +269,24 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--entropy-coef", type=float, default=0.01)
     ap.add_argument("--gae-lambda", type=float, default=0.95)
     ap.add_argument("--kl-max", type=float, default=0.03)
+    ap.add_argument(
+        "--shaping",
+        type=float,
+        default=0.0,
+        help="selfplay: potential-based reward, this times the running point margin / 50 (0: off)",
+    )
+    ap.add_argument(
+        "--rnad",
+        type=float,
+        default=0.0,
+        help="selfplay: R-NaD reward penalty, this times log(pi / pi_reg) of each move (0: off)",
+    )
+    ap.add_argument(
+        "--rnad-every",
+        type=int,
+        default=20,
+        help="selfplay --rnad: iterations between moving the regularisation policy to the learner",
+    )
     ap.add_argument("--amp", action="store_true", help="selfplay: bf16 autocast for the PPO update's forward pass")
     # TD.
     ap.add_argument("--temperature", type=float, default=0.03, help="td: softmax temperature over action values")
@@ -231,10 +300,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="exit: Gumbel top-k candidates, and learn the improved policy instead of the best move",
     )
     ap.add_argument("--gumbel-scale", type=float, default=50.0, help="exit --gumbel: sigma(q) = scale * q")
+    ap.add_argument(
+        "--halving",
+        action="store_true",
+        help="exit --gumbel: sequential halving, spending --worlds per candidate over log2(k) rounds on the survivors",
+    )
     add_rollout_args(ap)
     args = ap.parse_args(argv)
     assert args.search_rows * args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one search step forks too many worlds"
     args.players = [int(p) for p in args.players.split(",")]
+    # Search reads the value head at the root, where an oracle would see hidden cards.
+    assert not (args.oracle and args.mode == "exit"), "--oracle trains a critic for selfplay/imitate, not search"
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
     return args
@@ -247,7 +323,12 @@ def make_venvs(args) -> list[py7wonders.VecEnv]:
         assert base + SEED_STRIDE <= ARENA_DEAL_BASE, "training seeds would reach the arena deals"
         venvs.append(
             py7wonders.VecEnv(
-                num_envs=args.num_envs, players=players, seed=base, canonical_payments=args.canonical_payments
+                num_envs=args.num_envs,
+                players=players,
+                seed=base,
+                canonical_payments=args.canonical_payments,
+                restart_share=args.restart_share,
+                pass_gain=args.pass_gain,
             )
         )
     return venvs
@@ -270,6 +351,11 @@ def initial_model(args, venv: py7wonders.VecEnv):
             model = action_net.EntityNet(*sizes, args.canonical_payments, aux, args.attention_heads)
         else:
             model = ActionScoringNet(*sizes, args.canonical_payments, aux)
+    action_net.add_hand_inputs(model, args.memory, args.oracle)
+    if args.pass_gain:
+        action_net.add_pass_gain(model)
+    if args.belief_coef:
+        action_net.add_belief_head(model)
     assert model.config["obs_size"] == venv.observation_size
     assert model.config["action_size"] == venv.action_size
     assert model.config["card_vocab"] == venv.card_vocab_size
@@ -341,6 +427,9 @@ class Rows:
     value: torch.Tensor  # [N] value estimate when acting (selfplay; else 0)
     aux_target: torch.Tensor  # [N, AUX_OUTPUTS] final points / 50 (self, left, right), NaN until the table finishes
     policy_target: torch.Tensor  # [M] float32: the search's improved policy per action (exit --gumbel; else 0)
+    potential: torch.Tensor  # [N] float32 shaping potential when acting (selfplay --shaping; else 0)
+    reward: torch.Tensor  # [N] float32 reward for this step alone (selfplay --rnad's penalty; else 0)
+    hands: torch.Tensor  # [N, S, HAND_CARDS] int16 card ids of other hands (VecEnv.hands; S = 0 without hand inputs)
 
     def __len__(self) -> int:
         return len(self.counts)
@@ -348,16 +437,18 @@ class Rows:
     def nbytes(self) -> int:
         return sum(t.numel() * t.element_size() for t in vars(self).values())
 
-    def batch(self, index: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Padded model inputs for rows ``index`` on ``device``: obs, features [B, W, F], ids [B, W].
-        The padding is built where the rows live (see ``to``)."""
+    def batch(self, index: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, ...]:
+        """Padded model inputs for rows ``index`` on ``device``: obs, features
+        [B, W, F], ids [B, W], hands [B, S, HAND_CARDS]. The padding is built
+        where the rows live (see ``to``)."""
         counts = self.counts[index]
         slots = torch.arange(int(counts.max()), device=counts.device)
         valid = slots[None, :] < counts[:, None]
         positions = (self.offsets[index][:, None] + slots[None, :]).clamp(max=len(self.action_ids) - 1)
         features = self.action_features[positions].float() * valid[..., None]
         ids = self.action_ids[positions] * valid
-        return self.obs[index].to(device), features.to(device), ids.to(device)
+        hands = self.hands[index].long()
+        return self.obs[index].to(device), features.to(device), ids.to(device), hands.to(device)
 
     def policy_targets(self, index: torch.Tensor, device: torch.device) -> torch.Tensor:
         """``policy_target`` for rows ``index``, padded with zeros like ``batch``: [B, W]."""
@@ -389,13 +480,19 @@ class Rows:
             logp=self.logp[index],
             value=self.value[index],
             aux_target=self.aux_target[index],
+            potential=self.potential[index],
+            reward=self.reward[index],
+            hands=self.hands[index],
         )
 
 
-def observe_rows(venv: py7wonders.VecEnv, encode: np.ndarray | None, half: bool) -> tuple[Rows, np.ndarray]:
+def observe_rows(
+    venv: py7wonders.VecEnv, encode: np.ndarray | None, half: bool, hand_slots: int = 0
+) -> tuple[Rows, np.ndarray]:
     """Observe ``venv`` and return the rows of acting seats that ``encode``
     selects ([E * P] bool; ``None`` takes every seat), with their indices into
-    all table seats. Rust encodes only those seats."""
+    all table seats. Rust encodes only those seats. ``hand_slots`` (see
+    ``action_net.hand_slots``) also fetches the other hands."""
     mask = None if encode is None else encode.astype(np.uint8).tobytes()
     counts, obs, features, ids = venv.observe(mask)
     counts = np.frombuffer(counts, np.int32)
@@ -405,6 +502,12 @@ def observe_rows(venv: py7wonders.VecEnv, encode: np.ndarray | None, half: bool)
     action_features = torch.from_numpy(np.frombuffer(features, np.float32).reshape(-1, venv.action_size).copy())
     assert len(action_features) == int(counts_kept.sum()), "observe returned a different action count"
     n = len(index)
+    if hand_slots:
+        assert hand_slots in (action_net.HAND_SEATS, 2 * action_net.HAND_SEATS)
+        raw = venv.hands(mask, oracle=hand_slots > action_net.HAND_SEATS)
+        hands = torch.from_numpy(np.frombuffer(raw, np.int32).astype(np.int16).reshape(n, hand_slots, action_net.HAND_CARDS))
+    else:
+        hands = torch.zeros((n, 0, action_net.HAND_CARDS), dtype=torch.int16)
     rows = Rows(
         obs=torch.from_numpy(np.frombuffer(obs, np.float32).reshape(n, venv.observation_size).copy()),
         action_features=action_features.half() if half else action_features,
@@ -417,6 +520,9 @@ def observe_rows(venv: py7wonders.VecEnv, encode: np.ndarray | None, half: bool)
         value=torch.zeros(n),
         aux_target=torch.full((n, action_net.AUX_OUTPUTS), float("nan")),
         policy_target=torch.zeros(len(action_features)),
+        potential=torch.zeros(n),
+        reward=torch.zeros(n),
+        hands=hands,
     )
     return rows, index
 
@@ -439,6 +545,9 @@ def concat(parts: list[Rows]) -> Rows:
         value=cat("value"),
         aux_target=cat("aux_target"),
         policy_target=cat("policy_target"),
+        potential=cat("potential"),
+        reward=cat("reward"),
+        hands=cat("hands"),
     )
 
 
@@ -506,6 +615,21 @@ def aux_targets(scores: np.ndarray) -> np.ndarray:
     return np.stack([scores, np.roll(scores, -1), np.roll(scores, 1)], axis=1) / POINTS_SCALE
 
 
+def belief_loss(args, model, batch: tuple[torch.Tensor, ...]) -> torch.Tensor:
+    """Weighted belief-head loss: binary cross-entropy per (seat, card) of
+    whether that seat holds it, against the oracle block of the hands."""
+    obs, _, _, hands = batch
+    if not args.belief_coef:
+        return torch.zeros((), device=obs.device)
+    logits = model.belief(obs, hands)
+    held = hands[:, action_net.HAND_SEATS :]
+    target = torch.zeros_like(logits)
+    target.scatter_(2, held, 1.0)
+    # Id 0 is an empty slot, not a card.
+    target[..., 0] = 0.0
+    return args.belief_coef * F.binary_cross_entropy_with_logits(logits, target)
+
+
 def aux_loss(args, aux: torch.Tensor | None, target: torch.Tensor) -> torch.Tensor:
     """Weighted aux-head loss, zero when the run trains no aux head."""
     if aux is None:
@@ -524,6 +648,8 @@ class Targets:
     value: np.ndarray
     value_target: np.ndarray
     aux_target: np.ndarray
+    potential: np.ndarray
+    reward: np.ndarray
 
 
 class Pending:
@@ -537,7 +663,9 @@ class Pending:
         self.tables: list[list[tuple[Targets, int, int]]] = [[] for _ in range(num_envs)]
 
     def add(self, rows: Rows, seat_index: np.ndarray, players: int) -> None:
-        targets = Targets(rows.value.numpy(), rows.value_target.numpy(), rows.aux_target.numpy())
+        targets = Targets(
+            rows.value.numpy(), rows.value_target.numpy(), rows.aux_target.numpy(), rows.potential.numpy(), rows.reward.numpy()
+        )
         for i, s in enumerate(seat_index.tolist()):
             self.tables[s // players].append((targets, i, s % players))
 
@@ -555,6 +683,8 @@ class ImitationState:
 
     def __init__(self, venvs: list[py7wonders.VecEnv]):
         self.buffer: Rows | None = None
+        # A network to distil (--teacher-ckpt); None labels with the built-in --teacher.
+        self.teacher: torch.nn.Module | None = None
         self.waiting: list[Rows] = []
         self.pending = [Pending(v.num_envs) for v in venvs]
 
@@ -565,8 +695,15 @@ def imitate_iteration(args, progress, model, optimizer, venvs, state: ImitationS
     for venv, pending in zip(venvs, state.pending):
         for _ in range(args.steps):
             with clock("table"):
-                rows, seat_index = observe_rows(venv, None, half=True)
-                labels = np.frombuffer(venv.agent_choices(args.teacher), np.int32)
+                slots = max(action_net.hand_slots(model), acting_hand_slots(state.teacher) if state.teacher else 0)
+                rows, seat_index = observe_rows(venv, None, half=True, hand_slots=slots)
+            if state.teacher is None:
+                with clock("table"):
+                    labels = np.frombuffer(venv.agent_choices(args.teacher), np.int32)
+            else:
+                with clock("act"):
+                    labels = np.full(venv.num_envs * venv.players, -1, np.int32)
+                    labels[seat_index], rows.policy_target = teacher_policy(state.teacher, rows)
             rows.target = torch.from_numpy(labels[seat_index].astype(np.int64))
             with clock("act"):
                 own, _, _ = policy_act(model, rows, sample=False)
@@ -584,9 +721,24 @@ def imitate_iteration(args, progress, model, optimizer, venvs, state: ImitationS
                 settle(pending, done, rank_score, scores)
     admit_ready(args, state)
     with clock("update"):
-        losses = train_imitation(args, model, optimizer, state.buffer, rng) if state.buffer is not None else {}
+        soft = state.teacher is not None
+        losses = train_imitation(args, model, optimizer, state.buffer, rng, soft) if state.buffer is not None else {}
     buffer_mb = state.buffer.nbytes() / 2**20 if state.buffer is not None else 0.0
     return {"expert": expert_share, "agree": agree / max(1, total), **losses, "buffer_mb": buffer_mb}
+
+
+def teacher_policy(teacher, rows: Rows) -> tuple[np.ndarray, torch.Tensor]:
+    """The teacher network's greedy move per row and its move distribution
+    flattened like the rows' actions (the soft target for distillation)."""
+    logits, _ = root_heads(teacher, rows)
+    probs = np.zeros_like(logits)
+    best = np.zeros(len(rows), np.int32)
+    for i, (start, count) in enumerate(zip(rows.offsets.tolist(), rows.counts.tolist())):
+        row = logits[start : start + count]
+        row = np.exp(row - row.max())
+        probs[start : start + count] = row / row.sum()
+        best[i] = int(row.argmax())
+    return best, torch.from_numpy(probs.astype(np.float32))
 
 
 def admit_ready(args, state: ImitationState) -> None:
@@ -630,7 +782,8 @@ def train_imitation(args, model, optimizer, buffer: Rows, rng, soft: bool = Fals
     batches = 0
     for _ in range(args.epochs):
         for index in width_groups(buffer.counts, args.minibatch_slots, rng):
-            logits, value, aux = model.heads(*buffer.batch(index, device))
+            batch = buffer.batch(index, device)
+            logits, value, aux = model.heads(*batch)
             if soft:
                 target = buffer.policy_targets(index, device)
                 policy_loss = -(target * F.log_softmax(logits, dim=1)).sum(1).mean()
@@ -638,7 +791,7 @@ def train_imitation(args, model, optimizer, buffer: Rows, rng, soft: bool = Fals
                 policy_loss = F.cross_entropy(logits, buffer.target[index].to(device))
             value_loss = F.mse_loss(value, buffer.value_target[index].to(device))
             points_loss = aux_loss(args, aux, buffer.aux_target[index].to(device))
-            loss = policy_loss + args.value_coef * value_loss + points_loss
+            loss = policy_loss + args.value_coef * value_loss + points_loss + belief_loss(args, model, batch)
             optimizer.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -669,11 +822,13 @@ def learner_seats(seeds: np.ndarray, players: int, self_play_share: float) -> np
     return mask
 
 
-def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opponents: list) -> dict:
+def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opponents: list, regulariser=None) -> dict:
     """Play ``--games`` tables against teacher and checkpoint opponents, then
     update with PPO (selfplay) or toward TD(lambda) returns (td)."""
     collected: list[Rows] = []
     learner_rank: list[float] = []
+    # Opponent rows are cut from the learner's, so fetch hands for whoever reads more.
+    slots = max([action_net.hand_slots(model)] + [acting_hand_slots(o) for o in opponents])
     finished = steps = 0
     games_per_venv = max(1, args.games // len(venvs))
     for venv in venvs:
@@ -693,7 +848,7 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                 table_opponent = opponent_table(seeds, args.opponent_share, len(opponents))
                 seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
             with clock("table"):
-                rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False)
+                rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
                 choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
             if opponents:
                 with clock("act"):
@@ -711,6 +866,12 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                         rows.target, rows.logp, rows.value = value_act(model, rows, args.temperature)
                     else:
                         rows.target, rows.logp, rows.value = policy_act(model, rows, sample=True)
+                    if args.rnad:
+                        # R-NaD's regularised reward: pay for drifting from the reference policy.
+                        rows.reward = -args.rnad * (rows.logp - chosen_logp(regulariser, rows, rows.target))
+                if args.shaping:
+                    with clock("book"):
+                        rows.potential = torch.from_numpy(args.shaping * margins(venv)[seat_index])
                 with clock("book"):
                     choices[seat_index] = rows.target.numpy()
                     pending.add(rows, seat_index, players)
@@ -730,8 +891,30 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
     return {"games": finished, "steps": steps, "learner_rank": float(np.mean(learner_rank)), **stats}
 
 
+def margins(venv: py7wonders.VecEnv) -> np.ndarray:
+    """Per seat [E * P]: its running points minus its opponents' mean, / POINTS_SCALE."""
+    points = np.frombuffer(venv.points(), np.float32).reshape(venv.num_envs, venv.players)
+    others = (points.sum(1, keepdims=True) - points) / (venv.players - 1)
+    return ((points - others) / POINTS_SCALE).reshape(-1).astype(np.float32)
+
+
+def chosen_logp(model, rows: Rows, actions: torch.Tensor) -> torch.Tensor:
+    """``model``'s log-probability of ``actions`` (one per row)."""
+    logp = torch.zeros(len(rows))
+    with torch.no_grad():
+        for index in width_groups(rows.counts, INFERENCE_SLOTS, None):
+            logits, _ = model(*rows.batch(index, device_of(model)))
+            row_logp = torch.log_softmax(logits.float(), dim=1)
+            logp[index] = row_logp.gather(1, actions[index].to(row_logp.device)[:, None]).squeeze(1).cpu()
+    return logp
+
+
 def finish_trajectories(rows: list[tuple[Targets, int, int]], rank_score: np.ndarray, scores: np.ndarray, lam: float) -> None:
-    """GAE (gamma = 1) per seat; the only reward is the final rank score.
+    """GAE (gamma = 1) per seat. The reward is the final rank score, plus
+    each step's own ``reward`` and the change in ``potential`` (zero at the
+    end), which are both zero unless --rnad or --shaping set them. Shaping
+    by a potential telescopes, so it leaves the return's optimum alone and
+    only spreads credit over the game (Ng et al. 1999).
 
     Writes the return target into ``value_target``; the advantage is
     recovered as ``value_target - value``. When ``value`` holds the chosen
@@ -743,13 +926,16 @@ def finish_trajectories(rows: list[tuple[Targets, int, int]], rank_score: np.nda
         by_seat.setdefault(seat, []).append((targets, i))
     for seat, trajectory in by_seat.items():
         next_value = float(rank_score[seat])
+        next_potential = 0.0
         advantage = 0.0
         for targets, i in reversed(trajectory):
             v = float(targets.value[i])
-            advantage = (next_value - v) + lam * advantage
+            potential = float(targets.potential[i])
+            delta = float(targets.reward[i]) + (next_potential - potential) + next_value - v
+            advantage = delta + lam * advantage
             targets.value_target[i] = advantage + v
             targets.aux_target[i] = aux[seat]
-            next_value = v
+            next_value, next_potential = v, potential
 
 
 def finished_rows(collected: list[Rows]) -> Rows:
@@ -772,7 +958,7 @@ def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
     value_target = on_device.value_target
     points = on_device.aux_target
     model.train()
-    totals = {"pi_loss": 0.0, "v_loss": 0.0, "entropy": 0.0, "aux_loss": 0.0}
+    totals = {"pi_loss": 0.0, "v_loss": 0.0, "entropy": 0.0, "aux_loss": 0.0, "belief_loss": 0.0}
     batches = epochs = 0
     kl = 0.0
     for _ in range(args.ppo_epochs):
@@ -782,8 +968,9 @@ def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
         for index in groups:
             index = index.to(device)
             # bf16 autocast for the network only; the losses stay in float32.
+            batch = on_device.batch(index, device)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=args.amp):
-                logits, value, aux = model.heads(*on_device.batch(index, device))
+                logits, value, aux = model.heads(*batch)
             logits, value = logits.float(), value.float()
             aux = None if aux is None else aux.float()
             dist = torch.distributions.Categorical(logits=logits)
@@ -795,6 +982,8 @@ def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
             entropy = dist.entropy().mean()
             points_loss = aux_loss(args, aux, points[index])
             loss = pi_loss + args.value_coef * v_loss - args.entropy_coef * entropy + points_loss
+            beliefs = belief_loss(args, model, batch)
+            loss = loss + beliefs
             optimizer.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -804,6 +993,7 @@ def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
             totals["v_loss"] += v_loss.item()
             totals["entropy"] += entropy.item()
             totals["aux_loss"] += points_loss.item()
+            totals["belief_loss"] += beliefs.item()
             batches += 1
         kl = kl_sum / len(groups)
         if kl > args.kl_max:
@@ -821,8 +1011,8 @@ def value_act(model, rows: Rows, temperature: float) -> tuple[torch.Tensor, torc
     value = torch.zeros(n)
     with torch.no_grad():
         for index in width_groups(rows.counts, INFERENCE_SLOTS, None):
-            obs, features, ids = rows.batch(index, device_of(model))
-            q = torch.sigmoid(model(obs, features, ids)[0])
+            obs, features, ids, hands = rows.batch(index, device_of(model))
+            q = torch.sigmoid(model(obs, features, ids, hands)[0])
             dist = torch.distributions.Categorical(logits=(q / temperature).masked_fill(ids == 0, action_net.MASKED_LOGIT))
             a = dist.sample()
             choice[index] = a.cpu()
@@ -875,7 +1065,7 @@ def exit_iteration(args, model, optimizer, venvs, state: ImitationState, rng, cl
     for venv, pending in zip(venvs, state.pending):
         for _ in range(args.steps):
             with clock("table"):
-                rows, seat_index = observe_rows(venv, None, half=False)
+                rows, seat_index = observe_rows(venv, None, half=False, hand_slots=action_net.hand_slots(model))
             with clock("act"):
                 choices = np.full(venv.num_envs * venv.players, -1, np.int32)
                 choices[seat_index] = policy_act(model, rows, sample=True)[0].numpy()
@@ -965,21 +1155,35 @@ def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.nda
     candidates = np.argsort(-perturbed, axis=1)[:, :k]
     valid = np.take_along_axis(legal, candidates, 1)
 
-    r, w, c = np.nonzero(np.broadcast_to(valid[:, None, :], (n, args.worlds, k)))
-    world_base = int(rng.integers(2**62))
-    seats = seat_index[r] % players
-    branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * args.worlds + w).tolist())
-    values = rollout_values(model, branch, seats, candidates[r, c], counts[r], args)
     total = np.zeros((n, k))
-    np.add.at(total, (r, c), values)
+    visits = np.zeros((n, k))
+    alive = valid.copy()
+    rounds = max(1, math.ceil(math.log2(k))) if args.halving else 1
+    worlds = max(1, args.worlds // rounds)
+    for round_index in range(rounds):
+        r, w, c = np.nonzero(np.broadcast_to(alive[:, None, :], (n, worlds, k)))
+        # Candidates of a row share each round's worlds; rounds draw new ones.
+        world_base = int(rng.integers(2**62))
+        seats = seat_index[r] % players
+        branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * worlds + w).tolist())
+        values = rollout_values(model, branch, seats, candidates[r, c], counts[r], args)
+        np.add.at(total, (r, c), values)
+        np.add.at(visits, (r, c), 1)
+        if round_index + 1 < rounds:
+            # Keep the better half of each row's survivors by Gumbel + logit + sigma(q).
+            score = np.take_along_axis(perturbed, candidates, 1) + args.gumbel_scale * total / np.maximum(visits, 1)
+            score = np.where(alive, score, -np.inf)
+            keep = np.ceil(alive.sum(1) / 2).astype(int)
+            rank = np.argsort(np.argsort(-score, axis=1), axis=1)
+            alive = alive & (rank < keep[:, None])
 
     # Completed q: searched moves their mean rank score, the rest the value head's.
     q = np.repeat(value[:, None], width, axis=1)
     at = np.arange(n)[:, None]
-    q_searched = total / args.worlds
-    q[at, candidates] = np.where(valid, q_searched, q[at, candidates])
+    q_searched = total / np.maximum(visits, 1)
+    q[at, candidates] = np.where(visits > 0, q_searched, q[at, candidates])
     improved = padded + args.gumbel_scale * q
-    choice = np.where(valid, np.take_along_axis(perturbed + args.gumbel_scale * q, candidates, 1), -np.inf)
+    choice = np.where(alive, np.take_along_axis(perturbed + args.gumbel_scale * q, candidates, 1), -np.inf)
     best = candidates[np.arange(n), choice.argmax(1)]
     top = padded.argmax(1)
     gain = q[np.arange(n), best] - q[np.arange(n), top]
@@ -1036,6 +1240,11 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         default=0,
         help="cut rollouts after this many steps and score them with the value head (0: play to the end)",
     )
+    ap.add_argument(
+        "--rollout-sample",
+        action="store_true",
+        help="network rollouts sample each move from the policy instead of playing its top move",
+    )
 
 
 def rollout_values(
@@ -1062,14 +1271,15 @@ def rollout_values(
             break
         cut = 0 < args.rollout_depth <= t
         if args.rollout == "network":
-            rows, seat_index = observe_rows(branch, None, half=False)
+            rows, seat_index = observe_rows(branch, None, half=False, hand_slots=acting_hand_slots(model))
             choices = np.full(tables * players, -1, np.int32)
-            choice, _, row_value = policy_act(model, rows, sample=False)
+            choice, _, row_value = policy_act(model, rows, sample=args.rollout_sample)
             choices[seat_index] = choice.numpy()
         else:
             # A built-in agent needs no encoding: only the roots, to check them
             # on the first step and to value them once the rollout is cut.
-            rows, seat_index = observe_rows(branch, on_roots if t == 0 or cut else nothing, half=False)
+            encode = on_roots if t == 0 or cut else nothing
+            rows, seat_index = observe_rows(branch, encode, half=False, hand_slots=acting_hand_slots(model))
             choices = np.frombuffer(branch.agent_choices(args.rollout), np.int32).copy()
             row_value = policy_act(model, rows, sample=False)[2] if cut else None
         row_of_seat = np.full(tables * players, -1)
@@ -1087,6 +1297,11 @@ def rollout_values(
         value[finished] = rank_score[finished, seats[finished]]
     assert not np.isnan(value).any(), f"rollouts did not finish in {ROLLOUT_STEPS_MAX} steps"
     return value
+
+
+def acting_hand_slots(model) -> int:
+    """Hand rows to fetch where ``model`` only acts: never the oracle block."""
+    return min(action_net.hand_slots(model), action_net.HAND_SEATS)
 
 
 # ---- Evaluation ---------------------------------------------------------------

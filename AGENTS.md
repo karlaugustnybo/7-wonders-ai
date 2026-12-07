@@ -158,6 +158,16 @@ python -m py7wonders_ml.trainer selfplay --init checkpoints_action/imitate/best.
 `PY7W_RESOURCE_LIMITS=off`, the only switch that lifts the 2-core/4 GB
 watchdog; never set it on this machine.
 
+Experimental trainer options, each zero-initialised on `--init` so a
+checkpoint plays as before until it learns: `--memory` (read the hands this
+seat held this age, `VecEnv.hands`), `--oracle` (value head sees every
+hidden hand while training), `--belief-coef` (predict hidden hands),
+`--pass-gain` (actions describe what the card gives the next holder),
+`--shaping`, `--rnad`, `--restart-share` (Go-Exploit), `imitate
+--teacher-ckpt` (distil a network), `exit --gumbel --halving
+--rollout-sample`. `trainer search-arena ...` runs `search_arena` from the
+queue; `python -m py7wonders_ml.soup OUT A B ...` averages checkpoints.
+
 Both modes keep `best.pt` by quick-arena strength. Accept a model only after
 the standard suite and `benchmark compare NEW BEST` says `A stronger` (see
 BENCHMARK.md).

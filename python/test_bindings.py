@@ -408,6 +408,35 @@ def test_vec_env_branch_determinizes_and_freezes():
             pass
 
 
+def test_vec_env_hands_remember_only_held_hands():
+    """hands() shows a hand once the seat has held it, and oracle shows all;
+    pass_gain widens every action by its block and leaves the v3 part alone."""
+    import numpy as np
+
+    venv = py7wonders.VecEnv(num_envs=2, players=3, seed=7, canonical_payments=True)
+
+    def hands(oracle):
+        raw = np.frombuffer(venv.hands(None, oracle=oracle), np.int32)
+        return raw.reshape(6, 12 if oracle else 6, 7)
+
+    counts = np.frombuffer(venv.observe()[0], np.int32)
+    first = hands(True)
+    assert (first[:, :6] == 0).all(), "nothing is remembered on turn 1"
+    assert ((first[:, 6:8] > 0).sum(2) == 7).all() and (first[:, 8:] == 0).all(), "oracle: both real hands"
+    for _ in range(2):
+        venv.step(np.zeros(len(counts), np.int32).tobytes())
+        venv.observe()
+    third = hands(True)
+    assert (third[:, :6] == third[:, 6:]).all(), "by turn 3 of 3 players every hand was held"
+
+    wide = py7wonders.VecEnv(num_envs=2, players=3, seed=7, canonical_payments=True, pass_gain=True)
+    plain = py7wonders.VecEnv(num_envs=2, players=3, seed=7, canonical_payments=True)
+    a = np.frombuffer(wide.observe()[2], np.float32).reshape(-1, wide.action_size)
+    b = np.frombuffer(plain.observe()[2], np.float32).reshape(-1, plain.action_size)
+    assert wide.action_size == plain.action_size + 25
+    assert (a[:, : plain.action_size] == b).all() and a[:, plain.action_size :].any()
+
+
 if __name__ == "__main__":
     test_env_creation()
     print("  test_env_creation passed")
@@ -453,4 +482,6 @@ if __name__ == "__main__":
     print("  test_vec_env_observe_shapes_and_validation passed")
     test_vec_env_branch_determinizes_and_freezes()
     print("  test_vec_env_branch_determinizes_and_freezes passed")
+    test_vec_env_hands_remember_only_held_hands()
+    print("  test_vec_env_hands_remember_only_held_hands passed")
     print("\nAll Python binding tests passed!")

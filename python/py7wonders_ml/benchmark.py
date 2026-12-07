@@ -299,7 +299,10 @@ def _argmax_batch(net, envs, keys, device, canonical: bool) -> dict:
     width rounded up to a power of two, one forward pass per group, which keeps
     padding under half of each group.
     """
-    encoded = [envs[g].action_features_v3(p, canonical=canonical) for g, p in keys]
+    from .action_net import uses_pass_gain
+
+    pass_gain = uses_pass_gain(net)
+    encoded = [envs[g].action_features_v3(p, canonical=canonical, pass_gain=pass_gain) for g, p in keys]
     groups: dict[int, list[int]] = {}
     for row, (_, ids) in enumerate(encoded):
         groups.setdefault(max(1, len(ids) - 1).bit_length(), []).append(row)
@@ -313,17 +316,27 @@ def _argmax_batch(net, envs, keys, device, canonical: bool) -> dict:
 def _argmax_group(net, envs, keys, encoded, device) -> list[int]:
     import torch
 
+    from . import action_net
+
     width = max(len(ids) for _, ids in encoded)
-    action_size = py7wonders.SevenWondersEnv.action_size_v3()
+    action_size = net.config["action_size"]
     features = np.zeros((len(keys), width, action_size), np.float32)
     card_ids = np.zeros((len(keys), width), np.int64)  # 0 = padding, masked by the net
     for row, (flat, ids) in enumerate(encoded):
         features[row, : len(ids)] = np.asarray(flat, np.float32).reshape(len(ids), action_size)
         card_ids[row, : len(ids)] = ids
     obs = np.asarray([envs[g].observation_tensor_v3(p) for g, p in keys], np.float32)
+    hands = None
+    if action_net.hand_slots(net):
+        # Acting reads only what the seat remembers, never the oracle block.
+        flat = np.asarray([envs[g].hands_v3(p) for g, p in keys], np.int64)
+        hands = torch.from_numpy(flat.reshape(len(keys), action_net.HAND_SEATS, action_net.HAND_CARDS)).to(device)
     with torch.no_grad():
         logits, _ = net(
-            torch.from_numpy(obs).to(device), torch.from_numpy(features).to(device), torch.from_numpy(card_ids).to(device)
+            torch.from_numpy(obs).to(device),
+            torch.from_numpy(features).to(device),
+            torch.from_numpy(card_ids).to(device),
+            hands,
         )
     return logits.argmax(dim=1).tolist()
 

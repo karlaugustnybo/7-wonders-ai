@@ -1070,20 +1070,38 @@ impl PyEnv {
     /// Action features v3 for `player`'s legal actions, in `legal_actions`
     /// order: `(features, card_ids)` with `features` flat, row-major
     /// `[len(legal_actions), action_size_v3()]` and ids `card id + 1`.
-    #[pyo3(signature = (player, canonical=false))]
+    /// With `pass_gain`, each row also carries `encode_pass_gain_v3`'s block
+    /// after the v3 features, as `VecEnv(pass_gain=True)` encodes it.
+    #[pyo3(signature = (player, canonical=false, pass_gain=false))]
     fn action_features_v3(
         &self,
         py: Python,
         player: u8,
         canonical: bool,
+        pass_gain: bool,
     ) -> PyResult<(Vec<f32>, Vec<u32>)> {
         let state = self
             .state
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
         Ok(py.detach(|| {
-            let actions = player_actions(state, player as PlayerId, canonical);
-            engine::schema_v3::action_tensors_v3(state, player as PlayerId, &actions)
+            let player = player as PlayerId;
+            let actions = player_actions(state, player, canonical);
+            let (base, ids) = engine::schema_v3::action_tensors_v3(state, player, &actions);
+            if !pass_gain {
+                return (base, ids);
+            }
+            let (v3, extra) = (
+                engine::schema_v3::ACTION_FEATURES_V3,
+                engine::schema_v3::PASS_GAIN_FEATURES_V3,
+            );
+            let mut features = vec![0.0; actions.len() * (v3 + extra)];
+            for (i, action) in actions.iter().enumerate() {
+                let row = &mut features[i * (v3 + extra)..(i + 1) * (v3 + extra)];
+                row[..v3].copy_from_slice(&base[i * v3..(i + 1) * v3]);
+                engine::schema_v3::encode_pass_gain_v3(state, player, action, &mut row[v3..]);
+            }
+            (features, ids)
         }))
     }
 
@@ -1095,6 +1113,23 @@ impl PyEnv {
     #[staticmethod]
     fn action_size_v3() -> usize {
         engine::schema_v3::ACTION_FEATURES_V3
+    }
+
+    /// The other seats' hands as `player` remembers them (and, with
+    /// `oracle`, as they really are), flat like one row of `VecEnv.hands`.
+    #[pyo3(signature = (player, oracle=false))]
+    fn hands_v3(&self, player: u8, oracle: bool) -> PyResult<Vec<i32>> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
+        let block = engine::schema_v3::HAND_SEATS_V3 * engine::schema_v3::HAND_CARDS_V3;
+        let mut out = vec![0; if oracle { 2 * block } else { block }];
+        engine::schema_v3::encode_hands_v3(state, player as PlayerId, false, &mut out[..block]);
+        if oracle {
+            engine::schema_v3::encode_hands_v3(state, player as PlayerId, true, &mut out[block..]);
+        }
+        Ok(out)
     }
 
     /// Size of the card-id vocabulary emitted by `action_features_v3`.

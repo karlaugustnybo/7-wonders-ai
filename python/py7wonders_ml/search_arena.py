@@ -30,7 +30,15 @@ import torch  # noqa: E402
 import py7wonders  # noqa: E402
 
 from . import action_net  # noqa: E402
-from .trainer import BRANCH_TABLES_MAX, add_rollout_args, observe_rows, policy_act, search, step  # noqa: E402
+from .trainer import (  # noqa: E402
+    BRANCH_TABLES_MAX,
+    acting_hand_slots,
+    add_rollout_args,
+    observe_rows,
+    policy_act,
+    search,
+    step,
+)
 
 DEAL_BASE = 950_000_000  # above the trainer's seeds and away from the arena's
 
@@ -78,7 +86,10 @@ def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarr
     """One game per table; returns the searcher's rank score and points, and
     the mean points of its opponents, per table."""
     canonical = action_net.plays_canonical(model)
-    venv = py7wonders.VecEnv(num_envs=args.tables, players=players, seed=DEAL_BASE, canonical_payments=canonical)
+    pass_gain = action_net.uses_pass_gain(model) or action_net.uses_pass_gain(opponent)
+    venv = py7wonders.VecEnv(
+        num_envs=args.tables, players=players, seed=DEAL_BASE, canonical_payments=canonical, pass_gain=pass_gain
+    )
     tables = venv.num_envs
     searcher = np.zeros(tables * players, bool)
     searcher[np.arange(tables) * players + np.arange(tables) % players] = True
@@ -89,7 +100,7 @@ def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarr
     for _ in range(64):
         if not np.isnan(rank).any():
             break
-        rows, seat_index = observe_rows(venv, None, half=False)
+        rows, seat_index = observe_rows(venv, None, half=False, hand_slots=max(acting_hand_slots(model), acting_hand_slots(opponent)))
         choices = np.full(tables * players, -1, np.int32)
         mine = searcher[seat_index]
         theirs = np.nonzero(~mine)[0]
