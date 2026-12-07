@@ -182,6 +182,10 @@ counts, obs, features, ids = venv.observe(mask)   # mask: uint8 bytes per seat, 
 done, rank_score, scores = venv.step(choices.astype(np.int32).tobytes())  # -1 = seat sits out
 ```
 
+`VecEnv(threads=N)` splits `observe` over N threads (the trainer passes
+torch's capped count). Search forks determinized copies with
+`venv.branch(...)` and stops finished ones with `branch.retire(tables)`.
+
 The older positional-head scripts (`train.py`, `selfplay_train.py`,
 `curriculum.py`, `search.py`) remain only because the notebook uses them.
 Retired networks live in `legacy.py` so their checkpoints still load; their
