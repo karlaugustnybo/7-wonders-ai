@@ -67,6 +67,13 @@ BUILTINS = ("random", "greedy", "heuristic", "tuned", "rollout", "rollout-points
 # The headline opponent: action-ppo-v1, frozen. It is a file, never retrained in
 # place; replacing it means bumping SCHEMA and re-logging the baselines.
 CHAMPION = f"ckpt:{REPO / 'bench' / 'champion.pt'}"
+# The strongest network when the field suite was added (soup-w2, 75.9 against
+# the champion), frozen like the champion. Beating the champion stopped
+# separating good candidates; the field suite measures against this instead.
+RIVAL = f"ckpt:{REPO / 'bench' / 'rival.pt'}"
+# Mixed tables: "mix:A|B|..." seats a different opponent at each seat after the
+# candidate's left, cycling the list, so every deal sees the same field.
+MIX = "mix:"
 
 
 class Agent(Protocol):
@@ -77,7 +84,7 @@ class Agent(Protocol):
 class Suite:
     name: str
     players: int
-    opponent: str  # agent spec, e.g. "tuned" or "ckpt:bench/champion.pt"
+    opponent: str  # agent spec, e.g. "tuned", "ckpt:bench/champion.pt" or "mix:A|B"
     deals: int
     headline: bool  # counts toward the strength score
 
@@ -101,6 +108,16 @@ SUITES: dict[str, list[Suite]] = {
         Suite(f"{n}p-vs-{name}", n, opponent, deals, opponent == CHAMPION)
         for n in (3, 4, 5, 6, 7)
         for name, opponent, deals in (("champion", CHAMPION, 100), ("tuned", "tuned", 60))
+    ],
+    # Opponents beyond the champion: the rival network, and 7p tables that mix
+    # styles, where a policy tuned against copies of one network may not hold.
+    # Strength here is 50 at parity with the rival.
+    "field": [
+        Suite("3p-vs-rival", 3, RIVAL, 200, True),
+        Suite("7p-vs-rival", 7, RIVAL, 60, True),
+        Suite("7p-mixed", 7, f"{MIX}{RIVAL}|{CHAMPION}|tuned|heuristic|{RIVAL}|greedy", 60, False),
+        Suite("3p-vs-tuned", 3, "tuned", 100, False),
+        Suite("4p-vs-rival", 4, RIVAL, 60, False),
     ],
 }
 
@@ -219,7 +236,10 @@ def play_game(candidate: Agent, seat: int, suite: Suite, deal: int) -> dict:
     n = suite.players
     env = py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + deal)
     env.reset()
-    opponent = opponent_agent(suite.opponent, salt=deal * 8 + seat)
+    specs = suite.opponent.removeprefix(MIX).split("|") if suite.opponent.startswith(MIX) else [suite.opponent]
+    # The k-th seat after the candidate gets specs[(k - 1) % len]: the field is the same
+    # from every seat, so seat rotation still balances wonders and turn order.
+    opponents = [opponent_agent(specs[((p - seat) % n - 1) % len(specs)], salt=deal * 8 + seat) for p in range(n)]
     while not env.is_done():
         joint = []
         for p in range(n):
@@ -227,7 +247,7 @@ def play_game(candidate: Agent, seat: int, suite: Suite, deal: int) -> dict:
             if not legal:  # seat sits this step out
                 joint.append(None)
                 continue
-            agent = candidate if p == seat else opponent
+            agent = candidate if p == seat else opponents[p]
             joint.append(legal[agent.act(env, p)])
         env.step(joint)
     return env.result()
@@ -408,7 +428,8 @@ def cmd_strength(args) -> None:
     strength_se = 100 * math.sqrt(sum(r["rank_score_se"] ** 2 for r in head)) / len(head)
     elapsed = time.time() - t0
     _, peak = footprint_mb()
-    print(f"\nSTRENGTH {strength:.1f} ± {1.96 * strength_se:.1f}   (50 = parity with the champion)")
+    parity = "the rival" if args.suite == "field" else "the champion"
+    print(f"\nSTRENGTH {strength:.1f} ± {1.96 * strength_se:.1f}   (50 = parity with {parity})")
     print(f"elapsed {elapsed:.0f}s, peak memory {peak:.0f} MB")
     if args.log:
         entry = {

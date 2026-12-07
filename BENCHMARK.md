@@ -54,6 +54,7 @@ cd python
 uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --suite quick   # ~5 s smoke check
 uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --name NAME --log
 uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --suite counts  # 3–7 players; training deals only 3 and 7
+uv run python -m py7wonders_ml.benchmark strength --agent ckpt:PATH --suite field   # vs the rival and mixed tables
 uv run python -m py7wonders_ml.benchmark leaderboard
 uv run python -m py7wonders_ml.benchmark compare NEW_NAME OLD_NAME
 ```
@@ -94,6 +95,15 @@ Base games never deal those cards, so it plays exactly as trained.
 - Schemas 1 and 2 measured against the original heuristic and `tuned`. Their
   entries stay in the history; the leaderboard and `compare` only read the
   current schema.
+
+The `field` suite plays beyond the champion, which a 75-point model beats
+too easily to separate candidates. Its headline is `3p-vs-rival` and
+`7p-vs-rival`, where the rival is `bench/rival.pt` (soup-w2, frozen the
+same way as the champion), so its STRENGTH is 50 at parity with the rival.
+`7p-mixed` seats the rival, the champion, `tuned`, `heuristic` and
+`greedy` around the candidate, the same field from every seat; with
+`3p-vs-tuned` and `4p-vs-rival` it is context, not headline. Field scores
+are on their own scale: `compare` and `leaderboard` take `--suite field`.
 
 Rules:
 

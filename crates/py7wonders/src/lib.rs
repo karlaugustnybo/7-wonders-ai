@@ -945,6 +945,15 @@ impl PyEnv {
         Ok(dict.into())
     }
 
+    /// Get every card's colour, lowercase ("brown", "blue", ...), keyed by card ID.
+    fn card_colors(&self, py: Python) -> PyResult<Py<PyAny>> {
+        let dict = pyo3::types::PyDict::new(py);
+        for def in self.cards.all() {
+            dict.set_item(def.id.0, format!("{:?}", def.color).to_lowercase())?;
+        }
+        Ok(dict.into())
+    }
+
     /// Get all wonder names mapped to their IDs.
     fn wonder_names(&self, py: Python) -> PyResult<Py<PyAny>> {
         let dict = pyo3::types::PyDict::new(py);
