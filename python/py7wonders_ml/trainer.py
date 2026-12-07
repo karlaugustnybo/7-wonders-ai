@@ -307,7 +307,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     add_rollout_args(ap)
     args = ap.parse_args(argv)
-    assert args.search_rows * args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one search step forks too many worlds"
+    # MCTS forks one world per searched row and simulation; the rollout
+    # searches fork every candidate's worlds at once.
+    forks = args.search_rows if args.mcts else args.search_rows * args.candidates * args.worlds
+    assert forks <= BRANCH_TABLES_MAX, f"one search step forks {forks} worlds, over {BRANCH_TABLES_MAX}"
     args.players = [int(p) for p in args.players.split(",")]
     # Search reads the value head at the root, where an oracle would see hidden cards.
     assert not (args.oracle and args.mode == "exit"), "--oracle trains a critic for selfplay/imitate, not search"

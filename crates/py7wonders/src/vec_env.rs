@@ -645,16 +645,20 @@ fn observe_legal(
 ) {
     let players = legal.len() / envs.len();
     for (t, state) in envs.iter().enumerate() {
+        if retired[t] {
+            // A retired table has no moves and nothing to encode, so its
+            // scores are never read.
+            legal[t * players..(t + 1) * players]
+                .iter_mut()
+                .for_each(Vec::clear);
+            continue;
+        }
         let table_scores = &mut scores[t * players..(t + 1) * players];
         for (p, score) in table_scores.iter_mut().enumerate() {
             *score = final_score(state, p as PlayerId);
         }
         for seat in 0..players {
             let actions = &mut legal[t * players + seat];
-            if retired[t] {
-                actions.clear();
-                continue;
-            }
             let seat = seat as PlayerId;
             legal_actions_into(state, seat, actions);
             if canonical {
