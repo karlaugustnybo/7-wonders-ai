@@ -329,9 +329,16 @@ def make_venvs(args) -> list[py7wonders.VecEnv]:
                 canonical_payments=args.canonical_payments,
                 restart_share=args.restart_share,
                 pass_gain=args.pass_gain,
+                threads=observe_threads(),
             )
         )
     return venvs
+
+
+def observe_threads() -> int:
+    """Threads for ``VecEnv.observe``: torch's own count, which
+    ``apply_limits`` caps, since the two never run at once."""
+    return max(1, min(torch.get_num_threads(), 64))
 
 
 def initial_model(args, venv: py7wonders.VecEnv):

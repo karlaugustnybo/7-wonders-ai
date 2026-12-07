@@ -36,6 +36,7 @@ from .trainer import (  # noqa: E402
     acting_hand_slots,
     add_rollout_args,
     mcts_search,
+    observe_threads,
     observe_rows,
     policy_act,
     search,
@@ -90,7 +91,12 @@ def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarr
     canonical = action_net.plays_canonical(model)
     pass_gain = action_net.uses_pass_gain(model) or action_net.uses_pass_gain(opponent)
     venv = py7wonders.VecEnv(
-        num_envs=args.tables, players=players, seed=DEAL_BASE, canonical_payments=canonical, pass_gain=pass_gain
+        num_envs=args.tables,
+        players=players,
+        seed=DEAL_BASE,
+        canonical_payments=canonical,
+        pass_gain=pass_gain,
+        threads=observe_threads(),
     )
     tables = venv.num_envs
     searcher = np.zeros(tables * players, bool)

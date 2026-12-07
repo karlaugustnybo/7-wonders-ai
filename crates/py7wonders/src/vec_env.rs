@@ -61,6 +61,9 @@ const NUM_ENVS_MAX: usize = 1024;
 /// stay near the training tables' worst case.
 const BRANCH_TABLES_MAX: usize = 8192;
 
+/// Upper bound on `observe` threads; callers pass their CPU budget.
+const THREADS_MAX: usize = 64;
+
 /// Positions kept for `restart_share`; the oldest is overwritten once full.
 const ARCHIVE_MAX: usize = 4096;
 /// Chance that one table's position after one step enters the archive.
@@ -104,12 +107,15 @@ pub struct PyVecEnv {
     pass_gain: bool,
     /// Per table: retired by `retire` (branch copies only); it sits out.
     retired: Vec<bool>,
+    /// Threads `observe` splits the tables over; `branch` copies inherit it.
+    threads: usize,
 }
 
 #[pymethods]
 impl PyVecEnv {
     #[new]
-    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false, restart_share=0.0, pass_gain=false))]
+    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false, restart_share=0.0, pass_gain=false, threads=1))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
         players: u8,
@@ -118,7 +124,13 @@ impl PyVecEnv {
         canonical_payments: bool,
         restart_share: f64,
         pass_gain: bool,
+        threads: usize,
     ) -> PyResult<Self> {
+        if !(1..=THREADS_MAX).contains(&threads) {
+            return Err(PyValueError::new_err(format!(
+                "threads must be in 1..={THREADS_MAX}, got {threads}"
+            )));
+        }
         if !(0.0..1.0).contains(&restart_share) {
             return Err(PyValueError::new_err(format!(
                 "restart_share must be in [0, 1), got {restart_share}"
@@ -154,6 +166,7 @@ impl PyVecEnv {
             archive_rng: RngState::from_seed(seed ^ 0x9E37_79B9_7F4A_7C15),
             pass_gain,
             retired: vec![false; num_envs],
+            threads,
         };
         for _ in 0..num_envs {
             let (state, deal_seed) = venv.deal()?;
@@ -220,27 +233,21 @@ impl PyVecEnv {
         let pass_gain = self.pass_gain;
         let retired = &self.retired;
         let width = action_width(pass_gain);
+        // Tables are independent, so both passes split them into one
+        // contiguous range per thread, each writing its own output slices.
+        let tables_per_thread = envs.len().div_ceil(self.threads);
         let (counts, obs, features, ids) = py.detach(move || {
-            // Each seat is scored and encoded once per table, then shared by
-            // the table's viewers and the payment rule.
-            let scores: Vec<i16> = envs
-                .iter()
-                .flat_map(|state| (0..players).map(|p| final_score(state, p as PlayerId)))
-                .collect();
-            for (row, actions) in legal.iter_mut().enumerate() {
-                if retired[row / players] {
-                    actions.clear();
-                    continue;
+            let mut scores = vec![0i16; envs.len() * players];
+            std::thread::scope(|scope| {
+                let chunks = envs
+                    .chunks(tables_per_thread)
+                    .zip(retired.chunks(tables_per_thread))
+                    .zip(legal.chunks_mut(tables_per_thread * players))
+                    .zip(scores.chunks_mut(tables_per_thread * players));
+                for (((envs, retired), legal), scores) in chunks {
+                    scope.spawn(move || observe_legal(envs, retired, legal, scores, canonical));
                 }
-                let (state, seat) = (&envs[row / players], (row % players) as PlayerId);
-                legal_actions_into(state, seat, actions);
-                if canonical {
-                    let table = &scores[row - row % players..][..players];
-                    let left_ahead =
-                        table[state.left(seat) as usize] > table[state.right(seat) as usize];
-                    canonical_payments_given(left_ahead, actions);
-                }
-            }
+            });
             let counts: Vec<i32> = legal.iter().map(|a| a.len() as i32).collect();
             let selected: Vec<usize> = (0..rows)
                 .filter(|&row| !legal[row].is_empty() && encode.is_none_or(|m| m[row] != 0))
@@ -248,36 +255,38 @@ impl PyVecEnv {
             let actions_total: usize = selected.iter().map(|&row| legal[row].len()).sum();
             let mut obs = vec![0.0f32; selected.len() * OBSERVATION_SIZE_V3];
             let mut features = vec![0.0f32; actions_total * width];
-            let mut ids = Vec::with_capacity(actions_total);
-            let mut seats = vec![0.0f32; players * SEAT_FEATURES_V3];
-            let mut seats_table = usize::MAX;
-            for (k, &row) in selected.iter().enumerate() {
-                let table = row / players;
-                let state = &envs[table];
-                let seat = (row % players) as PlayerId;
-                // Rows are in table order, so each table's blocks are made once.
-                if seats_table != table {
-                    encode_seats_v3(state, &scores[table * players..][..players], &mut seats);
-                    seats_table = table;
+            let mut ids = vec![0i32; actions_total];
+            let legal = &*legal;
+            let scores = &scores;
+            std::thread::scope(|scope| {
+                let (mut obs, mut features, mut ids) =
+                    (&mut obs[..], &mut features[..], &mut ids[..]);
+                let mut rest = &selected[..];
+                while !rest.is_empty() {
+                    // The selected rows of the next range of tables.
+                    let table_end = (rest[0] / players / tables_per_thread + 1) * tables_per_thread;
+                    let take = rest.partition_point(|&row| row / players < table_end);
+                    let (chunk, tail) = rest.split_at(take);
+                    rest = tail;
+                    let chunk_actions: usize = chunk.iter().map(|&row| legal[row].len()).sum();
+                    let (chunk_obs, obs_tail) = obs.split_at_mut(chunk.len() * OBSERVATION_SIZE_V3);
+                    let (chunk_features, features_tail) =
+                        features.split_at_mut(chunk_actions * width);
+                    let (chunk_ids, ids_tail) = ids.split_at_mut(chunk_actions);
+                    (obs, features, ids) = (obs_tail, features_tail, ids_tail);
+                    let encoding = RowEncoding {
+                        envs,
+                        legal,
+                        scores,
+                        players,
+                        pass_gain,
+                    };
+                    scope.spawn(move || {
+                        encoding.encode(chunk, chunk_obs, chunk_features, chunk_ids)
+                    });
                 }
-                encode_observation_from_seats_v3(
-                    state,
-                    seat,
-                    &seats,
-                    &mut obs[k * OBSERVATION_SIZE_V3..(k + 1) * OBSERVATION_SIZE_V3],
-                );
-                for action in &legal[row] {
-                    let at = ids.len() * width;
-                    let row_features = &mut features[at..at + width];
-                    let (base, extra) = row_features.split_at_mut(ACTION_FEATURES_V3);
-                    encode_action_v3(state, seat, action, base);
-                    if pass_gain {
-                        encode_pass_gain_v3(state, seat, action, extra);
-                    }
-                    ids.push(action_card_id_v3(action) as i32);
-                }
-            }
-            debug_assert_eq!(ids.len(), actions_total);
+                debug_assert!(obs.is_empty() && features.is_empty() && ids.is_empty());
+            });
             (counts, obs, features, ids)
         });
         self.observed = true;
@@ -400,6 +409,7 @@ impl PyVecEnv {
             archive_rng: RngState::from_seed(0),
             pass_gain: self.pass_gain,
             retired: vec![false; count],
+            threads: self.threads,
             envs,
         })
     }
@@ -610,6 +620,90 @@ fn action_width(pass_gain: bool) -> usize {
 /// A uniform draw in [0, 1).
 fn unit(rng: &mut RngState) -> f64 {
     (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// `observe`'s first pass over a range of tables: every seat's score (the
+/// payment rule and the encoding share it), then every seat's legal moves.
+fn observe_legal(
+    envs: &[GameState],
+    retired: &[bool],
+    legal: &mut [Vec<Action>],
+    scores: &mut [i16],
+    canonical: bool,
+) {
+    let players = legal.len() / envs.len();
+    for (t, state) in envs.iter().enumerate() {
+        let table_scores = &mut scores[t * players..(t + 1) * players];
+        for (p, score) in table_scores.iter_mut().enumerate() {
+            *score = final_score(state, p as PlayerId);
+        }
+        for seat in 0..players {
+            let actions = &mut legal[t * players + seat];
+            if retired[t] {
+                actions.clear();
+                continue;
+            }
+            let seat = seat as PlayerId;
+            legal_actions_into(state, seat, actions);
+            if canonical {
+                let left_ahead = table_scores[state.left(seat) as usize]
+                    > table_scores[state.right(seat) as usize];
+                canonical_payments_given(left_ahead, actions);
+            }
+        }
+    }
+}
+
+/// What `observe`'s second pass reads; `encode` fills one range of rows.
+#[derive(Clone, Copy)]
+struct RowEncoding<'a> {
+    envs: &'a [GameState],
+    legal: &'a [Vec<Action>],
+    scores: &'a [i16],
+    players: usize,
+    pass_gain: bool,
+}
+
+impl RowEncoding<'_> {
+    /// Encode `rows` (ascending, acting) into slices sized for exactly them.
+    fn encode(self, rows: &[usize], obs: &mut [f32], features: &mut [f32], ids: &mut [i32]) {
+        let players = self.players;
+        let width = action_width(self.pass_gain);
+        let mut seats = vec![0.0f32; players * SEAT_FEATURES_V3];
+        let mut seats_table = usize::MAX;
+        let mut at = 0;
+        for (k, &row) in rows.iter().enumerate() {
+            let table = row / players;
+            let state = &self.envs[table];
+            let seat = (row % players) as PlayerId;
+            // Rows are in table order, so each table's blocks are made once.
+            if seats_table != table {
+                encode_seats_v3(
+                    state,
+                    &self.scores[table * players..][..players],
+                    &mut seats,
+                );
+                seats_table = table;
+            }
+            encode_observation_from_seats_v3(
+                state,
+                seat,
+                &seats,
+                &mut obs[k * OBSERVATION_SIZE_V3..(k + 1) * OBSERVATION_SIZE_V3],
+            );
+            for action in &self.legal[row] {
+                let row_features = &mut features[at * width..(at + 1) * width];
+                let (base, extra) = row_features.split_at_mut(ACTION_FEATURES_V3);
+                encode_action_v3(state, seat, action, base);
+                if self.pass_gain {
+                    encode_pass_gain_v3(state, seat, action, extra);
+                }
+                ids[at] = action_card_id_v3(action) as i32;
+                at += 1;
+            }
+        }
+        debug_assert_eq!(at, ids.len());
+    }
 }
 
 fn validate_choices(legal: &[Vec<Action>], choices: &[i32]) -> PyResult<()> {
