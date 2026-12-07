@@ -225,6 +225,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--search-rows", type=int, default=64, help="exit: decisions searched per table step")
     ap.add_argument("--candidates", type=int, default=4, help="exit: top policy moves each search compares")
     ap.add_argument("--worlds", type=int, default=8, help="exit: sampled hidden hands per search")
+    ap.add_argument(
+        "--gumbel",
+        action="store_true",
+        help="exit: Gumbel top-k candidates, and learn the improved policy instead of the best move",
+    )
+    ap.add_argument("--gumbel-scale", type=float, default=50.0, help="exit --gumbel: sigma(q) = scale * q")
     add_rollout_args(ap)
     args = ap.parse_args(argv)
     assert args.search_rows * args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one search step forks too many worlds"
@@ -334,6 +340,7 @@ class Rows:
     logp: torch.Tensor  # [N] behaviour log-probability (selfplay; else 0)
     value: torch.Tensor  # [N] value estimate when acting (selfplay; else 0)
     aux_target: torch.Tensor  # [N, AUX_OUTPUTS] final points / 50 (self, left, right), NaN until the table finishes
+    policy_target: torch.Tensor  # [M] float32: the search's improved policy per action (exit --gumbel; else 0)
 
     def __len__(self) -> int:
         return len(self.counts)
@@ -352,6 +359,14 @@ class Rows:
         ids = self.action_ids[positions] * valid
         return self.obs[index].to(device), features.to(device), ids.to(device)
 
+    def policy_targets(self, index: torch.Tensor, device: torch.device) -> torch.Tensor:
+        """``policy_target`` for rows ``index``, padded with zeros like ``batch``: [B, W]."""
+        counts = self.counts[index]
+        slots = torch.arange(int(counts.max()), device=counts.device)
+        valid = slots[None, :] < counts[:, None]
+        positions = (self.offsets[index][:, None] + slots[None, :]).clamp(max=len(self.action_ids) - 1)
+        return (self.policy_target[positions] * valid).to(device)
+
     def to(self, device: torch.device) -> Rows:
         """A copy on ``device``, so an update that visits every row several
         times gathers its minibatches there instead of on the CPU."""
@@ -366,6 +381,7 @@ class Rows:
             obs=self.obs[index],
             action_features=self.action_features[positions],
             action_ids=self.action_ids[positions],
+            policy_target=self.policy_target[positions],
             offsets=offsets,
             counts=counts,
             target=self.target[index],
@@ -400,6 +416,7 @@ def observe_rows(venv: py7wonders.VecEnv, encode: np.ndarray | None, half: bool)
         logp=torch.zeros(n),
         value=torch.zeros(n),
         aux_target=torch.full((n, action_net.AUX_OUTPUTS), float("nan")),
+        policy_target=torch.zeros(len(action_features)),
     )
     return rows, index
 
@@ -421,6 +438,7 @@ def concat(parts: list[Rows]) -> Rows:
         logp=cat("logp"),
         value=cat("value"),
         aux_target=cat("aux_target"),
+        policy_target=cat("policy_target"),
     )
 
 
@@ -603,7 +621,9 @@ def evict_oldest(buffer: Rows, budget_bytes: int) -> Rows:
     return buffer.select(torch.arange(len(buffer) - keep, len(buffer)))
 
 
-def train_imitation(args, model, optimizer, buffer: Rows, rng) -> dict:
+def train_imitation(args, model, optimizer, buffer: Rows, rng, soft: bool = False) -> dict:
+    """Fit the policy to ``buffer.target`` (one move per row), or with
+    ``soft`` to the distribution ``buffer.policy_target``, plus value and aux."""
     device = device_of(model)
     model.train()
     policy_sum = value_sum = aux_sum = 0.0
@@ -611,7 +631,11 @@ def train_imitation(args, model, optimizer, buffer: Rows, rng) -> dict:
     for _ in range(args.epochs):
         for index in width_groups(buffer.counts, args.minibatch_slots, rng):
             logits, value, aux = model.heads(*buffer.batch(index, device))
-            policy_loss = F.cross_entropy(logits, buffer.target[index].to(device))
+            if soft:
+                target = buffer.policy_targets(index, device)
+                policy_loss = -(target * F.log_softmax(logits, dim=1)).sum(1).mean()
+            else:
+                policy_loss = F.cross_entropy(logits, buffer.target[index].to(device))
             value_loss = F.mse_loss(value, buffer.value_target[index].to(device))
             points_loss = aux_loss(args, aux, buffer.aux_target[index].to(device))
             loss = policy_loss + args.value_coef * value_loss + points_loss
@@ -861,7 +885,11 @@ def exit_iteration(args, model, optimizer, venvs, state: ImitationState, rng, cl
             if len(pick):
                 labeled = rows.select(torch.from_numpy(pick))
                 with clock("search"):
-                    best, gain, top = search(model, venv, labeled, seat_index[pick], args, rng)
+                    if args.gumbel:
+                        best, gain, top, policy = gumbel_search(model, venv, labeled, seat_index[pick], args, rng)
+                        labeled.policy_target = torch.from_numpy(policy)
+                    else:
+                        best, gain, top = search(model, venv, labeled, seat_index[pick], args, rng)
                 with clock("book"):
                     labeled.target = torch.from_numpy(best)
                     labeled.action_features = labeled.action_features.half()
@@ -877,7 +905,7 @@ def exit_iteration(args, model, optimizer, venvs, state: ImitationState, rng, cl
                 settle(pending, done, rank_score, scores)
     admit_ready(args, state)
     with clock("update"):
-        losses = train_imitation(args, model, optimizer, state.buffer, rng) if state.buffer is not None else {}
+        losses = train_imitation(args, model, optimizer, state.buffer, rng, soft=args.gumbel) if state.buffer is not None else {}
     buffer_mb = state.buffer.nbytes() / 2**20 if state.buffer is not None else 0.0
     gain = float(np.concatenate(gains).mean()) if gains else 0.0
     return {"searched": searched, "search_agree": agree / max(1, searched), "search_gain": gain, **losses, "buffer_mb": buffer_mb}
@@ -907,6 +935,77 @@ def search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, a
     best = mean.argmax(1)
     at = np.arange(n)
     return candidates[at, best], mean[at, best] - mean[:, 0], candidates[:, 0]
+
+
+def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng) -> tuple[np.ndarray, ...]:
+    """Gumbel AlphaZero's root search (Danihelka et al. 2022) over sampled worlds.
+
+    Candidates are ``--candidates`` moves drawn without replacement by Gumbel
+    top-k on the policy logits, each played on in ``--worlds`` shared worlds
+    like ``search``. The row plays the candidate with the highest Gumbel +
+    logit + sigma(q), and the network learns the improved policy
+    softmax(logits + sigma(q)) over every legal move, where a move the search
+    did not try takes the value head's estimate as its q. sigma(q) is
+    ``--gumbel-scale`` * q; q is a rank score in [0, 1].
+
+    Returns per row: the played move, its q minus the policy top move's
+    (completed) q, the policy's top move, and the improved policy flattened
+    like the row's actions.
+    """
+    players = venv.players
+    logits, value = root_heads(model, rows)
+    counts = rows.counts.numpy()
+    n, width = len(rows), int(counts.max())
+    slots = np.arange(width)
+    legal = slots[None, :] < counts[:, None]
+    positions = np.minimum(rows.offsets.numpy()[:, None] + slots[None, :], len(logits) - 1)
+    padded = np.where(legal, logits[positions], -np.inf)
+    perturbed = padded + rng.gumbel(size=padded.shape)
+    k = min(args.candidates, width)
+    candidates = np.argsort(-perturbed, axis=1)[:, :k]
+    valid = np.take_along_axis(legal, candidates, 1)
+
+    r, w, c = np.nonzero(np.broadcast_to(valid[:, None, :], (n, args.worlds, k)))
+    world_base = int(rng.integers(2**62))
+    seats = seat_index[r] % players
+    branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * args.worlds + w).tolist())
+    values = rollout_values(model, branch, seats, candidates[r, c], counts[r], args)
+    total = np.zeros((n, k))
+    np.add.at(total, (r, c), values)
+
+    # Completed q: searched moves their mean rank score, the rest the value head's.
+    q = np.repeat(value[:, None], width, axis=1)
+    at = np.arange(n)[:, None]
+    q_searched = total / args.worlds
+    q[at, candidates] = np.where(valid, q_searched, q[at, candidates])
+    improved = padded + args.gumbel_scale * q
+    choice = np.where(valid, np.take_along_axis(perturbed + args.gumbel_scale * q, candidates, 1), -np.inf)
+    best = candidates[np.arange(n), choice.argmax(1)]
+    top = padded.argmax(1)
+    gain = q[np.arange(n), best] - q[np.arange(n), top]
+
+    improved = improved - improved.max(1, keepdims=True)
+    policy = np.where(legal, np.exp(improved), 0.0)
+    policy /= policy.sum(1, keepdims=True)
+    flat = policy[legal].astype(np.float32)
+    assert len(flat) == len(logits), "improved policy must cover every action exactly once"
+    return best, gain, top, flat
+
+
+def root_heads(model, rows: Rows) -> tuple[np.ndarray, np.ndarray]:
+    """The policy's logit for every action, flattened like the rows' actions
+    [M], and the value head's estimate per row [N]."""
+    logits = np.zeros(len(rows.action_ids), np.float64)
+    value = np.zeros(len(rows), np.float64)
+    with torch.no_grad():
+        for index in width_groups(rows.counts, INFERENCE_SLOTS, None):
+            row_logits, row_value, _ = model.heads(*rows.batch(index, device_of(model)))
+            row_logits, row_value = row_logits.double().cpu().numpy(), row_value.double().cpu().numpy()
+            for j, i in enumerate(index.tolist()):
+                start, count = int(rows.offsets[i]), int(rows.counts[i])
+                logits[start : start + count] = row_logits[j, :count]
+            value[index.numpy()] = row_value
+    return logits, value
 
 
 def top_moves(model, rows: Rows, k: int) -> tuple[np.ndarray, np.ndarray]:
