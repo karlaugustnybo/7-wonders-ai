@@ -1283,37 +1283,64 @@ class MctsTree:
 
     Nodes are integers; roots are 0..n-1. An edge is the integer
     ``node * KEY_SPAN + action key``, so every world that reaches a node
-    shares its statistics, and a whole step's lookups run as one pass.
+    shares its statistics. Edges are kept sorted in numpy arrays, so a whole
+    step's lookups are one ``searchsorted`` and a simulation's backup is one
+    merge.
     """
 
     KEY_SPAN = 1 << 20  # above every action key (card id * 64 + ...)
 
     def __init__(self, root_values: np.ndarray):
-        self.value = list(map(float, root_values))  # value head's estimate where each node was expanded
-        self.visits: dict[int, int] = {}  # edge -> visit count
-        self.total: dict[int, float] = {}  # edge -> summed value
-        self.child: dict[int, int] = {}  # edge -> node it leads to
+        self.value = np.asarray(root_values, np.float64)  # value head's estimate where each node was expanded
+        self.edges = np.zeros(0, np.int64)  # sorted, unique
+        self.visits = np.zeros(0)
+        self.total = np.zeros(0)  # summed value
+        self.child = np.zeros(0, np.int64)  # node an edge leads to, -1 until expanded
 
-    def expand(self, edge: int, value: float) -> None:
-        self.child[edge] = len(self.value)
-        self.value.append(value)
+    def find(self, edges: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Index of each of ``edges`` in the arrays, and whether it is there."""
+        at = np.minimum(np.searchsorted(self.edges, edges), max(len(self.edges) - 1, 0))
+        if len(self.edges) == 0:
+            return at, np.zeros(np.shape(edges), bool)
+        return at, self.edges[at] == edges
 
-    def backup(self, edges: list[int], result: float) -> None:
-        for edge in edges:
-            self.visits[edge] = self.visits.get(edge, 0) + 1
-            self.total[edge] = self.total.get(edge, 0.0) + result
+    def children(self, edges: np.ndarray) -> np.ndarray:
+        """The node each edge leads to, -1 where it leads out of the tree."""
+        at, found = self.find(edges)
+        return np.where(found, self.child[at] if len(self.child) else -1, -1)
+
+    def backup(self, edges: np.ndarray, results: np.ndarray, leaf_edges: np.ndarray, leaf_values: np.ndarray) -> None:
+        """Add one simulation: each of ``edges`` (unique) gains a visit and
+        its row's result; each of ``leaf_edges`` gets a new child node valued
+        ``leaf_values``. Leaf edges are among ``edges``."""
+        merged = np.union1d(self.edges, edges)
+        old = np.searchsorted(merged, self.edges)
+        visits, total = np.zeros(len(merged)), np.zeros(len(merged))
+        child = np.full(len(merged), -1, np.int64)
+        visits[old], total[old], child[old] = self.visits, self.total, self.child
+        at = np.searchsorted(merged, edges)
+        assert len(np.unique(at)) == len(at), "an edge was backed up twice in one simulation"
+        visits[at] += 1
+        total[at] += results
+        leaf_at = np.searchsorted(merged, leaf_edges)
+        assert (child[leaf_at] < 0).all(), "a leaf edge was already expanded"
+        child[leaf_at] = len(self.value) + np.arange(len(leaf_edges))
+        self.value = np.concatenate([self.value, leaf_values])
+        self.edges, self.visits, self.total, self.child = merged, visits, total, child
 
     def stats(self, nodes: np.ndarray, keys: np.ndarray, legal: np.ndarray) -> tuple[np.ndarray, ...]:
         """Edges [R, W], visits and q (the node's value where unvisited) for
         ``keys`` [R, W] of ``nodes`` [R]; zero visits where not ``legal``."""
         assert keys.max(initial=0) < self.KEY_SPAN, "an action key overflows the edge encoding"
         edges = nodes[:, None] * self.KEY_SPAN + keys
-        flat = edges[legal].tolist()
         visits = np.zeros(edges.shape)
         total = np.zeros(edges.shape)
-        visits[legal] = [self.visits.get(e, 0) for e in flat]
-        total[legal] = [self.total.get(e, 0.0) for e in flat]
-        node_value = np.asarray(self.value)[nodes][:, None]
+        if len(self.edges):
+            at, found = self.find(edges)
+            found &= legal
+            visits[found] = self.visits[at[found]]
+            total[found] = self.total[at[found]]
+        node_value = self.value[nodes][:, None]
         q = np.where(visits > 0, total / np.maximum(visits, 1), node_value)
         return edges, visits, q
 
@@ -1363,7 +1390,11 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
         world_base = int(rng.integers(2**62))
         branch = venv.branch(tables.tolist(), seats.tolist(), (world_base + np.arange(n)).tolist())
         node = np.arange(n)  # each row's node; -1 once it left the tree
-        trail: list[list[int]] = [[] for _ in range(n)]
+        last_edge = np.full(n, -1, np.int64)  # the edge that brought each row to its node
+        trail_rows: list[np.ndarray] = []
+        trail_edges: list[np.ndarray] = []
+        leaf_rows: list[np.ndarray] = []
+        leaf_values: list[np.ndarray] = []
         result = np.full(n, np.nan)
         retired = np.zeros(n, bool)
         for t in range(ROLLOUT_STEPS_MAX):
@@ -1378,19 +1409,21 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
             if t == 0:
                 assert (step_rows.counts.numpy()[searcher_rows] == counts).all(), "a determinized world changed the root's moves"
             active = np.nonzero(np.isnan(result) & (searcher_rows >= 0))[0]
-            for i in active[node[active] < 0]:
-                # The first decision outside the tree: expand it under the
-                # move that led here, and score it by the value head.
-                tree.expand(trail[i][-1], float(step_value[searcher_rows[i]]))
-                result[i] = step_value[searcher_rows[i]]
+            # The first decision outside the tree: expand it under the move
+            # that led here, and score it by the value head.
+            leaf = active[node[active] < 0]
+            leaf_rows.append(leaf)
+            leaf_values.append(step_value[searcher_rows[leaf]])
+            result[leaf] = step_value[searcher_rows[leaf]]
             descend = active[node[active] >= 0]
             if len(descend):
                 r = searcher_rows[descend]
                 choice, edges = puct_choices(tree, node[descend], step_rows, r, action_keys(step_rows), step_logits, args.mcts_c)
                 choices[r] = choice
-                for i, edge in zip(descend.tolist(), edges.tolist(), strict=True):
-                    trail[i].append(edge)
-                    node[i] = tree.child.get(edge, -1)
+                trail_rows.append(descend)
+                trail_edges.append(edges)
+                last_edge[descend] = edges
+                node[descend] = tree.children(edges)
             if searcher_mask is None:
                 full = np.full(n * players, -1, np.int32)
             else:
@@ -1403,8 +1436,14 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
             branch.retire(np.nonzero(~np.isnan(result) & ~retired)[0].tolist())
             retired = ~np.isnan(result)
         assert not np.isnan(result).any(), f"simulations did not finish in {ROLLOUT_STEPS_MAX} steps"
-        for i in range(n):
-            tree.backup(trail[i], float(result[i]))
+        backed = np.concatenate(trail_rows) if trail_rows else np.zeros(0, np.int64)
+        leaves = np.concatenate(leaf_rows)
+        tree.backup(
+            np.concatenate(trail_edges) if trail_edges else np.zeros(0, np.int64),
+            result[backed],
+            last_edge[leaves],
+            np.concatenate(leaf_values),
+        )
     return mcts_root_results(tree, rows, keys, logits)
 
 

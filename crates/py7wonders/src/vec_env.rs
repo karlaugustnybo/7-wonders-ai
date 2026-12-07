@@ -448,21 +448,33 @@ impl PyVecEnv {
         }
         self.require_observed()?;
         let players = self.players();
-        let choices: Vec<i32> = py.detach(|| {
-            let mut agent = agents::make_agent(agent, 0);
-            self.legal
-                .iter()
-                .enumerate()
-                .map(|(row, actions)| {
-                    if actions.is_empty() {
-                        return -1;
-                    }
-                    let state = &self.envs[row / players];
-                    let chosen = agent.choose(state, (row % players) as PlayerId, actions);
-                    let index = actions.iter().position(|a| *a == chosen);
-                    index.expect("agent chose a legal action") as i32
-                })
-                .collect()
+        // The heuristic agents are deterministic, so each thread can hold
+        // its own and the choices match a serial pass.
+        let mut choices = vec![-1i32; self.legal.len()];
+        let rows_per_thread = self.envs.len().div_ceil(self.threads).max(1) * players;
+        let (envs, legal) = (&self.envs, &self.legal);
+        py.detach(|| {
+            std::thread::scope(|scope| {
+                let chunks = legal
+                    .chunks(rows_per_thread)
+                    .zip(choices.chunks_mut(rows_per_thread));
+                for (chunk, (legal, choices)) in chunks.enumerate() {
+                    let first = chunk * rows_per_thread;
+                    scope.spawn(move || {
+                        let mut agent = agents::make_agent(agent, 0);
+                        for (offset, (actions, choice)) in legal.iter().zip(choices).enumerate() {
+                            if actions.is_empty() {
+                                continue;
+                            }
+                            let row = first + offset;
+                            let state = &envs[row / players];
+                            let chosen = agent.choose(state, (row % players) as PlayerId, actions);
+                            let index = actions.iter().position(|a| *a == chosen);
+                            *choice = index.expect("agent chose a legal action") as i32;
+                        }
+                    });
+                }
+            });
         });
         Ok(i32_bytes(py, &choices))
     }
@@ -501,36 +513,36 @@ impl PyVecEnv {
         let mut done = vec![0u8; num_envs];
         let mut rank_score = vec![0.0f32; num_envs * players];
         let mut scores = vec![0.0f32; num_envs * players];
-        let envs = &mut self.envs;
         let legal = &self.legal;
         let retired = &self.retired;
+        let choices = &choices;
+        // Tables advance independently: one contiguous range per thread.
+        let tables_per_thread = num_envs.div_ceil(self.threads).max(1);
+        let envs = &mut self.envs;
         let advanced: Result<(), String> = py.detach(|| {
-            for (e, state) in envs.iter_mut().enumerate() {
-                // Only branch copies stay finished or retire; they sit out.
-                if retired[e] || matches!(state.phase, GamePhase::GameOver) {
-                    continue;
-                }
-                let joint: Vec<PlayerAction> = (0..players)
-                    .filter_map(|seat| {
-                        let row = e * players + seat;
-                        let choice = usize::try_from(choices[row]).ok()?;
-                        Some(PlayerAction {
-                            player: seat as PlayerId,
-                            action: legal[row][choice].clone(),
-                        })
+            std::thread::scope(|scope| {
+                let chunks = envs
+                    .chunks_mut(tables_per_thread)
+                    .zip(done.chunks_mut(tables_per_thread))
+                    .zip(rank_score.chunks_mut(tables_per_thread * players))
+                    .zip(scores.chunks_mut(tables_per_thread * players))
+                    .enumerate();
+                let handles: Vec<_> = chunks
+                    .map(|(chunk, (((envs, done), rank_score), scores))| {
+                        let first = chunk * tables_per_thread;
+                        let tables = TableStep {
+                            legal,
+                            retired,
+                            choices,
+                            players,
+                        };
+                        scope.spawn(move || tables.advance(first, envs, done, rank_score, scores))
                     })
                     .collect();
-                advance(state, &joint).map_err(|err| format!("table {e}: {err:?}"))?;
-                if matches!(state.phase, GamePhase::GameOver) {
-                    done[e] = 1;
-                    write_result(
-                        state,
-                        &mut rank_score[e * players..(e + 1) * players],
-                        &mut scores[e * players..(e + 1) * players],
-                    );
-                }
-            }
-            Ok(())
+                handles
+                    .into_iter()
+                    .try_for_each(|h| h.join().expect("a step thread panicked"))
+            })
         });
         advanced.map_err(PyRuntimeError::new_err)?;
         if self.restart_share > 0.0 {
@@ -651,6 +663,57 @@ fn observe_legal(
                 canonical_payments_given(left_ahead, actions);
             }
         }
+    }
+}
+
+/// What `step` reads; `advance` applies one range of tables.
+#[derive(Clone, Copy)]
+struct TableStep<'a> {
+    legal: &'a [Vec<Action>],
+    retired: &'a [bool],
+    choices: &'a [i32],
+    players: usize,
+}
+
+impl TableStep<'_> {
+    /// Advance tables `first..first + envs.len()`, writing results for the
+    /// ones that finish into the range's own output slices.
+    fn advance(
+        self,
+        first: usize,
+        envs: &mut [GameState],
+        done: &mut [u8],
+        rank_score: &mut [f32],
+        scores: &mut [f32],
+    ) -> Result<(), String> {
+        let players = self.players;
+        for (t, state) in envs.iter_mut().enumerate() {
+            let e = first + t;
+            // Only branch copies stay finished or retire; they sit out.
+            if self.retired[e] || matches!(state.phase, GamePhase::GameOver) {
+                continue;
+            }
+            let joint: Vec<PlayerAction> = (0..players)
+                .filter_map(|seat| {
+                    let row = e * players + seat;
+                    let choice = usize::try_from(self.choices[row]).ok()?;
+                    Some(PlayerAction {
+                        player: seat as PlayerId,
+                        action: self.legal[row][choice].clone(),
+                    })
+                })
+                .collect();
+            advance(state, &joint).map_err(|err| format!("table {e}: {err:?}"))?;
+            if matches!(state.phase, GamePhase::GameOver) {
+                done[t] = 1;
+                write_result(
+                    state,
+                    &mut rank_score[t * players..(t + 1) * players],
+                    &mut scores[t * players..(t + 1) * players],
+                );
+            }
+        }
+        Ok(())
     }
 }
 
