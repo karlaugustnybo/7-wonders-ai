@@ -147,23 +147,33 @@ def flat_heads(
     the h block runs once per row, not once per action, and nothing is
     concatenated. The card embedding goes through the action encoder's first
     layer as a [vocab, H] table, gathered per action. Logits match ``heads``
-    up to float summation order.
+    up to float summation order. Inference only: it works in place.
     """
+    assert not torch.is_grad_enabled(), "flat_heads works in place; call it under torch.no_grad()"
     h = model.state(obs, hands)
     width = model.config["action_size"]
     first = model.action_encoder[0][0]
     weight_features, weight_cards = first.weight[:, :width], first.weight[:, width:]
-    card_table = model.card_embedding.weight @ weight_cards.T
-    a = torch.addmm(first.bias, features[:, :width], weight_features.T) + card_table[card_ids]
-    a = model.action_encoder[1:](model.action_encoder[0][1:](a))
+    # Sums go in as addmm's input and ReLUs run in place: at ~300k actions a
+    # rollout step is bound by memory traffic, not by the matmuls.
+    card_table = torch.addmm(first.bias, model.card_embedding.weight, weight_cards.T)
+    a = torch.addmm(card_table[card_ids], features[:, :width], weight_features.T)
+    a = _linear_relu_chain(model.action_encoder[0][1:], a).relu_()
     scorer_first = model.scorer[0]
-    hidden = h.shape[1]
-    w_h, w_a, w_ha = scorer_first.weight.split(hidden, dim=1)
+    w_h, w_a, w_ha = scorer_first.weight.split(h.shape[1], dim=1)
     row = torch.repeat_interleave(torch.arange(len(counts), device=counts.device), counts)
-    z = torch.addmm(scorer_first.bias, a, w_a.T) + (h @ w_h.T)[row] + (h[row] * a) @ w_ha.T
-    logits = model.scorer[1:](z).squeeze(-1)
+    z = torch.addmm(torch.addmm(scorer_first.bias, h, w_h.T)[row], a, w_a.T)
+    z.addmm_(h[row].mul_(a), w_ha.T)
+    logits = _linear_relu_chain(model.scorer[1:], z).squeeze(-1)
     value = torch.sigmoid(model.value_head(_oracle_value_input(model, h, hands))).squeeze(-1)
     return logits, value
+
+
+def _linear_relu_chain(layers: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
+    """Run ``_mlp`` layers on ``x``, ReLUs in place (inference only)."""
+    for layer in layers:
+        x = x.relu_() if isinstance(layer, nn.ReLU) else layer(x)
+    return x
 
 
 def add_belief_head(model) -> None:
