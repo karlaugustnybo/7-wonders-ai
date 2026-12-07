@@ -1269,15 +1269,44 @@ def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.nda
     return best, gain, top, flat
 
 
-@dataclass
-class MctsNode:
-    """One information set of the searching seat: its statistics per action
-    key, shared by every sampled world that reaches it."""
+class MctsTree:
+    """Information sets of the searching seats, one tree per root row.
 
-    value: float  # value head's estimate where the node was expanded
-    visits: dict  # action key -> visit count
-    total: dict  # action key -> summed value
-    children: dict  # action key -> MctsNode
+    Nodes are integers; roots are 0..n-1. An edge is the integer
+    ``node * KEY_SPAN + action key``, so every world that reaches a node
+    shares its statistics, and a whole step's lookups run as one pass.
+    """
+
+    KEY_SPAN = 1 << 20  # above every action key (card id * 64 + ...)
+
+    def __init__(self, root_values: np.ndarray):
+        self.value = list(map(float, root_values))  # value head's estimate where each node was expanded
+        self.visits: dict[int, int] = {}  # edge -> visit count
+        self.total: dict[int, float] = {}  # edge -> summed value
+        self.child: dict[int, int] = {}  # edge -> node it leads to
+
+    def expand(self, edge: int, value: float) -> None:
+        self.child[edge] = len(self.value)
+        self.value.append(value)
+
+    def backup(self, edges: list[int], result: float) -> None:
+        for edge in edges:
+            self.visits[edge] = self.visits.get(edge, 0) + 1
+            self.total[edge] = self.total.get(edge, 0.0) + result
+
+    def stats(self, nodes: np.ndarray, keys: np.ndarray, legal: np.ndarray) -> tuple[np.ndarray, ...]:
+        """Edges [R, W], visits and q (the node's value where unvisited) for
+        ``keys`` [R, W] of ``nodes`` [R]; zero visits where not ``legal``."""
+        assert keys.max(initial=0) < self.KEY_SPAN, "an action key overflows the edge encoding"
+        edges = nodes[:, None] * self.KEY_SPAN + keys
+        flat = edges[legal].tolist()
+        visits = np.zeros(edges.shape)
+        total = np.zeros(edges.shape)
+        visits[legal] = [self.visits.get(e, 0) for e in flat]
+        total[legal] = [self.total.get(e, 0.0) for e in flat]
+        node_value = np.asarray(self.value)[nodes][:, None]
+        q = np.where(visits > 0, total / np.maximum(visits, 1), node_value)
+        return edges, visits, q
 
 
 def action_keys(rows: Rows) -> np.ndarray:
@@ -1311,14 +1340,14 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
     tables, seats = seat_index // players, seat_index % players
     logits, value = root_heads(model, rows)
     keys = action_keys(rows)
-    counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
-    roots = [MctsNode(float(value[i]), {}, {}, {}) for i in range(n)]
+    counts = rows.counts.numpy()
+    tree = MctsTree(value)
     hand_slots = acting_hand_slots(model)
     for _ in range(args.mcts):
         world_base = int(rng.integers(2**62))
         branch = venv.branch(tables.tolist(), seats.tolist(), (world_base + np.arange(n)).tolist())
-        node: list = list(roots)
-        trail: list[list] = [[] for _ in range(n)]
+        node = np.arange(n)  # each row's node; -1 once it left the tree
+        trail: list[list[int]] = [[] for _ in range(n)]
         result = np.full(n, np.nan)
         for t in range(ROLLOUT_STEPS_MAX):
             if not np.isnan(result).any():
@@ -1331,22 +1360,20 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
             searcher_rows = row_of_seat[np.arange(n) * players + seats]
             if t == 0:
                 assert (step_rows.counts.numpy()[searcher_rows] == counts).all(), "a determinized world changed the root's moves"
-            step_keys = action_keys(step_rows)
-            for i in np.nonzero(np.isnan(result) & (searcher_rows >= 0))[0]:
-                r = searcher_rows[i]
-                start, count = int(step_rows.offsets[r]), int(step_rows.counts[r])
-                if node[i] is None:
-                    # The first decision outside the tree: expand it under the
-                    # move that led here, and score it by the value head.
-                    parent, key = trail[i][-1]
-                    parent.children[key] = MctsNode(float(step_value[r]), {}, {}, {})
-                    result[i] = step_value[r]
-                    continue
-                choice = puct_choice(node[i], step_keys[start : start + count], step_logits[start : start + count], args.mcts_c)
-                key = int(step_keys[start + choice])
-                trail[i].append((node[i], key))
+            active = np.nonzero(np.isnan(result) & (searcher_rows >= 0))[0]
+            for i in active[node[active] < 0]:
+                # The first decision outside the tree: expand it under the
+                # move that led here, and score it by the value head.
+                tree.expand(trail[i][-1], float(step_value[searcher_rows[i]]))
+                result[i] = step_value[searcher_rows[i]]
+            descend = active[node[active] >= 0]
+            if len(descend):
+                r = searcher_rows[descend]
+                choice, edges = puct_choices(tree, node[descend], step_rows, r, action_keys(step_rows), step_logits, args.mcts_c)
                 choices[r] = choice
-                node[i] = node[i].children.get(key)
+                for i, edge in zip(descend.tolist(), edges.tolist(), strict=True):
+                    trail[i].append(edge)
+                    node[i] = tree.child.get(edge, -1)
             full = np.full(n * players, -1, np.int32)
             full[step_index] = choices
             done, rank_score, _ = step(branch, full)
@@ -1354,21 +1381,31 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
             result[finished] = rank_score[finished, seats[finished]]
         assert not np.isnan(result).any(), f"simulations did not finish in {ROLLOUT_STEPS_MAX} steps"
         for i in range(n):
-            for visited, key in trail[i]:
-                visited.visits[key] = visited.visits.get(key, 0) + 1
-                visited.total[key] = visited.total.get(key, 0.0) + result[i]
-    return mcts_root_results(roots, keys, logits, counts, offsets)
+            tree.backup(trail[i], float(result[i]))
+    return mcts_root_results(tree, rows, keys, logits)
 
 
-def puct_choice(node: MctsNode, keys: np.ndarray, logits: np.ndarray, c: float) -> int:
-    """The index among one row's legal moves that PUCT picks at ``node``.
-    An unvisited move takes the node's own value as its q."""
-    visits = np.array([node.visits.get(int(k), 0) for k in keys], np.float64)
-    total = np.array([node.total.get(int(k), 0.0) for k in keys], np.float64)
-    q = np.where(visits > 0, total / np.maximum(visits, 1), node.value)
-    prior = np.exp(logits - logits.max())
-    prior /= prior.sum()
-    return int(np.argmax(q + c * prior * math.sqrt(visits.sum() + 1) / (1 + visits)))
+def segment_slots(rows: Rows, index: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray]:
+    """Positions [R, W] of rows ``index``'s actions in arrays of ``size``
+    actions, clamped in range, and which of them are legal."""
+    counts, offsets = rows.counts.numpy()[index], rows.offsets.numpy()[index]
+    slots = np.arange(int(counts.max()))
+    legal = slots[None, :] < counts[:, None]
+    return np.minimum(offsets[:, None] + slots[None, :], size - 1), legal
+
+
+def puct_choices(tree: MctsTree, nodes: np.ndarray, rows: Rows, index: np.ndarray, keys: np.ndarray, logits: np.ndarray, c: float):
+    """The move PUCT picks for each of rows ``index`` at ``nodes``, as an
+    index among the row's legal moves, and the edge it takes. An unvisited
+    move takes the node's own value as its q."""
+    positions, legal = segment_slots(rows, index, len(keys))
+    edges, visits, q = tree.stats(nodes, keys[positions], legal)
+    row_logits = np.where(legal, logits[positions], -np.inf)
+    prior = np.exp(row_logits - row_logits.max(1, keepdims=True))
+    prior /= prior.sum(1, keepdims=True)
+    score = np.where(legal, q + c * prior * np.sqrt(visits.sum(1, keepdims=True) + 1) / (1 + visits), -np.inf)
+    choice = score.argmax(1)
+    return choice.astype(np.int32), edges[np.arange(len(nodes)), choice]
 
 
 def sample_segments(logits: np.ndarray, rows: Rows, rng) -> np.ndarray:
@@ -1381,22 +1418,19 @@ def sample_segments(logits: np.ndarray, rows: Rows, rng) -> np.ndarray:
     return padded.argmax(1).astype(np.int32)
 
 
-def mcts_root_results(roots: list[MctsNode], keys, logits, counts, offsets) -> tuple[np.ndarray, ...]:
+def mcts_root_results(tree: MctsTree, rows: Rows, keys: np.ndarray, logits: np.ndarray) -> tuple[np.ndarray, ...]:
     """``mcts_search``'s returns from the root statistics."""
-    n = len(roots)
-    best, top, gain = np.zeros(n, np.int64), np.zeros(n, np.int64), np.zeros(n)
+    n = len(rows)
+    positions, legal = segment_slots(rows, np.arange(n), len(keys))
+    _, visits, q = tree.stats(np.arange(n), keys[positions], legal)
+    row_logits = np.where(legal, logits[positions], -np.inf)
+    top = row_logits.argmax(1)
+    # Ties in visits go to the policy's preference; illegal slots sort last.
+    best = np.lexsort((-row_logits, -np.where(legal, visits, -1)), axis=1)[:, 0]
+    at = np.arange(n)
+    gain = q[at, best] - q[at, top]
     policy = np.zeros(len(keys), np.float32)
-    for i, root in enumerate(roots):
-        start, count = int(offsets[i]), int(counts[i])
-        row_keys, row_logits = keys[start : start + count], logits[start : start + count]
-        visits = np.array([root.visits.get(int(k), 0) for k in row_keys], np.float64)
-        total = np.array([root.total.get(int(k), 0.0) for k in row_keys], np.float64)
-        q = np.where(visits > 0, total / np.maximum(visits, 1), root.value)
-        top[i] = int(row_logits.argmax())
-        # Ties in visits go to the policy's preference.
-        best[i] = int(np.lexsort((-row_logits, -visits))[0])
-        gain[i] = q[best[i]] - q[top[i]]
-        policy[start : start + count] = visits / max(visits.sum(), 1)
+    policy[positions[legal]] = (visits / np.maximum(visits.sum(1, keepdims=True), 1))[legal]
     return best, gain, top, policy
 
 
