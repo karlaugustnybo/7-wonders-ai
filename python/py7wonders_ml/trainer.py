@@ -1319,30 +1319,74 @@ def search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, a
     greedy in every seat. A row's candidates share worlds (common random
     numbers), so their differences are not drowned by deal luck.
 
+    With ``--search-worlds-max``, rows still undecided after a round play
+    another ``--worlds`` worlds (see ``SEARCH_STOP_Z``), so the budget goes
+    to close calls; each round forks at most as many worlds as the first.
+
     Returns per row: the best move, its mean rank score minus that of the
     policy's top move, and the policy's top move.
     """
     players = venv.players
     candidates, valid = top_moves(model, rows, args.candidates)
     n, k = candidates.shape
-    # One world per (row, world, candidate) that exists, seeded per (row, world).
-    r, w, c = np.nonzero(np.broadcast_to(valid[:, None, :], (n, args.worlds, k)))
+    assert k >= 2, "search needs an alternative to the policy's top move"
+    counts = rows.counts.numpy()
+    worlds_max = max(args.worlds, args.search_worlds_max)
+    assert worlds_max == args.worlds or args.worlds >= 2, "deciding to stop needs two worlds per round"
+    # NaN marks worlds a row did not play (it stopped early) and invalid candidates.
+    per_world = np.full((n, worlds_max, k), np.nan)
     world_base = int(rng.integers(2**62))
-    seats = seat_index[r] % players
-    branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * args.worlds + w).tolist(), oracle=args.search_oracle)
-    values = rollout_values(model, branch, seats, candidates[r, c], rows.counts.numpy()[r], args)
-    per_world = np.zeros((n, args.worlds, k))
-    per_world[r, w, c] = values
-    mean = np.where(valid, per_world.mean(1), -np.inf)
+    active = np.arange(n)
+    for played in range(0, worlds_max - args.worlds + 1, args.worlds):
+        # One world per (row, world, candidate) that exists, seeded per (row, world).
+        local_r, w, c = np.nonzero(np.broadcast_to(valid[active, None, :], (len(active), args.worlds, k)))
+        r = active[local_r]
+        seats = seat_index[r] % players
+        seeds = world_base + r * worlds_max + played + w
+        branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle)
+        per_world[r, played + w, c] = rollout_values(model, branch, seats, candidates[r, c], counts[r], args)
+        if played + args.worlds >= worlds_max:
+            break
+        # Rows whose best alternative is still within SEARCH_STOP_Z of the top move play more worlds.
+        alternative = 1 + candidate_means(per_world[active, :, 1:], valid[active, 1:]).argmax(1)
+        z = paired_z(per_world[active], alternative)
+        active = active[np.abs(z) < SEARCH_STOP_Z]
+        if len(active) == 0:
+            break
+    mean = candidate_means(per_world, valid)
     best = mean.argmax(1)
     at = np.arange(n)
     if args.search_z > 0 and args.worlds > 1:
         # Paired over the shared worlds: best candidate minus the top move.
-        diff = per_world[at, :, best] - per_world[:, :, 0]
-        se = diff.std(1, ddof=1) / math.sqrt(args.worlds)
-        sure = diff.mean(1) > args.search_z * np.maximum(se, 1e-9)
+        sure = paired_z(per_world, best) > args.search_z
         best = np.where(sure, best, 0)
     return candidates[at, best], mean[at, best] - mean[:, 0], candidates[:, 0]
+
+
+# A row's search stops adding worlds once its best alternative and the top
+# move differ at |z| >= 2, the tie probe's (x6a) bar for a decided call.
+SEARCH_STOP_Z = 2.0
+
+
+def candidate_means(per_world: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """Per (row, candidate): the mean value over the worlds played; -inf for
+    a candidate that does not exist."""
+    played = np.sum(~np.isnan(per_world), axis=1)
+    mean = np.nansum(per_world, axis=1) / np.maximum(played, 1)
+    return np.where(valid, mean, -np.inf)
+
+
+def paired_z(per_world: np.ndarray, candidate: np.ndarray) -> np.ndarray:
+    """Per row: the paired z-score of ``candidate`` minus the top move (column
+    0) over the worlds the row played (the rest are NaN). The top move
+    against itself scores 0; a constant nonzero difference is certain."""
+    at = np.arange(len(per_world))
+    diff = per_world[at, :, candidate] - per_world[:, :, 0]
+    seen = np.sum(~np.isnan(diff), axis=1)
+    assert (seen >= 2).all(), "a z-score needs at least two worlds"
+    mean = np.nansum(diff, axis=1) / seen
+    spread = np.sqrt(np.nansum((diff - mean[:, None]) ** 2, axis=1) / (seen - 1))
+    return mean / np.maximum(spread / np.sqrt(seen), 1e-9)
 
 
 def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng) -> tuple[np.ndarray, ...]:
@@ -1728,6 +1772,14 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         type=float,
         default=0.0,
         help="rollout search keeps the policy's top move unless the best candidate beats it by this paired z-score (0: plain argmax)",
+    )
+    # The tie probe resolved calls with 256 worlds, a fixed 16 leaves most
+    # undecided: spend extra worlds only on rows still close after each round.
+    ap.add_argument(
+        "--search-worlds-max",
+        type=int,
+        default=0,
+        help="rollout search adds --worlds more worlds to each row whose best alternative is within |z| < 2 of the top move, up to this many (0: fixed --worlds)",
     )
     # A measurement, not a player: the search cheats by seeing hidden hands.
     ap.add_argument(
