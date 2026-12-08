@@ -62,6 +62,15 @@ stops and errors go to `queue/worker.log` in the repo; a run that fails to
 start leaves the error in `NAME/train.log`. The worker exits after 12 hours,
 molab's session cap; a new server needs Build and Start queue worker again.
 
+The server can also die early: without a connected browser tab, or when
+molab reclaims an unresponsive sandbox ("Notebook stopped … reclaimed").
+Notice it when the HF repo stops getting syncs (every run syncs every ten
+minutes). To recover, press **Relaunch** in that dialog, run all cells with
+the yellow run-all button at bottom right (cell outputs read "Model not
+found for key" until then), then Build and Start queue worker. The new
+worker reruns only queue entries without a folder, so re-queue interrupted
+runs under fresh names; their last synced `best.pt` stays usable.
+
 ## Running a job by hand
 
 The notebook's cells, top to bottom: setup, intro, **Git ref + Build**, the
@@ -177,7 +186,10 @@ commit it ran, so it is only comparable to local numbers under the same
 - A "Reconnected to an existing session" banner is normal after reopening.
   The kernel and its trainer are still alive; do not press **Restart**
   unless you mean to kill the kernel.
-- Close the preview tab when done.
+- Keep one notebook tab open while runs are going: long runs died early
+  with no connected tab. Close it once nothing needs the server.
+- A tab opened by an earlier agent session refuses actions ("belongs to
+  another agent session"); open a new tab with `reuseExistingTab: false`.
 
 ## Secrets
 
