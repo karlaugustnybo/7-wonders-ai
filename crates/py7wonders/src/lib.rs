@@ -21,6 +21,13 @@
 
 use std::sync::Arc;
 
+/// `VecEnv` steps tables on worker threads that free and grow buffers the
+/// main thread allocated (`branch` clones every table). glibc serialises
+/// those frees on the main arena's lock, so `step` did not scale past one
+/// thread on Linux; mimalloc frees to another thread's heap without a lock.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use content::BaseContent;
 use engine::actions::{
     Action, JointAction, LeaderJointAction, LeaderPlayerAction, LeaderRecruitAction, Pick,
