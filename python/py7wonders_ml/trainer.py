@@ -235,6 +235,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--minutes", type=float, default=0.0, help="stop after this much wall clock (0: no limit)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument(
+        "--wonder-sides",
+        choices=("day", "night", "random"),
+        default="day",
+        help="wonder sides of the training tables (random: a coin flip per board)",
+    )
+    ap.add_argument(
         "--patience",
         type=int,
         default=0,
@@ -415,6 +421,7 @@ def make_venvs(args) -> list[py7wonders.VecEnv]:
                 num_envs=args.num_envs,
                 players=players,
                 seed=base,
+                wonder_sides=args.wonder_sides,
                 canonical_payments=args.canonical_payments,
                 restart_share=args.restart_share,
                 pass_gain=args.pass_gain,

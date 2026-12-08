@@ -88,6 +88,7 @@ class Suite:
     opponent: str  # agent spec, e.g. "tuned", "ckpt:bench/champion.pt" or "mix:A|B"
     deals: int
     headline: bool  # counts toward the strength score
+    sides: str = "day"  # wonder sides dealt: "day", "night" or "random" (a coin flip per board)
 
 
 SUITES: dict[str, list[Suite]] = {
@@ -119,6 +120,15 @@ SUITES: dict[str, list[Suite]] = {
         Suite("7p-mixed", 7, f"{MIX}{RIVAL}|{CHAMPION}|tuned|heuristic|{RIVAL}|greedy", 60, False),
         Suite("3p-vs-tuned", 3, "tuned", 100, False),
         Suite("4p-vs-rival", 4, RIVAL, 60, False),
+    ],
+    # Night sides: every suite above deals Day boards only, as training did.
+    # Random sides are what a table of people who pick their side looks like;
+    # all-night tables are the furthest from training.
+    "sides": [
+        Suite("3p-vs-champion-random", 3, CHAMPION, 200, True, "random"),
+        Suite("7p-vs-champion-random", 7, CHAMPION, 100, True, "random"),
+        Suite("3p-vs-champion-night", 3, CHAMPION, 100, False, "night"),
+        Suite("7p-vs-tuned-random", 7, "tuned", 30, False, "random"),
     ],
 }
 
@@ -235,7 +245,7 @@ def agent_identity(spec: str) -> str:
 def play_game(candidate: Agent, seat: int, suite: Suite, deal: int) -> dict:
     """Play one deal with the candidate in `seat`; returns the env's result."""
     n = suite.players
-    env = py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + deal)
+    env = py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + deal, wonder_sides=suite.sides)
     env.reset()
     specs = suite.opponent.removeprefix(MIX).split("|") if suite.opponent.startswith(MIX) else [suite.opponent]
     # The k-th seat after the candidate gets specs[(k - 1) % len]: the field is the same
@@ -282,7 +292,7 @@ def run_suite_batched(candidate, opponent, suite: Suite, device) -> dict:
 
     n = suite.players
     games = [(d, seat) for d in range(suite.deals) for seat in range(n)]
-    envs = [py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + d) for d, _ in games]
+    envs = [py7wonders.SevenWondersEnv(players=n, seed=DEAL_BASE + d, wonder_sides=suite.sides) for d, _ in games]
     for env in envs:
         env.reset()
     nets = {True: candidate.eval().to(device), False: opponent.eval().to(device)}
