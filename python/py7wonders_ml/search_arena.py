@@ -55,12 +55,17 @@ def main(argv: list[str] | None = None) -> None:
     rng = np.random.default_rng(args.seed)
     model = action_net.load(args.model).to(args.device)
     opponent = action_net.load(args.opponent).to(args.device)
+    # Rollouts play on the branches the searcher's own observation encodes.
+    rollout_model = action_net.load(args.rollout_model).to(args.device) if args.rollout_model else model
+    assert action_net.plays_canonical(rollout_model) == action_net.plays_canonical(model), "--rollout-model must match --model's payments"
+    assert not action_net.uses_pass_gain(rollout_model) or action_net.uses_pass_gain(model), "--rollout-model reads pass gain --model does not"
+    assert not (args.mcts and args.rollout_model), "--rollout-model applies to candidate rollouts, not IS-MCTS"
     for players in args.players:
         start = time.perf_counter()
         profiler = cProfile.Profile() if args.profile else None
         if profiler:
             profiler.enable()
-        rank, points, others = play(args, model, opponent, players, rng)
+        rank, points, others = play(args, model, rollout_model, opponent, players, rng)
         if profiler:
             profiler.disable()
             pstats.Stats(profiler).sort_stats("tottime").print_stats(25)
@@ -80,6 +85,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="py7wonders_ml.search_arena")
     ap.add_argument("--model", required=True, help="the searching network")
     ap.add_argument("--opponent", required=True, help="network in every other seat, greedy")
+    ap.add_argument(
+        "--rollout-model",
+        help="network that plays (and with --rollout-depth, values) the rollouts; --model still picks the candidates",
+    )
     ap.add_argument("--players", default="3,7", help="comma-separated player counts")
     ap.add_argument("--tables", type=int, default=120, help="games per player count")
     ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
@@ -95,7 +104,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def play(args, model, rollout_model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One game per table; returns the searcher's rank score and points, and
     the mean points of its opponents, per table.
 
@@ -103,7 +112,7 @@ def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarr
     play in rounds. Table ``t`` always gets deal ``DEAL_BASE + t`` and seat
     ``t % players``, so a run's first N tables match any shorter run's."""
     rounds = [
-        play_round(args, model, opponent, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
+        play_round(args, model, rollout_model, opponent, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
         for start in range(0, args.tables, ROUND_TABLES_MAX)
     ]
     rank, points, others = (np.concatenate(parts) for parts in zip(*rounds))
@@ -112,7 +121,7 @@ def play(args, model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarr
 
 
 def play_round(
-    args, model, opponent, players: int, start: int, count: int, rng
+    args, model, rollout_model, opponent, players: int, start: int, count: int, rng
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     canonical = action_net.plays_canonical(model)
     pass_gain = action_net.uses_pass_gain(model) or action_net.uses_pass_gain(opponent)
@@ -139,7 +148,7 @@ def play_round(
         mine = searcher[seat_index]
         theirs = np.nonzero(~mine)[0]
         choices[seat_index[theirs]] = policy_act(opponent, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
-        choices[seat_index[mine]] = choose(args, model, venv, rows, seat_index, np.nonzero(mine)[0], rng)
+        choices[seat_index[mine]] = choose(args, model, rollout_model, venv, rows, seat_index, np.nonzero(mine)[0], rng)
         done, rank_score, scores = step(venv, choices)
         for e in np.nonzero(done & np.isnan(rank))[0]:
             seat = (start + e) % players
@@ -150,7 +159,7 @@ def play_round(
     return rank, points, others
 
 
-def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
+def choose(args, model, rollout_model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
     """The searcher's move for rows ``mine``: greedy, or searched in chunks
     that fit one branch."""
     choice = policy_act(model, rows.select(torch.from_numpy(mine)), sample=False)[0].numpy()
@@ -159,11 +168,13 @@ def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rn
     open_rows = np.nonzero(rows.counts.numpy()[mine] > 1)[0]
     # IS-MCTS forks one world per row per simulation; rollouts fork candidates x worlds.
     chunk = BRANCH_TABLES_MAX if args.mcts else BRANCH_TABLES_MAX // (args.candidates * args.worlds)
-    decide = mcts_search if args.mcts else search
     for start in range(0, len(open_rows), chunk):
         part = open_rows[start : start + chunk]
         picked = rows.select(torch.from_numpy(mine[part]))
-        choice[part] = decide(model, venv, picked, seat_index[mine[part]], args, rng)[0]
+        if args.mcts:
+            choice[part] = mcts_search(model, venv, picked, seat_index[mine[part]], args, rng)[0]
+        else:
+            choice[part] = search(model, venv, picked, seat_index[mine[part]], args, rng, rollout_model=rollout_model)[0]
     return choice
 
 

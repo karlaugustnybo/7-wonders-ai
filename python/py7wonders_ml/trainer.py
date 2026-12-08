@@ -1338,7 +1338,9 @@ def exit_iteration(args, model, optimizer, venvs, state: ImitationState, rng, cl
     return {"searched": searched, "search_agree": agree / max(1, searched), "search_gain": gain, **losses, "buffer_mb": buffer_mb}
 
 
-def search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng) -> tuple[np.ndarray, ...]:
+def search(
+    model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng, rollout_model=None
+) -> tuple[np.ndarray, ...]:
     """Pick each row's move among its top ``--candidates`` policy moves by
     playing each to the end in ``--worlds`` determinized worlds, the network
     greedy in every seat. A row's candidates share worlds (common random
@@ -1347,6 +1349,9 @@ def search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, a
     With ``--search-worlds-max``, rows still undecided after a round play
     another ``--worlds`` worlds (see ``SEARCH_STOP_Z``), so the budget goes
     to close calls; each round forks at most as many worlds as the first.
+
+    ``rollout_model``, when given, plays the rollouts in place of ``model``
+    (e.g. a smaller distilled network, for more worlds in the same time).
 
     Returns per row: the best move, its mean rank score minus that of the
     policy's top move, and the policy's top move.
@@ -1369,7 +1374,7 @@ def search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, a
         seats = seat_index[r] % players
         seeds = world_base + r * worlds_max + played + w
         branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle)
-        per_world[r, played + w, c] = rollout_values(model, branch, seats, candidates[r, c], counts[r], args)
+        per_world[r, played + w, c] = rollout_values(rollout_model or model, branch, seats, candidates[r, c], counts[r], args)
         if played + args.worlds >= worlds_max:
             break
         # Rows whose best alternative is still within SEARCH_STOP_Z of the top move play more worlds.
