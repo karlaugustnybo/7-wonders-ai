@@ -23,6 +23,8 @@ from .resources import apply_limits
 apply_limits()
 
 import argparse  # noqa: E402
+import cProfile  # noqa: E402
+import pstats  # noqa: E402
 import time  # noqa: E402
 
 import numpy as np  # noqa: E402
@@ -55,7 +57,13 @@ def main(argv: list[str] | None = None) -> None:
     opponent = action_net.load(args.opponent).to(args.device)
     for players in args.players:
         start = time.perf_counter()
+        profiler = cProfile.Profile() if args.profile else None
+        if profiler:
+            profiler.enable()
         rank, points, others = play(args, model, opponent, players, rng)
+        if profiler:
+            profiler.disable()
+            pstats.Stats(profiler).sort_stats("tottime").print_stats(25)
         n = len(rank)
         half_width = 196 * rank.std(ddof=1) / np.sqrt(n)
         print(
@@ -80,6 +88,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--profile", action="store_true", help="print where each player count's time went (cProfile, by own time)")
     args = ap.parse_args(argv)
     args.players = [int(p) for p in args.players.split(",")]
     assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one decision forks too many worlds"
