@@ -167,6 +167,9 @@ hidden hand while training), `--belief-coef` (predict hidden hands),
 --teacher-ckpt` (distil a network), `exit --gumbel --halving
 --rollout-sample`. `trainer search-arena ...` runs `search_arena` from the
 queue; `python -m py7wonders_ml.soup OUT A B ...` averages checkpoints.
+`trainer label` writes self-play positions labelled by a wide rollout search
+to shards, and `trainer fit --data SHARDS...` trains on them for several
+epochs (offline ExIt, `offline_exit.py`).
 
 Both modes keep `best.pt` by quick-arena strength. Accept a model only after
 the standard suite and `benchmark compare NEW BEST` says `A stronger` (see

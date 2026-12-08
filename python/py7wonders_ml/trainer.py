@@ -94,6 +94,11 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] == ["chain"]:
         run_chain(argv[1:])
         return
+    if argv[:1] in (["label"], ["fit"]):
+        from . import offline_exit
+
+        offline_exit.main(argv)
+        return
     args = parse_args(argv)
     # TF32 matmuls: several times faster on the GPU's tensor cores, and
     # plenty precise for a policy trained with clipped, noisy gradients.
@@ -1356,6 +1361,25 @@ def search(
     Returns per row: the best move, its mean rank score minus that of the
     policy's top move, and the policy's top move.
     """
+    candidates, valid, per_world = search_worlds(model, venv, rows, seat_index, args, rng, rollout_model)
+    n = len(candidates)
+    mean = candidate_means(per_world, valid)
+    best = mean.argmax(1)
+    at = np.arange(n)
+    if args.search_z > 0 and args.worlds > 1:
+        # Paired over the shared worlds: best candidate minus the top move.
+        sure = paired_z(per_world, best) > args.search_z
+        best = np.where(sure, best, 0)
+    return candidates[at, best], mean[at, best] - mean[:, 0], candidates[:, 0]
+
+
+def search_worlds(
+    model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng, rollout_model=None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``search``'s rollouts: per row its candidates (the policy's top
+    ``--candidates`` moves, best first) [N, K], which exist [N, K], and the
+    root's rank score in each world for each candidate [N, worlds_max, K],
+    NaN where not played."""
     players = venv.players
     candidates, valid = top_moves(model, rows, args.candidates)
     n, k = candidates.shape
@@ -1383,14 +1407,7 @@ def search(
         active = active[np.abs(z) < SEARCH_STOP_Z]
         if len(active) == 0:
             break
-    mean = candidate_means(per_world, valid)
-    best = mean.argmax(1)
-    at = np.arange(n)
-    if args.search_z > 0 and args.worlds > 1:
-        # Paired over the shared worlds: best candidate minus the top move.
-        sure = paired_z(per_world, best) > args.search_z
-        best = np.where(sure, best, 0)
-    return candidates[at, best], mean[at, best] - mean[:, 0], candidates[:, 0]
+    return candidates, valid, per_world
 
 
 # A row's search stops adding worlds once its best alternative and the top
