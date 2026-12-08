@@ -78,16 +78,17 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     # Before anything builds a VecEnv: observe_threads() reads torch's count.
     argv = take_threads_arg(argv)
-    if argv[:1] == ["search-arena"]:
-        # The molab queue only starts trainer modes; this one runs the search
-        # arena instead, its results in train.log and npz files in --out.
-        from . import search_arena
+    if argv[:1] in (["search-arena"], ["tie-probe"]):
+        # The molab queue only starts trainer modes; these run a measurement
+        # instead, its results in train.log and npz files in --out.
+        from . import search_arena, tie_probe
 
+        measure, stem = (search_arena.main, "arena") if argv[0] == "search-arena" else (tie_probe.main, "probe")
         rest = argv[1:]
         out = Path(rest[rest.index("--out") + 1])
         out.mkdir(parents=True, exist_ok=True)
-        rest[rest.index("--out") + 1] = str(out / "arena")
-        search_arena.main(rest)
+        rest[rest.index("--out") + 1] = str(out / stem)
+        measure(rest)
         return
     if argv[:1] == ["chain"]:
         run_chain(argv[1:])
