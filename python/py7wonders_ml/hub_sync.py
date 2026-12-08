@@ -26,7 +26,8 @@ from pathlib import Path
 from huggingface_hub import HfApi
 
 # Only finished files: action_net.save writes "*.pt.partial" and renames it.
-SYNCED_PATTERNS = ["*.pt", "train.log", "command.txt"]
+# "*.npz" are search-arena results per table, for paired comparisons.
+SYNCED_PATTERNS = ["*.pt", "*.npz", "train.log", "command.txt"]
 
 
 def main(argv: list[str] | None = None) -> int:

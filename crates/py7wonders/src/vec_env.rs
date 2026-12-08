@@ -361,11 +361,17 @@ impl PyVecEnv {
     /// from `world_seeds[i]` (equal seeds give equal worlds, so candidates
     /// can share them). The copies keep this env's payment rule, never
     /// re-deal, and report `done` once, on the step their game ends.
+    ///
+    /// `oracle` keeps every hidden hand as it really is and reseeds only
+    /// the later deals: a search that sees the other hands but not the
+    /// future, for measuring what hidden information is worth.
+    #[pyo3(signature = (tables, seats, world_seeds, oracle=false))]
     fn branch(
         &self,
         tables: Vec<usize>,
         seats: Vec<u8>,
         world_seeds: Vec<u64>,
+        oracle: bool,
     ) -> PyResult<PyVecEnv> {
         let count = tables.len();
         if count == 0 || count > BRANCH_TABLES_MAX {
@@ -390,7 +396,11 @@ impl PyVecEnv {
                 )));
             }
             let mut world = self.envs[table].clone();
-            agents::determinize(&mut world, seat, world_seed);
+            if oracle {
+                world.rng = RngState::from_seed(world_seed);
+            } else {
+                agents::determinize(&mut world, seat, world_seed);
+            }
             envs.push(world);
         }
         Ok(PyVecEnv {

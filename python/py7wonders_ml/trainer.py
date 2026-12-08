@@ -1257,7 +1257,7 @@ def search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, a
     r, w, c = np.nonzero(np.broadcast_to(valid[:, None, :], (n, args.worlds, k)))
     world_base = int(rng.integers(2**62))
     seats = seat_index[r] % players
-    branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * args.worlds + w).tolist())
+    branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * args.worlds + w).tolist(), oracle=args.search_oracle)
     values = rollout_values(model, branch, seats, candidates[r, c], rows.counts.numpy()[r], args)
     total = np.zeros((n, k))
     np.add.at(total, (r, c), values)
@@ -1305,7 +1305,7 @@ def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.nda
         # Candidates of a row share each round's worlds; rounds draw new ones.
         world_base = int(rng.integers(2**62))
         seats = seat_index[r] % players
-        branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * worlds + w).tolist())
+        branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * worlds + w).tolist(), oracle=args.search_oracle)
         values = rollout_values(model, branch, seats, candidates[r, c], counts[r], args)
         np.add.at(total, (r, c), values)
         np.add.at(visits, (r, c), 1)
@@ -1446,7 +1446,7 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
         searcher_mask[np.arange(n) * players + seats] = True
     for _ in range(args.mcts):
         world_base = int(rng.integers(2**62))
-        branch = venv.branch(tables.tolist(), seats.tolist(), (world_base + np.arange(n)).tolist())
+        branch = venv.branch(tables.tolist(), seats.tolist(), (world_base + np.arange(n)).tolist(), oracle=args.search_oracle)
         node = np.arange(n)  # each row's node; -1 once it left the tree
         last_edge = np.full(n, -1, np.int64)  # the edge that brought each row to its node
         trail_rows: list[np.ndarray] = []
@@ -1625,6 +1625,12 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         choices=["network", "tuned", "heuristic"],
         default="network",
         help="--mcts: who plays the other seats in simulations: the policy, sampled, or a built-in agent (much cheaper)",
+    )
+    # A measurement, not a player: the search cheats by seeing hidden hands.
+    ap.add_argument(
+        "--search-oracle",
+        action="store_true",
+        help="search worlds keep the real hidden hands (only later deals are resampled)",
     )
 
 
