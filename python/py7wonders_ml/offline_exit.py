@@ -229,30 +229,37 @@ def fit(args) -> None:
     heldout = torch.from_numpy((labels["game"] * 7919 + labels["seed"] * 104_729) % args.heldout_every == 0)
     train_rows = rows.select(torch.nonzero(~heldout).squeeze(1))
     test_rows = rows.select(torch.nonzero(heldout).squeeze(1))
-    test_best = torch.from_numpy(labels["best"][heldout.numpy()])
+    test_labels = {key: labels[key][heldout.numpy()] for key in ("best", "candidates", "mean")}
     print(f"fit: {len(train_rows)} train rows, {len(test_rows)} held out, from {len(args.data)} shards; device={args.device}", flush=True)
+    # The gain if the network played the target's top move everywhere; the
+    # max over noisy means biases it upward, so it is a loose ceiling.
+    hit = test_labels["candidates"] == test_labels["best"][:, None]
+    ceiling = (np.where(hit, test_labels["mean"], 0.0).sum(1) - test_labels["mean"][:, 0]).mean()
+    print(f"fit: held-out gain ceiling {ceiling:.4f}", flush=True)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     rng = np.random.default_rng(args.seed)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    report(0, evaluate(args, model, test_rows, test_best), None)
+    report(0, evaluate(args, model, test_rows, test_labels), None)
     best = -math.inf
     start = time.time()
     epochs, args.epochs = args.epochs, 1  # train_imitation makes args.epochs passes per call
     for epoch in range(1, epochs + 1):
         losses = train_imitation(args, model, optimizer, train_rows, rng, soft=True)
+        stats = {**losses, **evaluate(args, model, test_rows, test_labels)}
         strength = arena_strength(model)
-        meta = {"mode": "fit", "epoch": epoch, "quick_strength": strength, "args": vars(args)}
+        meta = {"mode": "fit", "epoch": epoch, "quick_strength": strength, "heldout_gain": stats["heldout_gain"], "args": vars(args)}
         action_net.save(model, out / "latest.pt", **meta)
         note = ""
-        if strength > best:
-            best = strength
+        # The held-out search gain is far less noisy than a quick arena.
+        if stats["heldout_gain"] > best:
+            best = stats["heldout_gain"]
             action_net.save(model, out / "best.pt", **meta)
             note = "  (new best)"
-        report(epoch, {**losses, **evaluate(args, model, test_rows, test_best)}, f"quick {strength:.1f}{note}")
+        report(epoch, stats, f"quick {strength:.1f}{note}")
         if time.time() - start >= args.minutes * 60:
             break
-    print(f"done; best quick strength {best:.1f}; checkpoints in {out}", flush=True)
+    print(f"done; best held-out gain {best:.4f}; checkpoints in {out}", flush=True)
 
 
 def report(epoch: int, stats: dict[str, float], note: str | None) -> None:
@@ -330,18 +337,32 @@ def prior_policy(model, rows: Rows) -> np.ndarray:
     return prior
 
 
-def evaluate(args, model, rows: Rows, best: torch.Tensor) -> dict[str, float]:
+def evaluate(args, model, rows: Rows, labels: dict[str, np.ndarray]) -> dict[str, float]:
     """Held-out soft cross-entropy, agreement with the target's best move,
-    and value error against the value target."""
+    value error against the value target, and the search gain: how much
+    better the search scores the network's move than the prior's top move.
+    A move outside the searched candidates counts as the worst candidate."""
     device = device_of(model)
     model.eval()
-    loss_sum = agree = value_sum = 0.0
+    choice = np.zeros(len(rows), np.int64)
+    loss_sum = value_sum = 0.0
     with torch.no_grad():
         for index in width_groups(rows.counts, args.minibatch_slots, None):
             logits, value, _ = model.heads(*rows.batch(index, device))
             target = rows.policy_targets(index, device)
             loss_sum += float(-(target * F.log_softmax(logits, dim=1)).sum())
-            agree += float((logits.argmax(1).cpu() == best[index]).sum())
+            choice[index.numpy()] = logits.argmax(1).cpu().numpy()
             value_sum += float(((value.cpu() - rows.value_target[index]) ** 2).sum())
+    candidates, mean = labels["candidates"], labels["mean"]
+    valid = candidates >= 0
+    hit = valid & (candidates == choice[:, None])
+    worst = np.where(valid, mean, np.inf).min(1)
+    chosen = np.where(hit.any(1), np.where(hit, mean, 0.0).sum(1), worst)
     n = max(1, len(rows))
-    return {"heldout_policy_loss": loss_sum / n, "heldout_agree": agree / n, "heldout_value_mse": value_sum / n}
+    return {
+        "heldout_policy_loss": loss_sum / n,
+        "heldout_value_mse": value_sum / n,
+        "heldout_agree": float((choice == labels["best"]).mean()),
+        "heldout_off_candidates": float(1.0 - hit.any(1).mean()),
+        "heldout_gain": float((chosen - mean[:, 0]).mean()),
+    }
