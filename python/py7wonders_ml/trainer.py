@@ -61,7 +61,7 @@ import torch.nn.functional as F  # noqa: E402
 
 import py7wonders  # noqa: E402
 
-from . import action_net  # noqa: E402
+from . import action_net, value_net  # noqa: E402
 from .action_net import ActionScoringNet  # noqa: E402
 
 # Training deals must stay clear of the arena's held-out seeds.
@@ -98,6 +98,9 @@ def main(argv: list[str] | None = None) -> None:
         from . import offline_exit
 
         offline_exit.main(argv)
+        return
+    if argv[:1] == ["value"]:
+        value_net.main(argv)
         return
     args = parse_args(argv)
     # TF32 matmuls: several times faster on the GPU's tensor cores, and
@@ -1639,6 +1642,7 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
     top move's, the policy's top move, and the visit share of every legal
     move flattened like the row's actions (the soft target).
     """
+    assert not args.value_model, "--value-model scores cut rollouts, not IS-MCTS leaves"
     players = venv.players
     n = len(rows)
     tables, seats = seat_index // players, seat_index % players
@@ -1829,6 +1833,10 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         help="cut rollouts after this many steps and score them with the value head (0: play to the end)",
     )
     ap.add_argument(
+        "--value-model",
+        help="value net (trainer value) that scores cut rollouts in place of the rollout network's value head",
+    )
+    ap.add_argument(
         "--rollout-sample",
         action="store_true",
         help="network rollouts sample each move from the policy instead of playing its top move",
@@ -1882,10 +1890,11 @@ def rollout_values(
     then ``--rollout`` plays every seat. Returns the root's rank score.
 
     With ``--rollout-depth D``, a table still playing after ``D`` steps is
-    instead scored by the network's value head for the root seat, at the
-    first step from then on where the root acts. The value head predicts the
-    same rank score, so both kinds of value average together.
+    instead scored by the network's value head (or ``--value-model``) for
+    the root seat, at the first step from then on where the root acts. Both
+    predict the same rank score, so both kinds of value average together.
     """
+    assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
     players = branch.players
     tables = branch.num_envs
     roots = np.arange(tables) * players + seats
@@ -1921,7 +1930,10 @@ def rollout_values(
             choices[roots] = forced
         if cut:
             valued = np.isnan(value) & (root_row >= 0)
-            value[valued] = unshaped_value(model, branch, roots[valued], row_value.numpy()[root_row[valued]])
+            if args.value_model:
+                value[valued] = value_net.estimate(args.value_model, rows.obs[root_row[valued]], device_of(model))
+            else:
+                value[valued] = unshaped_value(model, branch, roots[valued], row_value.numpy()[root_row[valued]])
         done, rank_score, _ = step(branch, choices)
         finished = done & np.isnan(value)
         value[finished] = rank_score[finished, seats[finished]]

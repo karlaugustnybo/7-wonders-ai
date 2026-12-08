@@ -169,7 +169,10 @@ hidden hand while training), `--belief-coef` (predict hidden hands),
 queue; `python -m py7wonders_ml.soup OUT A B ...` averages checkpoints.
 `trainer label` writes self-play positions labelled by a wide rollout search
 to shards, and `trainer fit --data SHARDS...` trains on them for several
-epochs (offline ExIt, `offline_exit.py`).
+epochs (offline ExIt, `offline_exit.py`). `trainer value --policy MODEL`
+trains a separate value net (`value_net.py`) on fresh greedy self-play
+outcomes; search scores cut rollouts with it via `--value-model PATH`
+(with `--rollout-depth`).
 
 Both modes keep `best.pt` by quick-arena strength. Accept a model only after
 the standard suite and `benchmark compare NEW BEST` says `A stronger` (see
