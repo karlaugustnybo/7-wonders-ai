@@ -69,6 +69,7 @@ ARENA_DEAL_BASE = 900_000_000
 SEED_STRIDE = 10_000_000  # seeds per VecEnv; each finished table uses one
 INFERENCE_SLOTS = 65_536  # padded action slots per no-grad forward pass while acting
 BRANCH_TABLES_MAX = 8192  # VecEnv.branch's limit on worlds per call
+FORK_AT_MAX = 18  # --fork-groups forks at a random step below the shortest game
 ROLLOUT_STEPS_MAX = 64  # a base game takes 18-20 steps; the bound only guards a stall
 POINTS_SCALE = 50.0  # aux targets are final points / 50
 WANDB_PROJECT = "7-wonders"
@@ -326,6 +327,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--gae-lambda", type=float, default=0.95)
     ap.add_argument("--kl-max", type=float, default=0.03)
     ap.add_argument(
+        "--fork-groups",
+        type=int,
+        default=0,
+        help="selfplay: live tables per venv and iteration forked --fork-size ways for a sibling baseline (0: off)",
+    )
+    ap.add_argument("--fork-size", type=int, default=8, help="selfplay --fork-groups: copies of each forked table")
+    ap.add_argument(
         "--shaping",
         type=float,
         default=0.0,
@@ -370,6 +378,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     args.players = [int(p) for p in args.players.split(",")]
     # Search reads the value head at the root, where an oracle would see hidden cards.
     assert not (args.oracle and args.mode == "exit"), "--oracle trains a critic for selfplay/imitate, not search"
+    if args.fork_groups:
+        assert args.mode == "selfplay", "--fork-groups replaces PPO's baseline; it has no meaning for td or exit"
+        assert args.fork_size >= 2, "a leave-one-out baseline needs at least two copies"
+        assert not args.rnad, "--fork-groups scores whole games and ignores --rnad's per-step reward"
+        assert args.fork_groups * args.fork_size <= BRANCH_TABLES_MAX, "--fork-groups x --fork-size is over the branch limit"
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
     return args
@@ -490,7 +503,7 @@ class Rows:
     target: torch.Tensor  # [N] int64: teacher label (imitate) or action taken (selfplay)
     value_target: torch.Tensor  # [N] float32, NaN until the table finishes
     logp: torch.Tensor  # [N] behaviour log-probability (selfplay; else 0)
-    value: torch.Tensor  # [N] value estimate when acting (selfplay; else 0)
+    value: torch.Tensor  # [N] PPO's baseline: the value estimate when acting, or the sibling mean for forked rows (else 0)
     aux_target: torch.Tensor  # [N, AUX_OUTPUTS] final points / 50 (self, left, right), NaN until the table finishes
     policy_target: torch.Tensor  # [M] float32: the search's improved policy per action (exit --gumbel; else 0)
     potential: torch.Tensor  # [N] float32 shaping potential when acting (selfplay --shaping; else 0)
@@ -962,17 +975,24 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
     learner_rank: list[float] = []
     # Opponent rows are cut from the learner's, so fetch hands for whoever reads more.
     slots = max([action_net.hand_slots(model)] + [acting_hand_slots(o) for o in opponents])
-    finished = steps = 0
+    finished = steps = fork_count = 0
     games_per_venv = max(1, args.games // len(venvs))
     for venv in venvs:
         players = venv.players
         pending = Pending(venv.num_envs)
         done_here = 0
+        # No table finishes before step 18, so the fork always happens.
+        fork_at = rng.integers(FORK_AT_MAX) if args.fork_groups else -1
         # A table finishes in ~20 steps; the bound only guards against a stall.
-        for _ in range(100 * games_per_venv):
+        for t in range(100 * games_per_venv):
             if done_here >= games_per_venv:
                 break
             steps += 1
+            if t == fork_at:
+                with clock("fork"):
+                    forked = fork_rows(args, model, venv, rng, slots)
+                    fork_count += sum(len(rows) for rows in forked)
+                    collected.extend(forked)
             with clock("book"):
                 seeds = np.array(venv.seeds(), np.uint64)
                 table_learner = learner_seats(seeds, players, args.self_play_share)
@@ -1021,7 +1041,58 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
     with clock("update"):
         update = td_update if args.mode == "td" else ppo_update
         stats = update(args, model, optimizer, collected, rng)
-    return {"games": finished, "steps": steps, "learner_rank": float(np.mean(learner_rank)), **stats}
+    fork = {"fork_rows": fork_count} if args.fork_groups else {}
+    return {"games": finished, "steps": steps, "learner_rank": float(np.mean(learner_rank)), **fork, **stats}
+
+
+def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> list[Rows]:
+    """Same-position groups (--fork-groups): fork that many live tables
+    --fork-size ways, each copy with the real hands and its group's shared
+    future decks, and play every copy out with the learner in every seat.
+
+    A seat's advantage is its final rank minus the mean rank of the same
+    seat in its sibling copies (leave one out). The siblings share the
+    position and the deals, so the baseline removes their luck without a
+    value head, and it is unbiased: no sibling sees this copy's moves.
+    PPO reads the advantage as ``value_target - value``, so ``value``
+    holds the baseline. The value head learns the Monte Carlo return.
+    """
+    players = venv.players
+    size = args.fork_size
+    tables = rng.choice(venv.num_envs, size=min(args.fork_groups, venv.num_envs), replace=False)
+    seeds = rng.integers(2**62, size=len(tables))
+    copies = len(tables) * size
+    branch = venv.branch(np.repeat(tables, size).tolist(), [0] * copies, np.repeat(seeds, size).tolist(), oracle=True)
+    played: list[tuple[Rows, np.ndarray]] = []
+    rank = np.full((copies, players), np.nan, np.float32)
+    aux = np.full((copies, players, action_net.AUX_OUTPUTS), np.nan, np.float32)
+    for _ in range(ROLLOUT_STEPS_MAX):
+        if not np.isnan(rank[:, 0]).any():
+            break
+        rows, seat_index = observe_rows(branch, None, False, hand_slots)
+        rows.target, rows.logp, _ = policy_act(model, rows, sample=True)
+        if args.shaping:
+            rows.potential = torch.from_numpy(args.shaping * margins(branch)[seat_index])
+        choices = np.full(copies * players, -1, np.int32)
+        choices[seat_index] = rows.target.numpy()
+        played.append((rows, seat_index))
+        done, rank_score, scores = step(branch, choices)
+        for e in np.nonzero(done)[0]:
+            rank[e] = rank_score[e]
+            aux[e] = aux_targets(scores[e])
+    assert not np.isnan(rank).any(), f"forked tables did not finish in {ROLLOUT_STEPS_MAX} steps"
+    grouped = rank.reshape(len(tables), size, players)
+    sibling_mean = ((grouped.sum(1, keepdims=True) - grouped) / (size - 1)).reshape(-1)
+    final = rank.reshape(-1)
+    aux = aux.reshape(copies * players, action_net.AUX_OUTPUTS)
+    for rows, seat_index in played:
+        # The shaping potential telescopes to minus its value at this step,
+        # the same in every copy: it leaves the advantage alone and gives
+        # the shaped value head its usual target (see finish_trajectories).
+        rows.value_target = torch.from_numpy(final[seat_index]) - rows.potential
+        rows.value = torch.from_numpy(sibling_mean[seat_index]) - rows.potential
+        rows.aux_target = torch.from_numpy(aux[seat_index])
+    return [rows for rows, _ in played]
 
 
 def margins(venv: py7wonders.VecEnv) -> np.ndarray:
