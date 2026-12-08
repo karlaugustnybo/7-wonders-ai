@@ -339,6 +339,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     ap.add_argument("--fork-size", type=int, default=8, help="selfplay --fork-groups: copies of each forked table")
     ap.add_argument(
+        "--fork-greedy",
+        action="store_true",
+        help="selfplay --fork-groups: copies sample only their first move and play on greedily; only that move trains",
+    )
+    ap.add_argument(
+        "--margin-reward",
+        type=float,
+        default=0.0,
+        help="selfplay: final reward is the rank score plus this times the final point margin / 50 (0: rank only)",
+    )
+    ap.add_argument(
         "--shaping",
         type=float,
         default=0.0,
@@ -388,6 +399,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.fork_size >= 2, "a leave-one-out baseline needs at least two copies"
         assert not args.rnad, "--fork-groups scores whole games and ignores --rnad's per-step reward"
         assert args.fork_groups * args.fork_size <= BRANCH_TABLES_MAX, "--fork-groups x --fork-size is over the branch limit"
+    assert args.fork_groups or not args.fork_greedy, "--fork-greedy needs --fork-groups"
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
     return args
@@ -1063,7 +1075,7 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                 done, rank_score, scores = step(venv, choices)
             with clock("book"):
                 for e in np.nonzero(done)[0]:
-                    finish_trajectories(pending.take(e), rank_score[e], scores[e], args.gae_lambda)
+                    finish_trajectories(pending.take(e), final_reward(args, rank_score[e], scores[e]), scores[e], args.gae_lambda)
                     learner_rank.extend(rank_score[e][table_learner[e]])
                     done_here += 1
         finished += done_here
@@ -1086,6 +1098,12 @@ def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> lis
     value head, and it is unbiased: no sibling sees this copy's moves.
     PPO reads the advantage as ``value_target - value``, so ``value``
     holds the baseline. The value head learns the Monte Carlo return.
+
+    With --fork-greedy only the first step samples and every later move is
+    the argmax. The copies share their deals, so a copy's result depends
+    only on the first moves its seats sampled: the advantage of that first
+    move is free of the noise of the rest of the game. Only the first
+    step's rows train, since the greedy moves after it are off-policy.
     """
     players = venv.players
     size = args.fork_size
@@ -1096,19 +1114,21 @@ def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> lis
     played: list[tuple[Rows, np.ndarray]] = []
     rank = np.full((copies, players), np.nan, np.float32)
     aux = np.full((copies, players, action_net.AUX_OUTPUTS), np.nan, np.float32)
-    for _ in range(ROLLOUT_STEPS_MAX):
+    for step_index in range(ROLLOUT_STEPS_MAX):
         if not np.isnan(rank[:, 0]).any():
             break
+        trains = step_index == 0 or not args.fork_greedy
         rows, seat_index = observe_rows(branch, None, False, hand_slots)
-        rows.target, rows.logp, _ = policy_act(model, rows, sample=True)
+        rows.target, rows.logp, _ = policy_act(model, rows, sample=trains)
         if args.shaping:
             rows.potential = torch.from_numpy(args.shaping * margins(branch)[seat_index])
         choices = np.full(copies * players, -1, np.int32)
         choices[seat_index] = rows.target.numpy()
-        played.append((rows, seat_index))
+        if trains:
+            played.append((rows, seat_index))
         done, rank_score, scores = step(branch, choices)
         for e in np.nonzero(done)[0]:
-            rank[e] = rank_score[e]
+            rank[e] = final_reward(args, rank_score[e], scores[e])
             aux[e] = aux_targets(scores[e])
     assert not np.isnan(rank).any(), f"forked tables did not finish in {ROLLOUT_STEPS_MAX} steps"
     grouped = rank.reshape(len(tables), size, players)
@@ -1123,6 +1143,17 @@ def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> lis
         rows.value = torch.from_numpy(sibling_mean[seat_index]) - rows.potential
         rows.aux_target = torch.from_numpy(aux[seat_index])
     return [rows for rows, _ in played]
+
+
+def final_reward(args, rank_score: np.ndarray, scores: np.ndarray) -> np.ndarray:
+    """Per seat [P]: the rank score, plus --margin-reward times the seat's
+    final points minus its opponents' mean, / POINTS_SCALE. The margin
+    separates a narrow loss from a rout, so it carries more signal per game
+    than the rank alone, but it also changes what the policy optimises."""
+    if not args.margin_reward:
+        return rank_score
+    others = (scores.sum() - scores) / (len(scores) - 1)
+    return (rank_score + args.margin_reward * (scores - others) / POINTS_SCALE).astype(np.float32)
 
 
 def margins(venv: py7wonders.VecEnv) -> np.ndarray:
