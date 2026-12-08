@@ -17,7 +17,15 @@ training on it (a held-out set for free), then trains on it once.
 
 ``--eval-data`` takes label shards; their rows' search means are the
 yardstick above, and best.pt is kept by it (else by the chunk's error).
-Rollouts play greedily, like search's, so train on greedy play.
+That yardstick only covers positions on the policy's own path. A depth-1
+search asks about the positions right after its other candidates, which
+greedy play never reaches: a net trained on greedy play (0.040) searched
+worse at depth 1 than y5's head (41.9 vs 45.4). ``--explore P`` has each
+decision, with probability P, play a uniform pick among the policy's top
+``--explore-moves`` (search's candidates), so those positions and their
+outcomes are in the data; the values learned are the slightly perturbed
+policy's. At 2 CPU minutes ``--explore 0.1`` did not help (41.7), and at
+depth 3 the greedy net matched y5's head within noise (59.8 vs 60.9).
 """
 
 from __future__ import annotations
@@ -119,6 +127,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--lr", type=float, default=1e-3, help="peak; decays to 0 on a cosine over --minutes")
     ap.add_argument("--minibatch", type=int, default=4096)
+    ap.add_argument("--explore", type=float, default=0.0, help="share of decisions that play a uniform pick among the policy's top --explore-moves")
+    ap.add_argument("--explore-moves", type=int, default=4)
     ap.add_argument("--eval-data", nargs="*", default=[], help="label shards: held-out rows scored against their search means")
     ap.add_argument("--minutes", type=float, default=60.0)
     ap.add_argument("--seed", type=int, default=0)
@@ -129,6 +139,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     assert len(args.players) * VALUE_SEED_GROUP_STRIDE <= VALUE_SEED_STRIDE, "too many player counts for the seed block"
     assert VALUE_SEED_BASE + (args.seed + 1) * VALUE_SEED_STRIDE <= 700_000_000, "value deals would reach the labels'"
     assert args.chunk_rows >= args.minibatch, "a chunk must hold a minibatch"
+    assert 0.0 <= args.explore <= 1.0, "--explore is a probability"
+    assert args.explore_moves >= 2, "exploring needs an alternative to the top move"
     return args
 
 
@@ -153,6 +165,7 @@ def train(args) -> None:
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     eval_obs, eval_target = load_eval(args.eval_data)
     outcome = Outcomes()
+    rng = np.random.default_rng(args.seed)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     print(f"value: policy={args.policy} players={args.players} tables={args.num_envs} per count, eval rows {len(eval_obs)}, device={args.device}", flush=True)
@@ -160,7 +173,7 @@ def train(args) -> None:
     start = time.time()
     trained = 0
     for chunk in itertools.count():
-        obs, target = play_chunk(args, policy, groups, games, outcome)
+        obs, target = play_chunk(args, policy, groups, games, outcome, rng)
         chunk_mse = mse(model, obs, target, args.device)
         eval_mse = mse(model, eval_obs, eval_target, args.device) if len(eval_obs) else chunk_mse
         if eval_mse < best:
@@ -206,10 +219,10 @@ class Outcomes:
         return np.where(known, self.rank[np.minimum(game, len(self.rank) - 1), seat], np.nan)
 
 
-def play_chunk(args, policy, groups: list[Tables], games: itertools.count, outcome: Outcomes) -> tuple[torch.Tensor, torch.Tensor]:
+def play_chunk(args, policy, groups: list[Tables], games: itertools.count, outcome: Outcomes, rng) -> tuple[torch.Tensor, torch.Tensor]:
     """Step every group until ``--chunk-rows`` rows have outcomes; returns
     them and keeps rows of unfinished games for the next chunk."""
-    from .trainer import observe_rows, policy_act, step
+    from .trainer import observe_rows, step
 
     ready_obs: list[np.ndarray] = []
     ready_target: list[np.ndarray] = []
@@ -220,7 +233,7 @@ def play_chunk(args, policy, groups: list[Tables], games: itertools.count, outco
             rows, seat_index = observe_rows(venv, None, half=False)
             group.steps.append((rows.obs.numpy().astype(np.float16), group.game[seat_index // players] * 7 + seat_index % players))
             choices = np.full(venv.num_envs * players, -1, np.int32)
-            choices[seat_index] = policy_act(policy, rows, sample=False)[0].numpy()
+            choices[seat_index] = act(args, policy, rows, rng)
             done, rank_score, _ = step(venv, choices)
             for e in np.nonzero(done)[0]:
                 outcome.record(int(group.game[e]), rank_score[e])
@@ -232,6 +245,21 @@ def play_chunk(args, policy, groups: list[Tables], games: itertools.count, outco
                 ready_target.append(outcome.lookup(key))
                 ready += len(obs)
     return torch.from_numpy(np.concatenate(ready_obs)), torch.from_numpy(np.concatenate(ready_target))
+
+
+def act(args, policy, rows, rng) -> np.ndarray:
+    """The policy's top move per row; with ``--explore``, a share of rows
+    play a uniform pick among its top ``--explore-moves`` instead."""
+    from .trainer import policy_act, top_moves
+
+    choice = policy_act(policy, rows, sample=False)[0].numpy()
+    explore = np.nonzero(rng.random(len(choice)) < args.explore)[0]
+    if len(explore):
+        candidates, valid = top_moves(policy, rows.select(torch.from_numpy(explore)), args.explore_moves)
+        # A uniform pick among each row's valid candidates (the top move always is).
+        pick = np.floor(rng.random(len(explore)) * valid.sum(1)).astype(np.int64)
+        choice[explore] = candidates[np.arange(len(explore)), pick]
+    return choice
 
 
 def train_chunk(args, model: ValueNet, optimizer, obs: torch.Tensor, target: torch.Tensor, elapsed: float) -> None:
