@@ -47,6 +47,8 @@ from .trainer import (  # noqa: E402
 
 DEAL_BASE = 950_000_000  # above the trainer's seeds and away from the arena's
 ROUND_TABLES_MAX = 1024  # VecEnv's limit on tables
+# Columns of VecEnv.finished_breakdowns; guild points count as commercial.
+BREAKDOWN = ("civilian", "military", "treasury", "science", "commercial", "wonder", "total")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -65,7 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         profiler = cProfile.Profile() if args.profile else None
         if profiler:
             profiler.enable()
-        rank, points, others = play(args, model, rollout_model, opponent, players, rng)
+        rank, points, others, breakdown = play(args, model, rollout_model, opponent, players, rng)
         if profiler:
             profiler.disable()
             pstats.Stats(profiler).sort_stats("tottime").print_stats(25)
@@ -77,8 +79,9 @@ def main(argv: list[str] | None = None) -> None:
             f"  opponents={others.mean():.1f}  ({time.perf_counter() - start:.0f} s)",
             flush=True,
         )
+        print("    points by category: " + "  ".join(f"{name} {breakdown[:, i].mean():.1f}" for i, name in enumerate(BREAKDOWN[:-1])), flush=True)
         if args.out:
-            np.savez(f"{args.out}-{players}p.npz", rank=rank, points=points, others=others)
+            np.savez(f"{args.out}-{players}p.npz", rank=rank, points=points, others=others, breakdown=breakdown)
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -104,9 +107,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def play(args, model, rollout_model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """One game per table; returns the searcher's rank score and points, and
-    the mean points of its opponents, per table.
+def play(args, model, rollout_model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """One game per table; returns the searcher's rank score and points, the
+    mean points of its opponents, and the searcher's points by category
+    (``BREAKDOWN``), per table.
 
     ``VecEnv`` holds at most ``ROUND_TABLES_MAX`` tables, so larger counts
     play in rounds. Table ``t`` always gets deal ``DEAL_BASE + t`` and seat
@@ -115,14 +119,15 @@ def play(args, model, rollout_model, opponent, players: int, rng) -> tuple[np.nd
         play_round(args, model, rollout_model, opponent, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
         for start in range(0, args.tables, ROUND_TABLES_MAX)
     ]
-    rank, points, others = (np.concatenate(parts) for parts in zip(*rounds))
+    rank, points, others, breakdown = (np.concatenate(parts) for parts in zip(*rounds))
     assert len(rank) == args.tables
-    return rank, points, others
+    assert (breakdown[:, -1] == points).all(), "breakdown total disagrees with the score"
+    return rank, points, others, breakdown
 
 
 def play_round(
     args, model, rollout_model, opponent, players: int, start: int, count: int, rng
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     canonical = action_net.plays_canonical(model)
     pass_gain = action_net.uses_pass_gain(model) or action_net.uses_pass_gain(opponent)
     venv = py7wonders.VecEnv(
@@ -139,6 +144,7 @@ def play_round(
     rank = np.full(tables, np.nan)
     points = np.full(tables, np.nan)
     others = np.full(tables, np.nan)
+    breakdown = np.zeros((tables, len(BREAKDOWN)), np.float32)
     # Every table plays one deal; tables re-dealt after finishing are ignored.
     for _ in range(64):
         if not np.isnan(rank).any():
@@ -150,13 +156,15 @@ def play_round(
         choices[seat_index[theirs]] = policy_act(opponent, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
         choices[seat_index[mine]] = choose(args, model, rollout_model, venv, rows, seat_index, np.nonzero(mine)[0], rng)
         done, rank_score, scores = step(venv, choices)
+        finished = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(tables, players, len(BREAKDOWN))
         for e in np.nonzero(done & np.isnan(rank))[0]:
             seat = (start + e) % players
             rank[e] = rank_score[e, seat]
             points[e] = scores[e, seat]
             others[e] = (scores[e].sum() - scores[e, seat]) / (players - 1)
+            breakdown[e] = finished[e, seat]
     assert not np.isnan(rank).any(), "a table did not finish"
-    return rank, points, others
+    return rank, points, others, breakdown
 
 
 def choose(args, model, rollout_model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:

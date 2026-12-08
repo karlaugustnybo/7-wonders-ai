@@ -43,7 +43,7 @@ use engine::schema_v3::{
     SEAT_FEATURES_V3, action_card_id_v3, card_vocab_size_v3, encode_action_v3, encode_hands_v3,
     encode_observation_from_seats_v3, encode_pass_gain_v3, encode_seats_v3,
 };
-use engine::scoring::{final_ranks, final_score};
+use engine::scoring::{final_ranks, final_score, score_breakdown};
 use engine::state::{GameConfig, GamePhase, GameState};
 use engine::types::{PlayerId, Seed};
 use engine::wonders::WonderRegistry;
@@ -55,6 +55,8 @@ use pyo3::types::{PyByteArray, PyBytes};
 /// Upper bound on tables per `VecEnv`, so buffers stay far below the 4 GB
 /// budget (1024 × 7 seats × ~90 actions × 46 floats ≈ 120 MB worst case).
 const NUM_ENVS_MAX: usize = 1024;
+/// Categories `finished_breakdowns` reports per seat, in this order.
+const BREAKDOWN_CATEGORIES: usize = 7;
 
 /// Upper bound on copies per `branch`. Search forks many short-lived worlds
 /// per decision; with canonical payments (~10 actions per seat) 8192 copies
@@ -109,6 +111,10 @@ pub struct PyVecEnv {
     retired: Vec<bool>,
     /// Threads `observe` splits the tables over; `branch` copies inherit it.
     threads: usize,
+    /// Per table and seat: score breakdown of the table's last finished game,
+    /// `[E, P, BREAKDOWN_CATEGORIES]`. Recorded at re-deal, so branch copies
+    /// (never re-dealt) leave it zero.
+    finished: Vec<i16>,
 }
 
 #[pymethods]
@@ -167,6 +173,7 @@ impl PyVecEnv {
             pass_gain,
             retired: vec![false; num_envs],
             threads,
+            finished: vec![0; num_envs * players as usize * BREAKDOWN_CATEGORIES],
         };
         for _ in 0..num_envs {
             let (state, deal_seed) = venv.deal()?;
@@ -433,6 +440,7 @@ impl PyVecEnv {
             pass_gain: self.pass_gain,
             retired: vec![false; count],
             threads: self.threads,
+            finished: vec![0; count * players * BREAKDOWN_CATEGORIES],
             envs,
         })
     }
@@ -504,6 +512,15 @@ impl PyVecEnv {
         Ok(i32_bytes(py, &choices))
     }
 
+    /// Score breakdown of each table's last finished game, int16 bytes
+    /// `[E, P, 7]`: civilian, military, treasury, science, commercial
+    /// (guilds included), wonder, total. Zero until a table finishes; read
+    /// it after the `step` that reports `done`, before that table finishes again.
+    fn finished_breakdowns<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        let bytes: Vec<u8> = self.finished.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        PyBytes::new(py, &bytes)
+    }
+
     /// Apply one choice per (table, seat): int32 bytes indexing the last
     /// `observe`'s actions, -1 exactly for seats that sit out. Returns
     /// `(done, rank_score, scores)`: uint8 `[E]`, float32 `[E, P]` (share of
@@ -571,6 +588,7 @@ impl PyVecEnv {
         }
         for e in 0..num_envs {
             if self.redeal && done[e] == 1 {
+                self.record_breakdown(e);
                 let (state, deal_seed) = self.restart()?;
                 self.envs[e] = state;
                 self.seeds[e] = deal_seed;
@@ -586,6 +604,27 @@ impl PyVecEnv {
 }
 
 impl PyVecEnv {
+    /// Keep table `e`'s finished score breakdown before it is re-dealt.
+    fn record_breakdown(&mut self, e: usize) {
+        let players = self.players();
+        let state = &self.envs[e];
+        for p in 0..players {
+            let b = score_breakdown(state, p as PlayerId);
+            // Guild points are scored with the commercial ones; `guild` stays 0.
+            let row = [
+                b.civilian,
+                b.military,
+                b.treasury,
+                b.science,
+                b.commercial,
+                b.wonder,
+                b.total(),
+            ];
+            let first = (e * players + p) * BREAKDOWN_CATEGORIES;
+            self.finished[first..first + BREAKDOWN_CATEGORIES].copy_from_slice(&row);
+        }
+    }
+
     /// Deal a fresh game from the next seed.
     fn deal(&mut self) -> PyResult<(GameState, u64)> {
         let seed = self.next_seed;
