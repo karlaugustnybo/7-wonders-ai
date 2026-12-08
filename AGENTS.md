@@ -172,7 +172,8 @@ to shards, and `trainer fit --data SHARDS...` trains on them for several
 epochs (offline ExIt, `offline_exit.py`). `trainer value --policy MODEL`
 trains a separate value net (`value_net.py`) on fresh greedy self-play
 outcomes; search scores cut rollouts with it via `--value-model PATH`
-(with `--rollout-depth`).
+(with `--rollout-depth`), and `selfplay --critic PATH` uses it, frozen, as
+PPO's baseline in place of the value head (pair with a low `--gae-lambda`).
 
 Both modes keep `best.pt` by quick-arena strength. Accept a model only after
 the standard suite and `benchmark compare NEW BEST` says `A stronger` (see

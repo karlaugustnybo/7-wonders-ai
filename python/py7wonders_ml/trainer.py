@@ -339,6 +339,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--entropy-coef", type=float, default=0.01)
     ap.add_argument("--gae-lambda", type=float, default=0.95)
+    # A value net that ranks a position's moves as well as the policy (z12b)
+    # makes a low --gae-lambda credit each move by the change in value it
+    # caused, instead of by the whole game's noisy result.
+    ap.add_argument(
+        "--critic",
+        help="selfplay: a value net (trainer value), frozen, gives PPO's baseline and bootstraps GAE in place of the network's value head",
+    )
     ap.add_argument("--kl-max", type=float, default=0.03)
     ap.add_argument(
         "--fork-groups",
@@ -408,6 +415,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.fork_size >= 2, "a leave-one-out baseline needs at least two copies"
         assert not args.rnad, "--fork-groups scores whole games and ignores --rnad's per-step reward"
         assert args.fork_groups * args.fork_size <= BRANCH_TABLES_MAX, "--fork-groups x --fork-size is over the branch limit"
+    if args.critic:
+        assert args.mode == "selfplay", "--critic gives PPO's baseline"
+        assert not args.fork_groups, "--fork-groups brings its own baseline; drop --critic"
     assert args.fork_groups or not args.fork_greedy, "--fork-greedy needs --fork-groups"
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
@@ -1077,6 +1087,10 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                 if args.shaping:
                     with clock("book"):
                         rows.potential = torch.from_numpy(args.shaping * margins(venv)[seat_index])
+                if args.critic:
+                    with clock("act"):
+                        # The critic predicts the rank score; the shaped return still to come is that minus the potential.
+                        rows.value = torch.from_numpy(value_net.estimate(args.critic, rows.obs, device_of(model))) - rows.potential
                 with clock("book"):
                     choices[seat_index] = rows.target.numpy()
                     pending.add(rows, seat_index, players)
