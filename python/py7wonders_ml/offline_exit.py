@@ -9,6 +9,16 @@ run then trains on those shards for several epochs, keeping a held-out split
 of whole games.
 
     trainer label --init MODEL --players 3 --worlds 256 --minutes 90 --out DIR
+    trainer label --init MODEL --worlds 16 --search-worlds-max 128 --rollout-depth 6 \
+        --wonder-sides random --minutes 90 --out DIR
+
+With ``--search-worlds-max`` a row adds ``--worlds`` worlds at a time while
+its best alternative and the top move are within |z| < 2, so clear positions
+stop at 16 worlds and the budget goes to the close calls the network gets
+wrong (at 7p, 16-128 adaptive matched 256 fixed at a third of the time).
+Stopping once |z| clears 2 inflates z a little at that bar; each row stores
+the worlds it played. ``--rollout-depth 6`` scores rollouts with the value
+head after six steps, as strong as full games and 1.6x faster (z6).
     trainer fit --init MODEL --data DIR/labels-000.pt ... --out DIR
 
 The fit target keeps the network's own distribution and moves only the mass
@@ -88,6 +98,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--candidates", type=int, default=4)
     ap.add_argument("--worlds", type=int, default=256)
     ap.add_argument("--label-share", type=float, default=1.0, help="label: share of open decisions searched")
+    ap.add_argument(
+        "--wonder-sides",
+        choices=("day", "night", "random"),
+        default="day",
+        help="label: wonder sides of the labelled tables (random: a coin flip per board)",
+    )
     ap.add_argument("--shard-minutes", type=float, default=15.0, help="label: write a shard this often")
     add_rollout_args(ap)
     # fit
@@ -106,7 +122,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if args.mode == "label":
         assert args.worlds >= 2, "paired z-scores need two worlds"
         assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one row forks too many worlds"
-        assert args.mcts == 0 and args.search_worlds_max == 0, "label searches fixed worlds with rollouts"
+        assert args.mcts == 0, "label searches with rollouts"
         assert not args.search_oracle, "oracle labels are unlearnable (x6d)"
     else:
         assert args.data, "fit needs --data"
@@ -123,6 +139,7 @@ def label(args) -> None:
         num_envs=args.num_envs,
         players=args.players,
         seed=LABEL_SEED_BASE + args.seed * 10_000_000,
+        wonder_sides=args.wonder_sides,
         canonical_payments=action_net.plays_canonical(model),
         pass_gain=action_net.uses_pass_gain(model),
         threads=observe_threads(),
@@ -141,7 +158,11 @@ def label(args) -> None:
     shard = 0
     start = last_shard = time.time()
     labelled = 0
-    print(f"label: players={players} tables={tables} candidates={args.candidates} worlds={args.worlds} device={args.device}", flush=True)
+    print(
+        f"label: players={players} tables={tables} candidates={args.candidates} worlds={args.worlds}"
+        f" worlds_max={max(args.worlds, args.search_worlds_max)} depth={args.rollout_depth} sides={args.wonder_sides} device={args.device}",
+        flush=True,
+    )
     while time.time() - start < args.minutes * 60:
         rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
         choices = np.full(tables * players, -1, np.int32)
@@ -165,7 +186,12 @@ def label(args) -> None:
         waiting = [w for w in waiting if torch.isnan(w[0].value_target).any()]
         if time.time() - last_shard >= args.shard_minutes * 60 and ready:
             write_shard(out / f"labels-{shard:03d}.pt", ready, args)
-            print(f"{time.time() - start:6.0f}s  shard {shard}: {sum(len(r) for r, _ in ready)} rows; {labelled} labelled, {games_next - tables} games", flush=True)
+            worlds = np.concatenate([lab["worlds_played"] for _, lab in ready])
+            print(
+                f"{time.time() - start:6.0f}s  shard {shard}: {len(worlds)} rows, mean worlds {worlds.mean():.1f}"
+                f" ({np.mean(worlds > args.worlds):.0%} past {args.worlds}); {labelled} labelled, {games_next - tables} games",
+                flush=True,
+            )
             shard, ready, last_shard = shard + 1, [], time.time()
     if ready:
         write_shard(out / f"labels-{shard:03d}.pt", ready, args)
@@ -176,11 +202,15 @@ def label(args) -> None:
 def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_rows: np.ndarray, rng) -> dict[str, np.ndarray]:
     """Search rows ``open_rows`` in chunks that fit one branch: per row its
     candidates (row action index, -1 where missing), each candidate's mean
-    rank score, and its paired z-score against the top move."""
+    rank score, its paired z-score against the top move, and the worlds the
+    row played (more than ``--worlds`` only with ``--search-worlds-max``).
+    Each round forks at most ``--worlds`` worlds per candidate, so a chunk
+    sized for one round fits every round."""
     n, k = len(open_rows), args.candidates
     candidates = np.full((n, k), -1, np.int64)
     mean = np.full((n, k), np.nan, np.float32)
     z = np.zeros((n, k), np.float32)
+    worlds_played = np.zeros(n, np.int16)
     chunk = BRANCH_TABLES_MAX // (args.candidates * args.worlds)
     for first in range(0, n, chunk):
         part = np.arange(first, min(n, first + chunk))
@@ -188,11 +218,13 @@ def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_ro
         cand, valid, per_world = search_worlds(model, venv, picked, seat_index[open_rows[part]], args, rng)
         candidates[part] = np.where(valid, cand, -1)
         mean[part] = np.where(valid, candidate_means(per_world, valid), np.nan)
+        worlds_played[part] = np.sum(~np.isnan(per_world[:, :, 0]), axis=1)
         for c in range(1, k):
             has = np.nonzero(valid[:, c])[0]
             if len(has):
                 z[part[has], c] = np.clip(paired_z(per_world[has], np.full(len(has), c)), -Z_LIMIT, Z_LIMIT)
-    return {"candidates": candidates, "mean": mean, "z": z}
+    assert (worlds_played >= args.worlds).all(), "a searched row played fewer worlds than one round"
+    return {"candidates": candidates, "mean": mean, "z": z, "worlds_played": worlds_played}
 
 
 def write_shard(path: Path, steps: list[tuple[Rows, dict[str, np.ndarray]]], args) -> None:
@@ -209,6 +241,8 @@ def write_shard(path: Path, steps: list[tuple[Rows, dict[str, np.ndarray]]], arg
         "aux_target": rows.aux_target,
         **{key: torch.from_numpy(value) for key, value in labels.items()},
         "worlds": torch.tensor(args.worlds),
+        "worlds_max": torch.tensor(max(args.worlds, args.search_worlds_max)),
+        "rollout_depth": torch.tensor(args.rollout_depth),
         "players": torch.tensor(args.players),
         "seed": torch.tensor(args.seed),
     }
