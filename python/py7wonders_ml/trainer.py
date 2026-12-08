@@ -73,6 +73,9 @@ FORK_AT_MAX = 18  # --fork-groups forks at a random step below the shortest game
 ROLLOUT_STEPS_MAX = 64  # a base game takes 18-20 steps; the bound only guards a stall
 POINTS_SCALE = 50.0  # aux targets are final points / 50
 WANDB_PROJECT = "7-wonders"
+# molab can reclaim a server mid-run; without evals a run would otherwise
+# leave no checkpoint, so latest.pt is also written this often.
+LATEST_SAVE_INTERVAL_S = 300.0
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -116,6 +119,7 @@ def main(argv: list[str] | None = None) -> None:
     out = Path(args.out)
     best = -math.inf
     t0 = time.time()
+    latest_saved_at = t0
     imitation = ImitationState(venvs)
     regulariser = None
     if args.teacher_ckpt:
@@ -164,6 +168,10 @@ def main(argv: list[str] | None = None) -> None:
                 stale_evals += 1
             print(f"       quick arena strength {strength:.1f}{note} ({time.perf_counter() - eval_start:.1f} s)", flush=True)
             metrics |= {"quick_strength": strength, "quick_strength_best": best, "seconds/eval": time.perf_counter() - eval_start}
+            latest_saved_at = time.time()
+        elif time.time() - latest_saved_at >= LATEST_SAVE_INTERVAL_S:
+            action_net.save(model, out / "latest.pt", mode=args.mode, iteration=iteration, args=vars(args))
+            latest_saved_at = time.time()
         if tracker is not None:
             tracker.log(metrics, step=iteration)
         if last:
