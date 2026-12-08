@@ -8,7 +8,7 @@ with each candidate's mean rank score and paired z-score to shards. A ``fit``
 run then trains on those shards for several epochs, keeping a held-out split
 of whole games.
 
-    trainer label --init MODEL --players 3 --worlds 256 --minutes 90 --out DIR
+    trainer label --init MODEL --players 3,7 --worlds 256 --minutes 90 --out DIR
     trainer label --init MODEL --worlds 16 --search-worlds-max 128 --rollout-depth 6 \
         --wonder-sides random --minutes 90 --out DIR
 
@@ -19,6 +19,11 @@ wrong (at 7p, 16-128 adaptive matched 256 fixed at a third of the time).
 Stopping once |z| clears 2 inflates z a little at that bar; each row stores
 the worlds it played. ``--rollout-depth 6`` scores rollouts with the value
 head after six steps, as strong as full games and 1.6x faster (z6).
+
+``--players 3,7`` plays one group of ``--num-envs`` tables per player count,
+stepped in turn, so each shard mixes them (a 7p step gives more rows) and a
+fit is not tuned to one table size; each row stores its player count.
+
     trainer fit --init MODEL --data DIR/labels-000.pt ... --out DIR
 
 The fit target keeps the network's own distribution and moves only the mass
@@ -37,8 +42,10 @@ from .resources import apply_limits
 apply_limits()
 
 import argparse  # noqa: E402
+import itertools  # noqa: E402
 import math  # noqa: E402
 import time  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
@@ -73,6 +80,8 @@ from .trainer import (  # noqa: E402
 Z_LIMIT = 8.0  # |z| beyond this is certain; a constant difference reports 1e9
 PRIOR_CHUNK_ROWS = 4096  # rows per forward pass when computing the prior
 LABEL_SEED_BASE = 700_000_000  # label deals: away from the trainer's and the arenas'
+LABEL_SEED_STRIDE = 10_000_000  # deal seeds per label run (per --seed)
+LABEL_SEED_GROUP_STRIDE = 1_000_000  # per player count within a run; each finished table uses one
 
 
 def main(argv: list[str]) -> None:
@@ -93,7 +102,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--minutes", type=float, default=60.0, help="wall-clock budget")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     # label
-    ap.add_argument("--players", type=int, default=3)
+    ap.add_argument("--players", default="3", help="label: comma-separated player counts, one table group each")
     ap.add_argument("--num-envs", type=int, default=64, help="label: tables played at once")
     ap.add_argument("--candidates", type=int, default=4)
     ap.add_argument("--worlds", type=int, default=256)
@@ -120,6 +129,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args.aux_coef = 0.0
     args.belief_coef = 0.0
     if args.mode == "label":
+        args.players = [int(p) for p in args.players.split(",")]
+        assert all(3 <= p <= 7 for p in args.players), "player counts are 3..7"
+        assert len(set(args.players)) == len(args.players), "a player count is repeated"
+        assert len(args.players) * LABEL_SEED_GROUP_STRIDE <= LABEL_SEED_STRIDE, "too many player counts for the seed block"
         assert args.worlds >= 2, "paired z-scores need two worlds"
         assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one row forks too many worlds"
         assert args.mcts == 0, "label searches with rollouts"
@@ -132,71 +145,95 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 # ---- label ------------------------------------------------------------------
 
 
+@dataclass
+class LabelTables:
+    """One player count's tables: rows wait here until their games end."""
+
+    venv: py7wonders.VecEnv
+    pending: Pending
+    game: np.ndarray  # game id per table, unique across the run so fit can hold out whole games
+    waiting: list[tuple[Rows, dict[str, np.ndarray]]]
+
+
 def label(args) -> None:
     model = action_net.load(args.init).to(args.device).eval()
     hand_slots = action_net.hand_slots(model)
+    assert LABEL_SEED_BASE + (args.seed + 1) * LABEL_SEED_STRIDE <= ARENA_DEAL_BASE, "label deals would reach the arena's"
+    games = itertools.count()
+    groups = [label_tables(args, model, k, players, games) for k, players in enumerate(args.players)]
+    tables_total = args.num_envs * len(groups)
+    rng = np.random.default_rng(args.seed)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    ready: list[tuple[Rows, dict[str, np.ndarray]]] = []
+    shard = 0
+    start = last_shard = time.time()
+    labelled = 0
+    print(
+        f"label: players={args.players} tables={args.num_envs} per count, candidates={args.candidates} worlds={args.worlds}"
+        f" worlds_max={max(args.worlds, args.search_worlds_max)} depth={args.rollout_depth} sides={args.wonder_sides} device={args.device}",
+        flush=True,
+    )
+    while time.time() - start < args.minutes * 60:
+        for group in groups:
+            labelled += label_step(args, model, hand_slots, group, games, rng)
+            ready += [w for w in group.waiting if not torch.isnan(w[0].value_target).any()]
+            group.waiting = [w for w in group.waiting if torch.isnan(w[0].value_target).any()]
+        if time.time() - last_shard >= args.shard_minutes * 60 and ready:
+            write_shard(out / f"labels-{shard:03d}.pt", ready, args)
+            print(f"{time.time() - start:6.0f}s  shard {shard}: {shard_summary(ready, args)}; {labelled} labelled", flush=True)
+            shard, ready, last_shard = shard + 1, [], time.time()
+    if ready:
+        write_shard(out / f"labels-{shard:03d}.pt", ready, args)
+        print(f"{time.time() - start:6.0f}s  shard {shard}: {shard_summary(ready, args)} (last)", flush=True)
+    games_done = next(games) - tables_total
+    dropped = sum(len(group.waiting) for group in groups)
+    print(f"done; {labelled} labelled, {games_done} games; {dropped} unfinished steps dropped", flush=True)
+
+
+def label_tables(args, model, index: int, players: int, games: itertools.count) -> LabelTables:
     venv = py7wonders.VecEnv(
         num_envs=args.num_envs,
-        players=args.players,
-        seed=LABEL_SEED_BASE + args.seed * 10_000_000,
+        players=players,
+        seed=LABEL_SEED_BASE + args.seed * LABEL_SEED_STRIDE + index * LABEL_SEED_GROUP_STRIDE,
         wonder_sides=args.wonder_sides,
         canonical_payments=action_net.plays_canonical(model),
         pass_gain=action_net.uses_pass_gain(model),
         threads=observe_threads(),
     )
-    assert LABEL_SEED_BASE + (args.seed + 1) * 10_000_000 <= ARENA_DEAL_BASE, "label deals would reach the arena's"
-    rng = np.random.default_rng(args.seed)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    tables, players = venv.num_envs, venv.players
-    pending = Pending(tables)
-    waiting: list[tuple[Rows, dict[str, np.ndarray]]] = []
-    ready: list[tuple[Rows, dict[str, np.ndarray]]] = []
-    # Game id per table, so fit can hold out whole games.
-    game = np.arange(tables, dtype=np.int64)
-    games_next = tables
-    shard = 0
-    start = last_shard = time.time()
-    labelled = 0
-    print(
-        f"label: players={players} tables={tables} candidates={args.candidates} worlds={args.worlds}"
-        f" worlds_max={max(args.worlds, args.search_worlds_max)} depth={args.rollout_depth} sides={args.wonder_sides} device={args.device}",
-        flush=True,
-    )
-    while time.time() - start < args.minutes * 60:
-        rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
-        choices = np.full(tables * players, -1, np.int32)
-        choices[seat_index] = policy_act(model, rows, sample=False)[0].numpy()
-        open_rows = np.nonzero(rows.counts.numpy() > 1)[0]
-        open_rows = open_rows[rng.random(len(open_rows)) < args.label_share]
-        if len(open_rows):
-            labels = search_labels(args, model, venv, rows, seat_index, open_rows, rng)
-            labels["game"] = game[seat_index[open_rows] // players]
-            picked = rows.select(torch.from_numpy(open_rows))
-            picked.action_features = picked.action_features.half()
-            pending.add(picked, seat_index[open_rows], players)
-            waiting.append((picked, labels))
-            labelled += len(open_rows)
-        done, rank_score, scores = step(venv, choices)
-        settle(pending, done, rank_score, scores)
-        finished = np.nonzero(done)[0]
-        game[finished] = games_next + np.arange(len(finished))
-        games_next += len(finished)
-        ready += [w for w in waiting if not torch.isnan(w[0].value_target).any()]
-        waiting = [w for w in waiting if torch.isnan(w[0].value_target).any()]
-        if time.time() - last_shard >= args.shard_minutes * 60 and ready:
-            write_shard(out / f"labels-{shard:03d}.pt", ready, args)
-            worlds = np.concatenate([lab["worlds_played"] for _, lab in ready])
-            print(
-                f"{time.time() - start:6.0f}s  shard {shard}: {len(worlds)} rows, mean worlds {worlds.mean():.1f}"
-                f" ({np.mean(worlds > args.worlds):.0%} past {args.worlds}); {labelled} labelled, {games_next - tables} games",
-                flush=True,
-            )
-            shard, ready, last_shard = shard + 1, [], time.time()
-    if ready:
-        write_shard(out / f"labels-{shard:03d}.pt", ready, args)
-        print(f"{time.time() - start:6.0f}s  shard {shard}: {sum(len(r) for r, _ in ready)} rows (last)", flush=True)
-    print(f"done; {labelled} labelled, {games_next - tables} games; {len(waiting)} unfinished steps dropped", flush=True)
+    game = np.fromiter(games, np.int64, count=args.num_envs)
+    return LabelTables(venv=venv, pending=Pending(args.num_envs), game=game, waiting=[])
+
+
+def label_step(args, model, hand_slots, group: LabelTables, games: itertools.count, rng) -> int:
+    """Play one greedy step on ``group``'s tables, searching a share of the
+    open decisions; returns how many rows it labelled."""
+    venv, players = group.venv, group.venv.players
+    rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
+    choices = np.full(venv.num_envs * players, -1, np.int32)
+    choices[seat_index] = policy_act(model, rows, sample=False)[0].numpy()
+    open_rows = np.nonzero(rows.counts.numpy() > 1)[0]
+    open_rows = open_rows[rng.random(len(open_rows)) < args.label_share]
+    if len(open_rows):
+        labels = search_labels(args, model, venv, rows, seat_index, open_rows, rng)
+        labels["game"] = group.game[seat_index[open_rows] // players]
+        labels["players"] = np.full(len(open_rows), players, np.int8)
+        picked = rows.select(torch.from_numpy(open_rows))
+        picked.action_features = picked.action_features.half()
+        group.pending.add(picked, seat_index[open_rows], players)
+        group.waiting.append((picked, labels))
+    done, rank_score, scores = step(venv, choices)
+    settle(group.pending, done, rank_score, scores)
+    finished = np.nonzero(done)[0]
+    group.game[finished] = np.fromiter(games, np.int64, count=len(finished))
+    return len(open_rows)
+
+
+def shard_summary(ready: list[tuple[Rows, dict[str, np.ndarray]]], args) -> str:
+    worlds = np.concatenate([lab["worlds_played"] for _, lab in ready])
+    players = np.concatenate([lab["players"] for _, lab in ready])
+    counts = ", ".join(f"{p}p {np.sum(players == p)}" for p in args.players)
+    return f"{len(worlds)} rows ({counts}), mean worlds {worlds.mean():.1f} ({np.mean(worlds > args.worlds):.0%} past {args.worlds})"
 
 
 def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_rows: np.ndarray, rng) -> dict[str, np.ndarray]:
@@ -243,7 +280,6 @@ def write_shard(path: Path, steps: list[tuple[Rows, dict[str, np.ndarray]]], arg
         "worlds": torch.tensor(args.worlds),
         "worlds_max": torch.tensor(max(args.worlds, args.search_worlds_max)),
         "rollout_depth": torch.tensor(args.rollout_depth),
-        "players": torch.tensor(args.players),
         "seed": torch.tensor(args.seed),
     }
     # Write then rename, like checkpoints: hub_sync may upload at any moment.
