@@ -406,7 +406,19 @@ def load(path: str | Path):
 def from_checkpoint(ckpt: dict):
     model = ARCHITECTURES[ckpt["architecture"]](**ckpt["config"])
     model.load_state_dict(ckpt["model_state_dict"])
+    model.value_shaping = value_shaping(ckpt)
     return model.eval()
+
+
+def value_shaping(ckpt: dict) -> float:
+    """The ``--shaping`` coefficient this checkpoint's value head learned
+    under: only selfplay shapes its return. A run from a shaped ``--init`` in
+    another mode keeps an inherited head that this misses, so search with
+    such a checkpoint should be judged in the arena, not trusted."""
+    args = ckpt.get("args") or {}
+    if ckpt.get("mode") != "selfplay":
+        return 0.0
+    return float(args.get("shaping", 0.0))
 
 
 def grow_card_vocab(model, card_vocab: int) -> None:

@@ -1285,6 +1285,7 @@ def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.nda
     """
     players = venv.players
     logits, value = root_heads(model, rows)
+    value = unshaped_value(model, venv, seat_index, value)
     counts = rows.counts.numpy()
     n, width = len(rows), int(counts.max())
     slots = np.arange(width)
@@ -1436,6 +1437,7 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
     n = len(rows)
     tables, seats = seat_index // players, seat_index % players
     logits, value = root_heads(model, rows)
+    value = unshaped_value(model, venv, seat_index, value)
     keys = action_keys(rows)
     counts = rows.counts.numpy()
     tree = MctsTree(value)
@@ -1471,9 +1473,10 @@ def mcts_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarr
             # The first decision outside the tree: expand it under the move
             # that led here, and score it by the value head.
             leaf = active[node[active] < 0]
+            leaf_value = unshaped_value(model, branch, leaf * players + seats[leaf], step_value[searcher_rows[leaf]])
             leaf_rows.append(leaf)
-            leaf_values.append(step_value[searcher_rows[leaf]])
-            result[leaf] = step_value[searcher_rows[leaf]]
+            leaf_values.append(leaf_value)
+            result[leaf] = leaf_value
             descend = active[node[active] >= 0]
             if len(descend):
                 r = searcher_rows[descend]
@@ -1555,6 +1558,19 @@ def mcts_root_results(tree: MctsTree, rows: Rows, keys: np.ndarray, logits: np.n
     policy = np.zeros(len(keys), np.float32)
     policy[positions[legal]] = (visits / np.maximum(visits.sum(1, keepdims=True), 1))[legal]
     return best, gain, top, policy
+
+
+def unshaped_value(model, venv: py7wonders.VecEnv, seat_index: np.ndarray, value: np.ndarray) -> np.ndarray:
+    """The value head's estimate as a rank score, for search. A network
+    trained with ``--shaping S`` learns the return rank - S * margin (the
+    potential telescopes, see ``finish_trajectories``), so its estimate at
+    seats ``seat_index`` of ``venv`` gets that potential back. Without it, a
+    search prefers moves that lose points now, since those raise the shaped
+    value."""
+    shaping = getattr(model, "value_shaping", 0.0)
+    if shaping == 0.0:
+        return value
+    return value + shaping * margins(venv)[seat_index]
 
 
 def root_heads(model, rows: Rows) -> tuple[np.ndarray, np.ndarray]:
@@ -1679,7 +1695,7 @@ def rollout_values(
             choices[roots] = forced
         if cut:
             valued = np.isnan(value) & (root_row >= 0)
-            value[valued] = row_value.numpy()[root_row[valued]]
+            value[valued] = unshaped_value(model, branch, roots[valued], row_value.numpy()[root_row[valued]])
         done, rank_score, _ = step(branch, choices)
         finished = done & np.isnan(value)
         value[finished] = rank_score[finished, seats[finished]]
