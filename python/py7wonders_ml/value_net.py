@@ -26,6 +26,20 @@ decision, with probability P, play a uniform pick among the policy's top
 outcomes are in the data; the values learned are the slightly perturbed
 policy's. At 2 CPU minutes ``--explore 0.1`` did not help (41.7), and at
 depth 3 the greedy net matched y5's head within noise (59.8 vs 60.9).
+
+What a depth-1 search (and PPO's credit per move) needs is the difference
+V(after move a) - V(after move b), and a lower MSE does not buy it: on
+held-out positions every value head picked worse moves than the policy's
+top move (y5's head -0.70 rank points x100, these nets -0.85), while full
+rollouts gained +2.9. ``--siblings K`` trains on that difference: at a
+share of self-play decisions (``--sibling-share``) each of the policy's top
+K moves is played in ``--sibling-worlds`` worlds shared by the moves and
+rolled out greedily to the end, as search does; the net learns each
+outcome from the root's observation after the move, plus
+``--sibling-weight`` times the error of the outcomes' differences between
+a root's moves in one world. The yardstick and best.pt follow the pick:
+the net's favourite by the mean over half the worlds, scored by the other
+half's outcomes against the top move's.
 """
 
 from __future__ import annotations
@@ -54,6 +68,9 @@ VALUE_SEED_BASE = 600_000_000  # deals: away from the trainer's (0+), the labels
 VALUE_SEED_STRIDE = 10_000_000  # per --seed
 VALUE_SEED_GROUP_STRIDE = 1_000_000  # per player count; each finished table uses one
 EVAL_CHUNK_ROWS = 65_536
+BRANCH_TABLES_MAX = 8192  # VecEnv.branch's cap (crates/py7wonders/src/vec_env.rs)
+# --siblings rollouts: the network greedy to the end, like search's (trainer.search_worlds).
+SIBLING_ROLLOUT = argparse.Namespace(rollout="network", rollout_depth=0, rollout_sample=False, value_model=None)
 
 
 class ValueNet(nn.Module):
@@ -129,6 +146,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--minibatch", type=int, default=4096)
     ap.add_argument("--explore", type=float, default=0.0, help="share of decisions that play a uniform pick among the policy's top --explore-moves")
     ap.add_argument("--explore-moves", type=int, default=4)
+    ap.add_argument("--siblings", type=int, default=0, help="train on the positions after each of a root's top N moves, rolled out in shared worlds (0: plain self-play)")
+    ap.add_argument("--sibling-worlds", type=int, default=8, help="worlds per root, shared by its moves; half pick and half score the yardstick")
+    ap.add_argument("--sibling-share", type=float, default=1 / 3, help="share of self-play decisions that become roots")
+    ap.add_argument("--sibling-weight", type=float, default=10.0, help="weight of the error in outcome differences between a root's moves in one world")
     ap.add_argument("--eval-data", nargs="*", default=[], help="label shards: held-out rows scored against their search means")
     ap.add_argument("--minutes", type=float, default=60.0)
     ap.add_argument("--seed", type=int, default=0)
@@ -141,6 +162,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     assert args.chunk_rows >= args.minibatch, "a chunk must hold a minibatch"
     assert 0.0 <= args.explore <= 1.0, "--explore is a probability"
     assert args.explore_moves >= 2, "exploring needs an alternative to the top move"
+    assert args.siblings == 0 or args.siblings >= 2, "--siblings compares at least two moves"
+    assert args.siblings == 0 or args.explore == 0.0, "--siblings roots already play every candidate"
+    assert args.sibling_worlds >= 2 and args.sibling_worlds % 2 == 0, "the pick yardstick splits the worlds in halves"
+    assert args.siblings * args.sibling_worlds <= BRANCH_TABLES_MAX, "one root's rollouts must fit a branch"
+    assert 0.0 < args.sibling_share <= 1.0, "--sibling-share is a probability"
     return args
 
 
@@ -173,20 +199,31 @@ def train(args) -> None:
     start = time.time()
     trained = 0
     for chunk in itertools.count():
-        obs, target = play_chunk(args, policy, groups, games, outcome, rng)
-        chunk_mse = mse(model, obs, target, args.device)
-        eval_mse = mse(model, eval_obs, eval_target, args.device) if len(eval_obs) else chunk_mse
-        if eval_mse < best:
-            best = eval_mse
-            save(model, out / "best.pt", rows_trained=trained, eval_mse=eval_mse, args=vars(args))
+        eval_mse = mse(model, eval_obs, eval_target, args.device) if len(eval_obs) else math.nan
+        if args.siblings:
+            # obs [roots, worlds, moves, D]; train on (root, world) groups of moves.
+            obs, target = play_siblings(args, policy, groups, rng)
+            gain, gain_error, rollouts = pick_gain(model, obs, target, args.device)
+            score = -gain
+            note = f"{len(obs)} roots; before training: pick gain {gain:+.3f} ± {gain_error:.3f} (rollouts {rollouts:+.3f}), eval MSE {eval_mse:.4f}"
+            obs, target = obs.reshape(-1, args.siblings, obs.shape[-1]), target.reshape(-1, args.siblings)
+        else:
+            obs, target = play_chunk(args, policy, groups, games, outcome, rng)
+            chunk_mse = mse(model, obs, target, args.device)
+            score = eval_mse if len(eval_obs) else chunk_mse
+            note = f"{len(obs)} rows; before training: chunk MSE {chunk_mse:.4f}, eval MSE {eval_mse:.4f}"
+            obs, target = obs[:, None], target[:, None]
+        if score < best:
+            best = score
+            save(model, out / "best.pt", rows_trained=trained, score=score, eval_mse=eval_mse, args=vars(args))
         elapsed = time.time() - start
-        print(f"{elapsed:6.0f}s  chunk {chunk}: {len(obs)} rows; before training: chunk MSE {chunk_mse:.4f}, eval MSE {eval_mse:.4f}; {trained} rows trained", flush=True)
+        print(f"{elapsed:6.0f}s  chunk {chunk}: {note}; {trained} rows trained", flush=True)
         if elapsed >= args.minutes * 60:
             break
         train_chunk(args, model, optimizer, obs, target, elapsed)
-        trained += len(obs)
+        trained += obs.shape[0] * obs.shape[1]
         save(model, out / "latest.pt", rows_trained=trained, args=vars(args))
-    print(f"done; best eval MSE {best:.4f}; {trained} rows trained; checkpoints in {out}", flush=True)
+    print(f"done; best score {best:.4f} (eval MSE, or minus the pick gain); {trained} rows trained; checkpoints in {out}", flush=True)
 
 
 def make_tables(args, policy, index: int, players: int, games: itertools.count, threads: int) -> Tables:
@@ -247,6 +284,51 @@ def play_chunk(args, policy, groups: list[Tables], games: itertools.count, outco
     return torch.from_numpy(np.concatenate(ready_obs)), torch.from_numpy(np.concatenate(ready_target))
 
 
+def play_siblings(args, policy, groups: list[Tables], rng) -> tuple[torch.Tensor, torch.Tensor]:
+    """Step greedy self-play until ``--chunk-rows`` sibling rows are played.
+    Returns per root, world and move the root's observation after the move
+    [R, W, K, D] and its final rank score [R, W, K]; roots where a move
+    ended the game (no observation after it) are dropped."""
+    from .trainer import greedy_act, observe_rows, step, top_moves
+
+    roots_per_branch = BRANCH_TABLES_MAX // (args.siblings * args.sibling_worlds)
+    obs_parts: list[np.ndarray] = []
+    outcome_parts: list[np.ndarray] = []
+    ready = 0
+    while ready < args.chunk_rows:
+        for group in groups:
+            venv, players = group.venv, group.venv.players
+            rows, seat_index = observe_rows(venv, None, half=False)
+            candidates, valid = top_moves(policy, rows, args.siblings)
+            roots = np.nonzero(valid.all(1) & (rng.random(len(rows)) < args.sibling_share))[0]
+            for first in range(0, len(roots), roots_per_branch):
+                obs, outcome = sibling_rollouts(args, policy, venv, rows, seat_index, candidates, roots[first : first + roots_per_branch], rng)
+                kept = ~np.isnan(obs[..., 0]).any(axis=(1, 2))
+                obs_parts.append(obs[kept])
+                outcome_parts.append(outcome[kept])
+                ready += int(kept.sum()) * args.sibling_worlds * args.siblings
+            choices = np.full(venv.num_envs * players, -1, np.int32)
+            choices[seat_index] = greedy_act(policy, rows)[0].numpy()
+            step(venv, choices)
+    return torch.from_numpy(np.concatenate(obs_parts)), torch.from_numpy(np.concatenate(outcome_parts))
+
+
+def sibling_rollouts(args, policy, venv, rows, seat_index: np.ndarray, candidates: np.ndarray, roots: np.ndarray, rng) -> tuple[np.ndarray, np.ndarray]:
+    """Each root's candidate moves, each in every world (the moves share a
+    world's seed: common random numbers), rolled out to the end."""
+    from .trainer import rollout_values
+
+    players, worlds, moves = venv.players, args.sibling_worlds, args.siblings
+    r, w, c = (a.ravel() for a in np.meshgrid(roots, np.arange(worlds), np.arange(moves), indexing="ij"))
+    seats = seat_index[r] % players
+    seeds = int(rng.integers(2**62)) + r * worlds + w
+    branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=False)
+    successor = np.full((len(r), venv.observation_size), np.nan, np.float32)
+    outcome = rollout_values(policy, branch, seats, candidates[r, c], rows.counts.numpy()[r], SIBLING_ROLLOUT, successor)
+    shape = (len(roots), worlds, moves)
+    return successor.astype(np.float16).reshape(*shape, -1), outcome.reshape(shape)
+
+
 def act(args, policy, rows, rng) -> np.ndarray:
     """The policy's top move per row; with ``--explore``, a share of rows
     play a uniform pick among its top ``--explore-moves`` instead."""
@@ -263,13 +345,20 @@ def act(args, policy, rows, rng) -> np.ndarray:
 
 
 def train_chunk(args, model: ValueNet, optimizer, obs: torch.Tensor, target: torch.Tensor, elapsed: float) -> None:
-    """One pass over the chunk; the learning rate follows a cosine over the run's wall clock."""
+    """One pass over the chunk's groups: obs [G, K, D], target [G, K], where
+    a group is one root's K moves in one world (K = 1 without --siblings).
+    The learning rate follows a cosine over the run's wall clock."""
     for group in optimizer.param_groups:
         group["lr"] = args.lr * 0.5 * (1.0 + math.cos(math.pi * min(1.0, elapsed / (args.minutes * 60))))
     model.train()
-    for batch in torch.randperm(len(obs)).split(args.minibatch):
+    moves = obs.shape[1]
+    for batch in torch.randperm(len(obs)).split(max(1, args.minibatch // moves)):
         prediction = model(obs[batch].to(args.device))
-        loss = ((prediction - target[batch].to(args.device)) ** 2).mean()
+        truth = target[batch].to(args.device)
+        loss = ((prediction - truth) ** 2).mean()
+        if moves > 1:
+            spread = (prediction - prediction.mean(1, keepdim=True)) - (truth - truth.mean(1, keepdim=True))
+            loss = loss + args.sibling_weight * (spread**2).mean()
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -277,12 +366,29 @@ def train_chunk(args, model: ValueNet, optimizer, obs: torch.Tensor, target: tor
 
 
 def mse(model: ValueNet, obs: torch.Tensor, target: torch.Tensor, device) -> float:
-    total = 0.0
+    return float(((predict(model, obs, device) - target) ** 2).mean()) if len(obs) else math.nan
+
+
+def predict(model: ValueNet, obs: torch.Tensor, device) -> torch.Tensor:
+    """The net on obs [..., D], in chunks: values [...] on the CPU."""
+    flat = obs.reshape(-1, obs.shape[-1])
     with torch.no_grad():
-        for first in range(0, len(obs), EVAL_CHUNK_ROWS):
-            part = slice(first, first + EVAL_CHUNK_ROWS)
-            total += float(((model(obs[part].to(device)).cpu() - target[part]) ** 2).sum())
-    return total / max(1, len(obs))
+        values = [model(flat[first : first + EVAL_CHUNK_ROWS].to(device)).cpu() for first in range(0, len(flat), EVAL_CHUNK_ROWS)]
+    return torch.cat(values).reshape(obs.shape[:-1]) if values else torch.zeros(obs.shape[:-1])
+
+
+def pick_gain(model: ValueNet, obs: torch.Tensor, outcome: torch.Tensor, device) -> tuple[float, float, float]:
+    """The --siblings yardstick on roots obs [R, W, K, D], outcome [R, W, K]:
+    the move the net picks by its mean over the first half of the worlds,
+    scored by the other half's outcomes, minus the policy's top move's (rank
+    score x100); its standard error; and the same for picking by the first
+    half's outcomes (a full-rollout search's gain, the ceiling)."""
+    half = obs.shape[1] // 2
+    truth = outcome[:, half:].mean(1)
+    at = torch.arange(len(truth))
+    gain = (truth[at, predict(model, obs[:, :half], device).mean(1).argmax(1)] - truth[:, 0]) * 100
+    rollouts = (truth[at, outcome[:, :half].mean(1).argmax(1)] - truth[:, 0]) * 100
+    return float(gain.mean()), float(gain.std() / math.sqrt(len(gain))), float(rollouts.mean())
 
 
 def load_eval(paths: list[str]) -> tuple[torch.Tensor, torch.Tensor]:

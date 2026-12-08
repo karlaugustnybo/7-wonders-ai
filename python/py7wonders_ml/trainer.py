@@ -1883,7 +1883,7 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
 
 
 def rollout_values(
-    model, branch: py7wonders.VecEnv, seats: np.ndarray, forced: np.ndarray, counts: np.ndarray, args
+    model, branch: py7wonders.VecEnv, seats: np.ndarray, forced: np.ndarray, counts: np.ndarray, args, successor: np.ndarray | None = None
 ) -> np.ndarray:
     """Play every branch table on from its root: table ``i``'s root seat
     ``seats[i]`` first plays move ``forced[i]`` (it had ``counts[i]`` moves),
@@ -1893,8 +1893,13 @@ def rollout_values(
     instead scored by the network's value head (or ``--value-model``) for
     the root seat, at the first step from then on where the root acts. Both
     predict the same rank score, so both kinds of value average together.
+
+    ``successor`` [tables, D], NaN on entry, receives the root's observation
+    at the first step after its move where it acts (where a depth-1 search
+    cuts); rows stay NaN where the game ended first.
     """
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
+    assert successor is None or args.rollout == "network", "successors are observed by network rollouts"
     players = branch.players
     tables = branch.num_envs
     roots = np.arange(tables) * players + seats
@@ -1928,6 +1933,9 @@ def rollout_values(
             assert (root_row >= 0).all(), "a root seat does not act in its own world"
             assert (rows.counts.numpy()[root_row] == counts).all(), "a determinized world changed the root's moves"
             choices[roots] = forced
+        elif successor is not None:
+            take = np.isnan(successor[:, 0]) & np.isnan(value) & (root_row >= 0)
+            successor[take] = rows.obs.numpy()[root_row[take]]
         if cut:
             valued = np.isnan(value) & (root_row >= 0)
             if args.value_model:
