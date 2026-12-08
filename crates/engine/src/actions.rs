@@ -167,33 +167,60 @@ pub fn canonical_payments_given(left_ahead: bool, actions: &mut Vec<Action>) {
     };
     // Plays per decision are few (<= ~21), so a linear scan beats hashing.
     // Payment variants of one play are listed together, so the scan starts
-    // from the newest play. `best` holds the kept index of each play.
-    let mut best: Vec<usize> = Vec::with_capacity(24);
+    // from the newest play. `best` holds the kept index of each play: on the
+    // stack, since rollouts call this for every seat at every step, and on
+    // the heap only past `PLAYS_ON_STACK` plays.
+    let mut stack = [0usize; PLAYS_ON_STACK];
+    let mut heap: Vec<usize> = Vec::new();
+    let mut plays = 0;
     for (index, action) in actions.iter().enumerate() {
+        let best = if heap.is_empty() {
+            &mut stack[..plays]
+        } else {
+            &mut heap[..]
+        };
         match best
             .iter_mut()
             .rev()
             .find(|kept| same_play(&actions[**kept], action))
         {
-            None => best.push(index),
             Some(kept) => {
                 if rank(action) < rank(&actions[*kept]) {
                     *kept = index;
                 }
             }
+            None => {
+                if plays < PLAYS_ON_STACK {
+                    stack[plays] = index;
+                } else {
+                    if heap.is_empty() {
+                        heap.extend_from_slice(&stack);
+                    }
+                    heap.push(index);
+                }
+                plays += 1;
+            }
         }
     }
-    let mut keep = vec![false; actions.len()];
-    for &index in &best {
-        keep[index] = true;
+    let kept = if heap.is_empty() {
+        &mut stack[..plays]
+    } else {
+        &mut heap[..]
+    };
+    assert_eq!(kept.len(), plays);
+    // Move the kept actions to the front in list order. Sorted, the j-th kept
+    // index is at least j and above every earlier one, so each swap only
+    // takes an action from a slot no later kept index needs.
+    kept.sort_unstable();
+    for (slot, &index) in kept.iter().enumerate() {
+        actions.swap(slot, index);
     }
-    let mut index = 0;
-    actions.retain(|_| {
-        index += 1;
-        keep[index - 1]
-    });
-    debug_assert_eq!(actions.len(), best.len());
+    actions.truncate(plays);
 }
+
+/// Plays `canonical_payments_given` tracks without allocating; ~21 is the
+/// most measured.
+const PLAYS_ON_STACK: usize = 64;
 
 fn payment_of(action: &Action) -> Option<&PaymentPlan> {
     match action {
@@ -1336,4 +1363,91 @@ pub fn resolve_leader_actions(
 fn remove_leader(leaders: &mut Vec<LeaderId>, leader: LeaderId) {
     let pos = leaders.iter().position(|&l| l == leader);
     leaders.remove(pos.expect("validated: the leader is held"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(card: u32, coins: u16, coins_left: u16) -> Action {
+        Action::BuildCard {
+            card: CardId(card),
+            payment: PaymentPlan {
+                coins,
+                coins_left,
+                coins_right: coins - coins_left,
+                ..PaymentPlan::free()
+            },
+            naval: false,
+        }
+    }
+
+    /// The rule written plainly: per play, the first listed action of the
+    /// lowest rank, kept in list order.
+    fn canonical_reference(left_ahead: bool, actions: &[Action]) -> Vec<Action> {
+        let rank = |action: &Action| {
+            payment_of(action).map_or((0, std::cmp::Reverse(0)), |plan| {
+                let to_leader = if left_ahead {
+                    plan.coins_left
+                } else {
+                    plan.coins_right
+                };
+                (plan.coins, std::cmp::Reverse(to_leader))
+            })
+        };
+        let kept: Vec<usize> = (0..actions.len())
+            .filter(|&index| {
+                actions.iter().enumerate().all(|(other, action)| {
+                    !same_play(action, &actions[index])
+                        || rank(&actions[index]) < rank(action)
+                        || (rank(&actions[index]) == rank(action) && index <= other)
+                })
+            })
+            .collect();
+        kept.iter().map(|&index| actions[index].clone()).collect()
+    }
+
+    #[test]
+    fn canonical_payments_keeps_the_cheapest_variant_of_each_play_in_order() {
+        // Card 1's cheaper variant comes later and its copy is listed apart;
+        // card 2 ties on coins and the left neighbour, when ahead, gets more.
+        let actions = vec![
+            build(1, 3, 0),
+            build(1, 2, 2),
+            Action::Discard { card: CardId(1) },
+            build(2, 2, 0),
+            build(2, 2, 2),
+            build(1, 2, 1),
+            Action::Discard { card: CardId(1) },
+        ];
+        for left_ahead in [true, false] {
+            let mut canonical = actions.clone();
+            canonical_payments_given(left_ahead, &mut canonical);
+            assert_eq!(canonical, canonical_reference(left_ahead, &actions));
+        }
+        let mut canonical = actions.clone();
+        canonical_payments_given(true, &mut canonical);
+        assert_eq!(
+            canonical,
+            vec![
+                build(1, 2, 2),
+                Action::Discard { card: CardId(1) },
+                build(2, 2, 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn canonical_payments_handles_more_plays_than_fit_on_the_stack() {
+        // Two variants per play, the cheaper second, over the stack's limit.
+        let plays = PLAYS_ON_STACK as u32 + 9;
+        let actions: Vec<Action> = (0..plays)
+            .flat_map(|card| [build(card, 4, 0), build(card, 1, 0)])
+            .chain([build(0, 0, 0)])
+            .collect();
+        let mut canonical = actions.clone();
+        canonical_payments_given(true, &mut canonical);
+        assert_eq!(canonical.len(), plays as usize);
+        assert_eq!(canonical, canonical_reference(true, &actions));
+    }
 }
