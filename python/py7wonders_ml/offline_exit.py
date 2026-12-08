@@ -33,6 +33,14 @@ paired z-score against the policy's top move. Undecided calls (z near 0) leave
 the policy as it was; with ``z_scale`` 1.7, ``exp(1.7 z)`` is about the odds
 that ``k`` beats the top move. The value head learns the top move's mean
 over the search's worlds, far less noisy than one game's result.
+
+Shards keep the hands each seat remembers this age (``VecEnv.hands``). The
+search's worlds keep those cards (``agents::rollout::determinize``), and in
+3p every hand comes back to its seat within the age, so from the fourth
+turn the search knows every hand while the network's observation does not.
+``fit --memory`` gives the network those hands (zero-initialised, so it
+starts as the init plays), to test whether that gap is why fits memorise
+the search's corrections without generalising them (z2a, z8).
 """
 
 from __future__ import annotations
@@ -124,6 +132,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--heldout-every", type=int, default=10, help="fit: every Nth game is held out")
     ap.add_argument("--minibatch-slots", type=int, default=16_384)
     ap.add_argument("--value-coef", type=float, default=0.5)
+    ap.add_argument("--memory", action="store_true", help="fit: give the network the hands its seat remembers (zero-initialised)")
     args = ap.parse_args(argv)
     # train_imitation's knobs this mode does not expose.
     args.aux_coef = 0.0
@@ -157,7 +166,9 @@ class LabelTables:
 
 def label(args) -> None:
     model = action_net.load(args.init).to(args.device).eval()
-    hand_slots = action_net.hand_slots(model)
+    # At least the remembered hands, for fit --memory; a model without the
+    # memory encoder ignores them.
+    hand_slots = max(action_net.hand_slots(model), action_net.HAND_SEATS)
     assert LABEL_SEED_BASE + (args.seed + 1) * LABEL_SEED_STRIDE <= ARENA_DEAL_BASE, "label deals would reach the arena's"
     games = itertools.count()
     groups = [label_tables(args, model, k, players, games) for k, players in enumerate(args.players)]
@@ -292,8 +303,12 @@ def write_shard(path: Path, steps: list[tuple[Rows, dict[str, np.ndarray]]], arg
 
 
 def fit(args) -> None:
-    model = action_net.load(args.init).to(args.device)
+    model = action_net.load(args.init)
+    if args.memory:
+        action_net.add_hand_inputs(model, memory=True, oracle=False)
+    model = model.to(args.device)
     rows, labels = load_shards(args.data)
+    assert rows.hands.shape[1] >= action_net.hand_slots(model), "the shards lack the hands the network reads: label them again"
     targets(args, model, rows, labels)
     # Game ids restart in every label run: hold out by (run seed, game).
     heldout = torch.from_numpy((labels["game"] * 7919 + labels["seed"] * 104_729) % args.heldout_every == 0)
