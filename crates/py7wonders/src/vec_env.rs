@@ -236,7 +236,9 @@ impl PyVecEnv {
         // Tables are independent, so both passes split them into one
         // contiguous range per thread, each writing its own output slices.
         let tables_per_thread = tables_per_thread(envs.len(), self.threads);
-        let (counts, obs, features, ids) = py.detach(move || {
+        // Pass 1: legal moves and the scores canonical payments read, then
+        // the rows to encode and their sizes.
+        let (counts, scores, selected, actions_total) = py.detach(|| {
             let mut scores = vec![0i16; envs.len() * players];
             let jobs: Vec<_> = envs
                 .chunks(tables_per_thread)
@@ -253,10 +255,21 @@ impl PyVecEnv {
                 .filter(|&row| !legal[row].is_empty() && encode.is_none_or(|m| m[row] != 0))
                 .collect();
             let actions_total: usize = selected.iter().map(|&row| legal[row].len()).sum();
-            let mut obs = vec![0.0f32; selected.len() * OBSERVATION_SIZE_V3];
-            let mut features = vec![0.0f32; actions_total * width];
+            (counts, scores, selected, actions_total)
+        });
+        // Python owns the outputs from the start: the encoders write every
+        // float, so the buffers are neither zeroed first nor copied after.
+        let obs_array =
+            uninit_bytearray(py, selected.len() * OBSERVATION_SIZE_V3 * size_of::<f32>())?;
+        let features_array = uninit_bytearray(py, actions_total * width * size_of::<f32>())?;
+        // SAFETY: both arrays were just made here and no Python code can reach
+        // them until they are returned, which is after the slices' last use.
+        let (obs, features) =
+            unsafe { (f32_slice_mut(&obs_array), f32_slice_mut(&features_array)) };
+        let legal = &*legal;
+        // Pass 2: encode the selected rows, one contiguous range of tables per thread.
+        let ids = py.detach(move || {
             let mut ids = vec![0i32; actions_total];
-            let legal = &*legal;
             let scores = &scores;
             {
                 let mut jobs = Vec::new();
@@ -287,13 +300,13 @@ impl PyVecEnv {
                 debug_assert!(obs.is_empty() && features.is_empty() && ids.is_empty());
                 run_jobs(jobs);
             }
-            (counts, obs, features, ids)
+            ids
         });
         self.observed = true;
         Ok((
             i32_bytes(py, &counts),
-            f32_bytearray(py, &obs),
-            f32_bytearray(py, &features),
+            obs_array,
+            features_array,
             i32_bytes(py, &ids),
         ))
     }
@@ -854,11 +867,40 @@ fn f32_bytes<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyBytes> {
     PyBytes::new(py, bytes)
 }
 
-fn f32_bytearray<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyByteArray> {
-    // SAFETY: as in `f32_bytes`.
-    let bytes =
-        unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
-    PyByteArray::new(py, bytes)
+/// A bytearray of `len` bytes whose contents are not initialised: the
+/// caller must write every byte before Python can read it.
+fn uninit_bytearray(py: Python<'_>, len: usize) -> PyResult<Bound<'_, PyByteArray>> {
+    let size = pyo3::ffi::Py_ssize_t::try_from(len).map_err(|_| {
+        PyValueError::new_err(format!("observe output of {len} bytes is too large"))
+    })?;
+    // SAFETY: a NULL source asks CPython for an uninitialised buffer of
+    // `size` bytes; the result is a new reference, or NULL with an exception.
+    unsafe {
+        let pointer = pyo3::ffi::PyByteArray_FromStringAndSize(std::ptr::null(), size);
+        Ok(Bound::from_owned_ptr_or_err(py, pointer)?.cast_into_unchecked())
+    }
+}
+
+/// The bytearray's buffer as floats.
+///
+/// # Safety
+/// No other reference to the buffer may exist while the slice lives, and the
+/// array must not be resized or freed before the slice's last use.
+unsafe fn f32_slice_mut<'a>(array: &Bound<'_, PyByteArray>) -> &'a mut [f32] {
+    let len = array.len();
+    assert_eq!(
+        len % size_of::<f32>(),
+        0,
+        "a float buffer holds whole floats"
+    );
+    if len == 0 {
+        return &mut [];
+    }
+    let pointer = array.data().cast::<f32>();
+    assert!(pointer.is_aligned(), "CPython buffers are 16-byte aligned");
+    // SAFETY: the buffer holds `len` bytes, is aligned for f32, and the
+    // caller guarantees exclusive access.
+    unsafe { std::slice::from_raw_parts_mut(pointer, len / size_of::<f32>()) }
 }
 
 fn i32_bytes<'py>(py: Python<'py>, values: &[i32]) -> Bound<'py, PyBytes> {

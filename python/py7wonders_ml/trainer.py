@@ -684,6 +684,31 @@ def policy_act(model: ActionScoringNet, rows: Rows, sample: bool) -> tuple[torch
     return choice, logp, value
 
 
+def greedy_act(model: ActionScoringNet, rows: Rows) -> tuple[torch.Tensor, torch.Tensor]:
+    """``policy_act(sample=False)`` without log-probabilities, for rollouts:
+    (choice, value) per row on the CPU. Each row's argmax is taken on the
+    flat logits where they were computed, first index on ties like argmax,
+    so only the rows' own fields go to the device and one choice per row
+    comes back."""
+    with torch.no_grad():
+        flat = flat_forward(model, rows)
+    if flat is None:
+        choice, _, value = policy_act(model, rows, sample=False)
+        return choice, value
+    logits, value = flat
+    device = logits.device
+    counts = rows.counts.to(device)
+    n = len(counts)
+    row = torch.repeat_interleave(torch.arange(n, device=device), counts)
+    best = torch.full((n,), -math.inf, device=device).scatter_reduce(0, row, logits, "amax")
+    position = torch.arange(len(logits), device=device)
+    at_best = logits == best[row]
+    first = torch.full((n,), len(logits), device=device).scatter_reduce(0, row[at_best], position[at_best], "amin")
+    choice = first - rows.offsets.to(device)
+    assert bool(((choice >= 0) & (choice < counts)).all()), "a row's argmax fell outside its actions"
+    return choice.cpu(), value.float().cpu()
+
+
 def flat_forward(model, rows: Rows) -> tuple[torch.Tensor, torch.Tensor] | None:
     """The policy's logits for every action [M], flattened like the rows'
     actions, and the value per row [N], with ``action_net.flat_heads``: no
@@ -1815,7 +1840,10 @@ def rollout_values(
         if args.rollout == "network":
             rows, seat_index = observe_rows(branch, None, half=False, hand_slots=acting_hand_slots(model))
             choices = np.full(tables * players, -1, np.int32)
-            choice, _, row_value = policy_act(model, rows, sample=args.rollout_sample)
+            if args.rollout_sample:
+                choice, _, row_value = policy_act(model, rows, sample=True)
+            else:
+                choice, row_value = greedy_act(model, rows)
             choices[seat_index] = choice.numpy()
         else:
             # A built-in agent needs no encoding: only the roots, to check them
