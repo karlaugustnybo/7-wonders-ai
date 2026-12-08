@@ -1331,11 +1331,17 @@ def search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, a
     seats = seat_index[r] % players
     branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * args.worlds + w).tolist(), oracle=args.search_oracle)
     values = rollout_values(model, branch, seats, candidates[r, c], rows.counts.numpy()[r], args)
-    total = np.zeros((n, k))
-    np.add.at(total, (r, c), values)
-    mean = np.where(valid, total / args.worlds, -np.inf)
+    per_world = np.zeros((n, args.worlds, k))
+    per_world[r, w, c] = values
+    mean = np.where(valid, per_world.mean(1), -np.inf)
     best = mean.argmax(1)
     at = np.arange(n)
+    if args.search_z > 0 and args.worlds > 1:
+        # Paired over the shared worlds: best candidate minus the top move.
+        diff = per_world[at, :, best] - per_world[:, :, 0]
+        se = diff.std(1, ddof=1) / math.sqrt(args.worlds)
+        sure = diff.mean(1) > args.search_z * np.maximum(se, 1e-9)
+        best = np.where(sure, best, 0)
     return candidates[at, best], mean[at, best] - mean[:, 0], candidates[:, 0]
 
 
@@ -1713,6 +1719,15 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         choices=["network", "tuned", "heuristic"],
         default="network",
         help="--mcts: who plays the other seats in simulations: the policy, sampled, or a built-in agent (much cheaper)",
+    )
+    # The tie probe (x6a) found the policy's top two moves differ at |z| > 2
+    # in 39% of its close calls but its pick right only half the time: a
+    # gated search changes the move only where its worlds agree.
+    ap.add_argument(
+        "--search-z",
+        type=float,
+        default=0.0,
+        help="rollout search keeps the policy's top move unless the best candidate beats it by this paired z-score (0: plain argmax)",
     )
     # A measurement, not a player: the search cheats by seeing hidden hands.
     ap.add_argument(
