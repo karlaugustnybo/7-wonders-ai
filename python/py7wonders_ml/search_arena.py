@@ -101,6 +101,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="a ceiling, not a player: search sees every hand, every later deal and the opponents' network (pass --worlds 1)",
     )
+    # Exploits the benchmark opponent: a diagnostic of how much predicting
+    # the opponents limits search, never a strength result.
+    ap.add_argument(
+        "--model-opponents",
+        action="store_true",
+        help="a diagnostic, not a player: rollouts play the other seats with --opponent's network; hands and deals stay sampled",
+    )
     add_rollout_args(ap)
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
@@ -114,6 +121,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.worlds == 1, "a clairvoyant search needs one world per candidate"
         assert args.search_worlds_max == 0, "a clairvoyant search has nothing left to resolve"
         assert not args.mcts, "a clairvoyant search plays candidate rollouts"
+    assert not (args.model_opponents and args.mcts), "--model-opponents plays candidate rollouts"
     return args
 
 
@@ -192,8 +200,10 @@ def choose(args, model, rollout_model, opponent, venv, rows, seat_index: np.ndar
         if args.mcts:
             choice[part] = mcts_search(model, venv, picked, seat_index[mine[part]], args, rng)[0]
         else:
-            seen = opponent if args.clairvoyant else None
-            choice[part] = search(model, venv, picked, seat_index[mine[part]], args, rng, rollout_model=rollout_model, opponent=seen)[0]
+            modelled = opponent if args.clairvoyant or args.model_opponents else None
+            choice[part] = search(
+                model, venv, picked, seat_index[mine[part]], args, rng, rollout_model=rollout_model, opponent=modelled, future=args.clairvoyant
+            )[0]
     return choice
 
 

@@ -1407,7 +1407,15 @@ def exit_iteration(args, model, optimizer, venvs, state: ImitationState, rng, cl
 
 
 def search(
-    model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng, rollout_model=None, opponent=None
+    model,
+    venv: py7wonders.VecEnv,
+    rows: Rows,
+    seat_index: np.ndarray,
+    args,
+    rng,
+    rollout_model=None,
+    opponent=None,
+    future: bool = False,
 ) -> tuple[np.ndarray, ...]:
     """Pick each row's move among its top ``--candidates`` policy moves by
     playing each to the end in ``--worlds`` determinized worlds, the network
@@ -1421,16 +1429,18 @@ def search(
     ``rollout_model``, when given, plays the rollouts in place of ``model``
     (e.g. a smaller distilled network, for more worlds in the same time).
 
-    ``opponent``, when given, makes the search clairvoyant, a measurement
-    and not a player: every world is the real game (every hand, every later
-    deal) and the rollouts play the other seats with ``opponent``, the
-    network that really plays them, so with greedy play each rollout is the
-    game's actual future after the candidate.
+    Two measurements, not players (search_arena's diagnostics): ``opponent``,
+    when given, plays the other seats in the rollouts, the network that
+    really plays them, so the search predicts the opponents exactly.
+    ``future`` (with ``opponent``) also makes every world the real game,
+    every hand and every later deal, so with greedy play each rollout is the
+    game's actual future after the candidate: a clairvoyant search.
 
     Returns per row: the best move, its mean rank score minus that of the
     policy's top move, and the policy's top move.
     """
-    candidates, valid, per_world = search_worlds(model, venv, rows, seat_index, args, rng, rollout_model, opponent)
+    assert not future or opponent is not None, "a clairvoyant search plays the real opponents"
+    candidates, valid, per_world = search_worlds(model, venv, rows, seat_index, args, rng, rollout_model, opponent, future)
     n = len(candidates)
     mean = candidate_means(per_world, valid)
     best = mean.argmax(1)
@@ -1443,7 +1453,15 @@ def search(
 
 
 def search_worlds(
-    model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.ndarray, args, rng, rollout_model=None, opponent=None
+    model,
+    venv: py7wonders.VecEnv,
+    rows: Rows,
+    seat_index: np.ndarray,
+    args,
+    rng,
+    rollout_model=None,
+    opponent=None,
+    future: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``search``'s rollouts: per row its candidates (the policy's top
     ``--candidates`` moves, best first) [N, K], which exist [N, K], and the
@@ -1466,9 +1484,8 @@ def search_worlds(
         r = active[local_r]
         seats = seat_index[r] % players
         seeds = world_base + r * worlds_max + played + w
-        clairvoyant = opponent is not None
         branch = venv.branch(
-            (seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle or clairvoyant, future=clairvoyant
+            (seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle or future, future=future
         )
         per_world[r, played + w, c] = rollout_values(rollout_model or model, branch, seats, candidates[r, c], counts[r], args, opponent=opponent)
         if played + args.worlds >= worlds_max:
@@ -1928,7 +1945,7 @@ def rollout_values(
     then ``--rollout`` plays every seat. Returns the root's rank score.
 
     ``opponent``, when given, plays the other seats greedily and ``model``
-    the roots (``search``'s clairvoyant mode; full greedy network rollouts).
+    the roots (``search``'s diagnostics; full greedy network rollouts).
 
     With ``--rollout-depth D``, a table still playing after ``D`` steps is
     instead scored by the network's value head (or ``--value-model``) for
@@ -1942,10 +1959,10 @@ def rollout_values(
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
     assert successor is None or args.rollout == "network", "successors are observed by network rollouts"
     if opponent is not None:
-        assert args.rollout == "network", "a clairvoyant search plays the real opponents' network"
-        assert args.rollout_depth == 0, "a clairvoyant search plays every rollout to the end"
-        assert not args.rollout_sample, "a clairvoyant search plays greedily, as the real game does"
-        assert successor is None, "a clairvoyant search records no successors"
+        assert args.rollout == "network", "rollouts with an opponent network are network rollouts"
+        assert args.rollout_depth == 0, "rollouts with an opponent network play to the end"
+        assert not args.rollout_sample, "rollouts with an opponent network play greedily, as the real game does"
+        assert successor is None, "rollouts with an opponent network record no successors"
     players = branch.players
     tables = branch.num_envs
     roots = np.arange(tables) * players + seats
