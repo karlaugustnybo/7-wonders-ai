@@ -47,7 +47,7 @@ import torch  # noqa: E402
 
 import py7wonders  # noqa: E402
 
-from . import action_net, personas  # noqa: E402
+from . import action_net, bga_live, personas  # noqa: E402
 from .personas import DESCRIPTORS, Persona  # noqa: E402
 from .search_arena import BREAKDOWN, ROUND_TABLES_MAX, load_field, opponent_act, seat_roles  # noqa: E402
 from .trainer import STYLE_TERM_SHARE, STYLE_WEIGHT_MAX, acting_hand_slots, observe_rows, observe_threads, root_heads, sample_moves, step  # noqa: E402
@@ -118,6 +118,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     pick = commands.add_parser("match", help="pick the field closest to BGA's players")
     pick.add_argument("archive", help="a search's --out folder")
     pick.add_argument("--bga", required=True, help="folder holding <date>/7wonders_<players>.csv")
+    pick.add_argument("--bga-live", help="also bga_watch's folder (holding tables/): finished live base-game tables, read as they are now")
+    pick.add_argument("--bga-live-only", action="store_true", help="match the live tables alone, without --bga's top players")
+    pick.add_argument("--elo-min", type=int, default=0, help="live tables whose every player is rated at least this")
     pick.add_argument("--players", type=int, default=3)
     pick.add_argument("--size", type=int, default=6, help="field entries, repeats allowed")
     args = ap.parse_args(argv)
@@ -330,6 +333,10 @@ def match(args) -> None:
     names, measures = list(data["names"]), data["measures"]
     columns = [MEASURES.index(name) for name in BGA_COLUMNS]
     games = load_bga(Path(args.bga), args.players)
+    if args.bga_live:
+        live, report = bga_live.load_seats(Path(args.bga_live), args.players, args.elo_min)
+        print(report)
+        games = live if args.bga_live_only else np.concatenate([games, live])
     scale = games.std(0)
     assert (scale > 0).all(), "a BGA measure does not vary"
     chosen: list[int] = []
