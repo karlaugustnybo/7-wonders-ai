@@ -72,6 +72,8 @@ BRANCH_TABLES_MAX = 8192  # VecEnv.branch's limit on worlds per call
 FORK_AT_MAX = 18  # --fork-groups forks at a random step below the shortest game
 ROLLOUT_STEPS_MAX = 64  # a base game takes 18-20 steps; the bound only guards a stall
 POINTS_SCALE = 50.0  # aux targets are final points / 50
+STYLE_TERM_SHARE = 0.3  # --styles: chance that a styled seat weighs each term
+STYLE_WEIGHT_MAX = 1.5  # --styles: a weighed term's weight is uniform below this
 WANDB_PROJECT = "7-wonders"
 # molab can reclaim a server mid-run; without evals a run would otherwise
 # leave no checkpoint, so latest.pt is also written this often.
@@ -373,6 +375,14 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=0.0,
         help="selfplay: final reward is the rank score plus this times the final point margin / 50 (0: rank only)",
     )
+    # People play for their own reasons: one network that reads a style and
+    # is paid for it plays a whole field of personas, from the same weights.
+    ap.add_argument(
+        "--styles",
+        type=float,
+        default=0.0,
+        help="selfplay: share of seats given a random style, paid its weighted category points / 50 on top of the rank score (0: off)",
+    )
     ap.add_argument(
         "--shaping",
         type=float,
@@ -427,6 +437,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.mode == "selfplay", "--critic gives PPO's baseline"
         assert not args.fork_groups, "--fork-groups brings its own baseline; drop --critic"
     assert args.fork_groups or not args.fork_greedy, "--fork-greedy needs --fork-groups"
+    if args.styles:
+        assert args.mode == "selfplay", "--styles pays selfplay seats"
+        assert 0 < args.styles <= 1, "--styles is a share of seats"
+        assert not args.fork_groups, "forked copies never re-deal, so they report no category points"
+        assert not args.critic, "--critic predicts the rank score alone"
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
     return args
@@ -480,6 +495,8 @@ def initial_model(args, venv: py7wonders.VecEnv):
         action_net.add_pass_gain(model)
     if args.belief_coef:
         action_net.add_belief_head(model)
+    if args.styles:
+        action_net.add_style_input(model)
     assert model.config["obs_size"] == venv.observation_size
     assert model.config["action_size"] == venv.action_size
     assert model.config["card_vocab"] == venv.card_vocab_size
@@ -1093,6 +1110,7 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                 # The checkpoint playing each non-learner seat; -1 for the teacher (or the learner).
                 table_opponent = opponent_table(seeds, args.opponent_share, len(opponents))
                 seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
+                table_style = seat_styles(seeds, players, args.styles)
             with clock("table"):
                 rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
                 choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
@@ -1107,6 +1125,8 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                     own = np.nonzero(row_opponent < 0)[0]
                     rows, seat_index = rows.select(torch.from_numpy(own)), seat_index[own]
             if len(rows):
+                if args.styles:
+                    rows.obs = torch.cat([rows.obs, torch.from_numpy(table_style.reshape(len(learner), -1)[seat_index])], 1)
                 with clock("act"):
                     if args.mode == "td":
                         rows.target, rows.logp, rows.value = value_act(model, rows, args.temperature)
@@ -1129,8 +1149,13 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
             with clock("table"):
                 done, rank_score, scores = step(venv, choices)
             with clock("book"):
+                if args.styles and done.any():
+                    breakdowns = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(venv.num_envs, players, -1)
                 for e in np.nonzero(done)[0]:
-                    finish_trajectories(pending.take(e), final_reward(args, rank_score[e], scores[e]), scores[e], args.gae_lambda)
+                    reward = final_reward(args, rank_score[e], scores[e])
+                    if args.styles:
+                        reward = reward + style_reward(table_style[e], breakdowns[e])
+                    finish_trajectories(pending.take(e), reward, scores[e], args.gae_lambda)
                     learner_rank.extend(rank_score[e][table_learner[e]])
                     done_here += 1
         finished += done_here
@@ -1209,6 +1234,42 @@ def final_reward(args, rank_score: np.ndarray, scores: np.ndarray) -> np.ndarray
         return rank_score
     others = (scores.sum() - scores) / (len(scores) - 1)
     return (rank_score + args.margin_reward * (scores - others) / POINTS_SCALE).astype(np.float32)
+
+
+def seat_styles(seeds: np.ndarray, players: int, share: float) -> np.ndarray:
+    """Each seat's style ([E, P, len(STYLE_TERMS)] float32), fixed per deal
+    by its seed (uint64). A ``share`` of seats weigh each term with chance
+    STYLE_TERM_SHARE, by a weight uniform below STYLE_WEIGHT_MAX; the rest
+    have the zero style, the plain objective."""
+    terms = len(action_net.STYLE_TERMS)
+    counter = np.arange(players * (1 + 2 * terms), dtype=np.uint64)
+    u = seed_uniforms(seeds[:, None] * np.uint64(players * (1 + 2 * terms)) + counter[None, :])
+    u = u.reshape(len(seeds), players, 1 + 2 * terms)
+    styled = u[..., :1] < share
+    weighed = u[..., 1 : 1 + terms] < STYLE_TERM_SHARE
+    return (styled * weighed * u[..., 1 + terms :] * STYLE_WEIGHT_MAX).astype(np.float32)
+
+
+def seed_uniforms(keys: np.ndarray) -> np.ndarray:
+    """A uniform in [0, 1) per uint64 key: the SplitMix64 finaliser, so
+    neighbouring keys give unrelated draws."""
+    with np.errstate(over="ignore"):
+        x = keys.astype(np.uint64)
+        x = (x ^ (x >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        x = (x ^ (x >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        x = x ^ (x >> np.uint64(31))
+    return (x >> np.uint64(11)).astype(np.float64) / 2.0**53
+
+
+def style_reward(style: np.ndarray, breakdown: np.ndarray) -> np.ndarray:
+    """Per seat [P]: its style ([P, len(STYLE_TERMS)]) times its final points
+    by category, then its margin over its two neighbours' mean, / POINTS_SCALE.
+    ``breakdown`` is one table's VecEnv.finished_breakdowns, [P, 7]."""
+    categories = len(action_net.STYLE_TERMS) - 1
+    total = breakdown[:, -1].astype(np.float32)
+    neighbours = (np.roll(total, 1) + np.roll(total, -1)) / 2
+    terms = np.concatenate([breakdown[:, :categories], (total - neighbours)[:, None]], 1) / POINTS_SCALE
+    return (style * terms).sum(1).astype(np.float32)
 
 
 def margins(venv: py7wonders.VecEnv) -> np.ndarray:

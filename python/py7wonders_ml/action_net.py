@@ -20,6 +20,13 @@ critic that sees hidden cards while training (PerfectDou's oracle critic).
 Acting never passes the oracle block, so the policy stays honest; its value
 estimate is then the plain one, so do not search with an oracle model's value.
 
+An ``ActionScoringNet`` can also read a style (``add_style_input``):
+weights on the final points of each category, appended to the observation.
+Self-play trains each seat for rank plus its own weighted points, so one
+network plays many personas. A zero style is the plain objective, and an
+observation without the style columns counts as zero, so a styled network
+plays anywhere a plain one does.
+
 Either network can carry an auxiliary head (``aux_outputs``) that predicts
 final points of the viewer and both neighbours. It only shapes training
 (points are a denser signal than rank); acting ignores it.
@@ -42,6 +49,9 @@ ACTION_FEATURES_V3 = 46  # schema v3's per-action floats
 PASS_GAIN_FEATURES = 25  # VecEnv(pass_gain=True) appends these: the card's gain to the next holder
 HAND_SEATS = 6  # other seats per hand block, as VecEnv.hands orders them
 HAND_CARDS = 7  # card slots per hand
+# A style's columns: weights on these final points, then on the margin over
+# the two neighbours. The categories are VecEnv.finished_breakdowns' first six.
+STYLE_TERMS = ("civilian", "military", "treasury", "science", "commercial", "wonder", "margin")
 
 
 def _mlp(sizes: list[int]) -> nn.Sequential:
@@ -67,6 +77,7 @@ class ActionScoringNet(nn.Module):
         memory: bool = False,
         oracle: bool = False,
         belief: bool = False,
+        style: int = 0,
     ):
         super().__init__()
         # ``canonical_payments``: the policy is offered one payment per play
@@ -80,11 +91,12 @@ class ActionScoringNet(nn.Module):
             "depth": depth,
             "canonical_payments": canonical_payments,
             "aux_outputs": aux_outputs,
+            "style": style,
         }
         assert depth >= 1
         # ``depth`` linear layers per encoder. Checkpoints from before the
         # option have no "depth" key and load as the default 2.
-        self.state_encoder = nn.Sequential(_mlp([obs_size] + [hidden] * depth), nn.ReLU())
+        self.state_encoder = nn.Sequential(_mlp([obs_size + style] + [hidden] * depth), nn.ReLU())
         self.card_embedding = nn.Embedding(card_vocab, card_dim, padding_idx=0)
         self.action_encoder = nn.Sequential(_mlp([action_size + card_dim] + [hidden] * depth), nn.ReLU())
         self.scorer = _mlp([3 * hidden, hidden, 1])
@@ -121,7 +133,7 @@ class ActionScoringNet(nn.Module):
 
     def state(self, obs: torch.Tensor, hands: torch.Tensor | None = None) -> torch.Tensor:
         """The state encoding [B, H] that the scorer and the value head read."""
-        h = self.state_encoder(obs)
+        h = _encode_state(self, obs)
         if self.memory_encoder is not None:
             h = h + self.memory_encoder(_pool_hands(self, hands, 0).flatten(1))
         return h
@@ -167,6 +179,39 @@ def flat_heads(
     logits = _linear_relu_chain(model.scorer[1:], z).squeeze(-1)
     value = torch.sigmoid(model.value_head(_oracle_value_input(model, h, hands))).squeeze(-1)
     return logits, value
+
+
+def _encode_state(model, obs: torch.Tensor) -> torch.Tensor:
+    """``state_encoder`` on ``obs`` [B, D], which may leave off the style
+    columns (see ``add_style_input``): missing ones count as zero."""
+    first = model.state_encoder[0][0]
+    width = obs.shape[1]
+    if width == first.in_features:
+        return model.state_encoder(obs)
+    assert width == model.config["obs_size"], "obs is neither the plain nor the styled width"
+    x = nn.functional.linear(obs, first.weight[:, :width], first.bias)
+    for layer in model.state_encoder[0][1:]:
+        x = layer(x)
+    return model.state_encoder[1](x)
+
+
+def add_style_input(model) -> None:
+    """Widen ``model``'s observation by the style columns (``STYLE_TERMS``),
+    with zero weights, so a trained checkpoint plays exactly as before until
+    they learn."""
+    assert isinstance(model, ActionScoringNet), "only ActionScoringNet reads a style"
+    if model.config.get("style"):
+        assert model.config["style"] == len(STYLE_TERMS), "unexpected style width"
+        return
+    old = model.state_encoder[0][0]
+    assert old.in_features == model.config["obs_size"], "unexpected observation width"
+    grown = nn.Linear(old.in_features + len(STYLE_TERMS), old.out_features)
+    with torch.no_grad():
+        grown.weight.zero_()
+        grown.weight[:, : old.in_features] = old.weight
+        grown.bias.copy_(old.bias)
+    model.state_encoder[0][0] = grown
+    model.config["style"] = len(STYLE_TERMS)
 
 
 def _linear_relu_chain(layers: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
