@@ -479,16 +479,16 @@ impl PyVecEnv {
 
     /// Built-in `agent`'s choice per (table, seat) for the last `observe`, as
     /// int32 bytes; -1 for a seat that sits out. Only the deterministic
-    /// agents ("heuristic", "tuned") are accepted.
+    /// agents ("greedy", "heuristic", "tuned") are accepted.
     fn agent_choices<'py>(&self, py: Python<'py>, agent: &str) -> PyResult<Bound<'py, PyBytes>> {
-        if !matches!(agent, "heuristic" | "tuned") {
+        if !matches!(agent, "greedy" | "heuristic" | "tuned") {
             return Err(PyValueError::new_err(format!(
-                "agent_choices takes \"heuristic\" or \"tuned\", got {agent:?}"
+                "agent_choices takes \"greedy\", \"heuristic\" or \"tuned\", got {agent:?}"
             )));
         }
         self.require_observed()?;
         let players = self.players();
-        // The heuristic agents are deterministic, so each thread can hold
+        // These agents are deterministic, so each thread can hold
         // its own and the choices match a serial pass.
         let mut choices = vec![-1i32; self.legal.len()];
         let rows_per_thread = tables_per_thread(self.envs.len(), self.threads) * players;

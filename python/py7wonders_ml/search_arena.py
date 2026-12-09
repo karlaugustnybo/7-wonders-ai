@@ -6,7 +6,10 @@ searches each decision with rollouts it plays itself?
         --opponent ../checkpoints_hub/frozen/r2d-final.pt --players 3 --tables 120
 
 One seat per table, rotating with the table, is the searching agent; the
-other seats play ``--opponent`` greedily. Search is the trainer's ``exit``
+other seats play ``--opponent``: a network (greedy), a built-in bot
+("greedy", "heuristic", "tuned", "random"), or ``mix:A|B|...``, which seats
+the k-th player after the searcher with the (k-1)-th entry, cycling, as the
+strength arena's mixed tables do. Search is the trainer's ``exit``
 search: the top ``--candidates`` policy moves, each played to the end in
 ``--worlds`` determinized worlds, or with ``--mcts SIMS`` its IS-MCTS.
 ``--candidates 1`` turns search off and gives the baseline on the same
@@ -47,6 +50,10 @@ from .trainer import (  # noqa: E402
 
 DEAL_BASE = 950_000_000  # above the trainer's seeds and away from the arena's
 ROUND_TABLES_MAX = 1024  # VecEnv's limit on tables
+BUILTINS = ("greedy", "heuristic", "tuned")  # deterministic, so VecEnv.agent_choices plays them
+RANDOM = "random"  # uniform over the legal moves, drawn here
+BOTS = BUILTINS + (RANDOM,)
+MIX = "mix:"
 # Columns of VecEnv.finished_breakdowns; guild points count as commercial.
 BREAKDOWN = ("civilian", "military", "treasury", "science", "commercial", "wonder", "total")
 
@@ -56,7 +63,7 @@ def main(argv: list[str] | None = None) -> None:
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
     model = action_net.load(args.model).to(args.device)
-    opponent = action_net.load(args.opponent).to(args.device)
+    field = load_field(args.opponent, args.device)
     # Rollouts play on the branches the searcher's own observation encodes.
     rollout_model = action_net.load(args.rollout_model).to(args.device) if args.rollout_model else model
     assert action_net.plays_canonical(rollout_model) == action_net.plays_canonical(model), "--rollout-model must match --model's payments"
@@ -64,7 +71,9 @@ def main(argv: list[str] | None = None) -> None:
     assert not (args.mcts and args.rollout_model), "--rollout-model applies to candidate rollouts, not IS-MCTS"
     # Who the rollouts play in the other seats: the rollout network itself
     # unless a stand-in is named; a clairvoyant search plays the real opponent.
-    modelled = opponent if args.clairvoyant else None
+    if args.clairvoyant:
+        assert len(field.styles) == 1 and not isinstance(field.styles[0], str), "a clairvoyant search models one opponent network"
+    modelled = field.styles[0] if args.clairvoyant else None
     if args.rollout_opponent:
         modelled = action_net.load(args.rollout_opponent).to(args.device)
         assert action_net.plays_canonical(modelled) == action_net.plays_canonical(model), "--rollout-opponent must match --model's payments"
@@ -74,7 +83,7 @@ def main(argv: list[str] | None = None) -> None:
         profiler = cProfile.Profile() if args.profile else None
         if profiler:
             profiler.enable()
-        rank, points, others, breakdown = play(args, model, rollout_model, opponent, modelled, players, rng)
+        rank, points, others, breakdown = play(args, model, rollout_model, field, modelled, players, rng)
         if profiler:
             profiler.disable()
             pstats.Stats(profiler).sort_stats("tottime").print_stats(25)
@@ -94,7 +103,8 @@ def main(argv: list[str] | None = None) -> None:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="py7wonders_ml.search_arena")
     ap.add_argument("--model", required=True, help="the searching network")
-    ap.add_argument("--opponent", required=True, help="network in every other seat, greedy")
+    ap.add_argument("--opponent", required=True, help=f"every other seat: a network (greedy), one of {', '.join(BOTS)}, or {MIX}A|B|... per seat")
+    ap.add_argument("--wonder-sides", choices=("day", "night", "random"), default="day", help="boards dealt; random flips a coin per board")
     ap.add_argument(
         "--rollout-model",
         help="network that plays (and with --rollout-depth, values) the rollouts; --model still picks the candidates",
@@ -133,7 +143,29 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def play(args, model, rollout_model, opponent, modelled, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+class Field:
+    """``--opponent`` parsed: the distinct opponents (``styles``: networks,
+    or a built-in's name) and, per seat after the searcher, its style's
+    index (``seats``, cycled over the table)."""
+
+    def __init__(self, styles: list, seats: list[int]):
+        assert len(seats) > 0, "no opponent named"
+        self.styles = styles
+        self.seats = np.array(seats)
+
+    def networks(self) -> list:
+        return [style for style in self.styles if not isinstance(style, str)]
+
+
+def load_field(spec: str, device) -> Field:
+    names = spec.removeprefix(MIX).split("|") if spec.startswith(MIX) else [spec]
+    keys = [name if name in BOTS else name.removeprefix("ckpt:") for name in names]
+    distinct = list(dict.fromkeys(keys))
+    styles = [key if key in BOTS else action_net.load(key).to(device) for key in distinct]
+    return Field(styles, [distinct.index(key) for key in keys])
+
+
+def play(args, model, rollout_model, field: Field, modelled, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """One game per table; returns the searcher's rank score and points, the
     mean points of its opponents, and the searcher's points by category
     (``BREAKDOWN``), per table.
@@ -142,7 +174,7 @@ def play(args, model, rollout_model, opponent, modelled, players: int, rng) -> t
     play in rounds. Table ``t`` always gets deal ``DEAL_BASE + t`` and seat
     ``t % players``, so a run's first N tables match any shorter run's."""
     rounds = [
-        play_round(args, model, rollout_model, opponent, modelled, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
+        play_round(args, model, rollout_model, field, modelled, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
         for start in range(0, args.tables, ROUND_TABLES_MAX)
     ]
     rank, points, others, breakdown = (np.concatenate(parts) for parts in zip(*rounds))
@@ -152,21 +184,28 @@ def play(args, model, rollout_model, opponent, modelled, players: int, rng) -> t
 
 
 def play_round(
-    args, model, rollout_model, opponent, modelled, players: int, start: int, count: int, rng
+    args, model, rollout_model, field: Field, modelled, players: int, start: int, count: int, rng
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     canonical = action_net.plays_canonical(model)
-    pass_gain = action_net.uses_pass_gain(model) or action_net.uses_pass_gain(opponent)
+    networks = [model, *field.networks()]
+    pass_gain = any(action_net.uses_pass_gain(network) for network in networks)
+    hand_slots = max(acting_hand_slots(network) for network in networks)
     venv = py7wonders.VecEnv(
         num_envs=count,
         players=players,
         seed=DEAL_BASE + start,
+        wonder_sides=args.wonder_sides,
         canonical_payments=canonical,
         pass_gain=pass_gain,
         threads=observe_threads(),
     )
     tables = venv.num_envs
-    searcher = np.zeros(tables * players, bool)
-    searcher[np.arange(tables) * players + (start + np.arange(tables)) % players] = True
+    # Per (table, seat): -1 for the searcher, else the index of the style playing it.
+    after = (np.arange(players)[None, :] - ((start + np.arange(tables)) % players)[:, None]) % players
+    roles = np.where(after == 0, -1, field.seats[(after - 1) % len(field.seats)]).ravel()
+    searcher = roles < 0
+    # The random bot's draws depend only on the deals, not on --seed.
+    bot_rng = np.random.default_rng(DEAL_BASE + start)
     rank = np.full(tables, np.nan)
     points = np.full(tables, np.nan)
     others = np.full(tables, np.nan)
@@ -175,11 +214,13 @@ def play_round(
     for _ in range(64):
         if not np.isnan(rank).any():
             break
-        rows, seat_index = observe_rows(venv, None, half=False, hand_slots=max(acting_hand_slots(model), acting_hand_slots(opponent)))
+        rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
         choices = np.full(tables * players, -1, np.int32)
         mine = searcher[seat_index]
-        theirs = np.nonzero(~mine)[0]
-        choices[seat_index[theirs]] = policy_act(opponent, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
+        for style_index, style in enumerate(field.styles):
+            theirs = np.nonzero(roles[seat_index] == style_index)[0]
+            if len(theirs) > 0:
+                choices[seat_index[theirs]] = opponent_act(style, venv, rows, seat_index, theirs, bot_rng)
         choices[seat_index[mine]] = choose(args, model, rollout_model, modelled, venv, rows, seat_index, np.nonzero(mine)[0], rng)
         done, rank_score, scores = step(venv, choices)
         finished = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(tables, players, len(BREAKDOWN))
@@ -191,6 +232,15 @@ def play_round(
             breakdown[e] = finished[e, seat]
     assert not np.isnan(rank).any(), "a table did not finish"
     return rank, points, others, breakdown
+
+
+def opponent_act(style, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, bot_rng) -> np.ndarray:
+    """Moves for rows ``theirs``, all played by one opponent ``style``."""
+    if not isinstance(style, str):
+        return policy_act(style, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
+    if style == RANDOM:
+        return bot_rng.integers(rows.counts.numpy()[theirs])
+    return np.frombuffer(venv.agent_choices(style), np.int32)[seat_index[theirs]]
 
 
 def choose(args, model, rollout_model, modelled, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
