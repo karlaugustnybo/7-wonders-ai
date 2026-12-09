@@ -45,6 +45,7 @@ apply_limits()
 
 import argparse  # noqa: E402
 import copy  # noqa: E402
+import functools  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
 import sys  # noqa: E402
@@ -402,6 +403,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="selfplay: share of seats given a random style, paid its weighted category points / 50 on top of the rank score (0: off)",
     )
     ap.add_argument(
+        "--styles-from",
+        help="with --styles: draw each styled seat's weights from this bank (.npy [N, STYLE_TERMS], bga_live styles) instead of at random",
+    )
+    ap.add_argument(
         "--shaping",
         type=float,
         default=0.0,
@@ -460,6 +465,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert 0 < args.styles <= 1, "--styles is a share of seats"
         assert not args.fork_groups, "forked copies never re-deal, so they report no category points"
         assert not args.critic, "--critic predicts the rank score alone"
+    assert args.styles or not args.styles_from, "--styles-from needs --styles"
     if args.league_every or args.pfsp:
         assert args.mode in ("selfplay", "td"), "a league fills selfplay's opponent seats"
         assert args.opponent_share > 0, "a league plays on --opponent-share of the tables"
@@ -1218,7 +1224,7 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                 # The checkpoint playing each non-learner seat; -1 for the teacher (or the learner).
                 table_opponent = opponent_table(seeds, args.opponent_share, weights)
                 seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
-                table_style = seat_styles(seeds, players, args.styles)
+                table_style = seat_styles(seeds, players, args.styles, style_bank(args.styles_from))
             with clock("table"):
                 rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
                 choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
@@ -1348,18 +1354,33 @@ def final_reward(args, rank_score: np.ndarray, scores: np.ndarray) -> np.ndarray
     return (rank_score + args.margin_reward * (scores - others) / POINTS_SCALE).astype(np.float32)
 
 
-def seat_styles(seeds: np.ndarray, players: int, share: float) -> np.ndarray:
+def seat_styles(seeds: np.ndarray, players: int, share: float, bank: np.ndarray | None = None) -> np.ndarray:
     """Each seat's style ([E, P, len(STYLE_TERMS)] float32), fixed per deal
     by its seed (uint64). A ``share`` of seats weigh each term with chance
-    STYLE_TERM_SHARE, by a weight uniform below STYLE_WEIGHT_MAX; the rest
-    have the zero style, the plain objective."""
+    STYLE_TERM_SHARE, by a weight uniform below STYLE_WEIGHT_MAX, or take a
+    row of ``bank`` (a person's leaning, ``--styles-from``); the rest have
+    the zero style, the plain objective."""
     terms = len(action_net.STYLE_TERMS)
     counter = np.arange(players * (1 + 2 * terms), dtype=np.uint64)
     u = seed_uniforms(seeds[:, None] * np.uint64(players * (1 + 2 * terms)) + counter[None, :])
     u = u.reshape(len(seeds), players, 1 + 2 * terms)
     styled = u[..., :1] < share
+    if bank is not None:
+        return (styled * bank[(u[..., 1] * len(bank)).astype(np.int64)]).astype(np.float32)
     weighed = u[..., 1 : 1 + terms] < STYLE_TERM_SHARE
     return (styled * weighed * u[..., 1 + terms :] * STYLE_WEIGHT_MAX).astype(np.float32)
+
+
+@functools.cache
+def style_bank(path: str | None) -> np.ndarray | None:
+    """``--styles-from``'s bank, read once; None without one."""
+    if path is None:
+        return None
+    bank = np.load(path).astype(np.float32)
+    assert bank.ndim == 2 and bank.shape[1] == len(action_net.STYLE_TERMS), f"{path}: not [N, {len(action_net.STYLE_TERMS)}]"
+    assert len(bank) > 0, f"{path}: an empty bank"
+    assert np.isfinite(bank).all(), f"{path}: weights are finite"
+    return bank
 
 
 def seed_uniforms(keys: np.ndarray) -> np.ndarray:

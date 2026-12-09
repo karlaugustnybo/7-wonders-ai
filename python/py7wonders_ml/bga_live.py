@@ -13,7 +13,13 @@ Discards are hidden at a real table, so they are counted as the 18 turns
 less the cards built and the stages: Babylon's seventh card and
 Halikarnassos' build from the discard pile each shift that by one.
 
-    cd python && uv run python -m py7wonders_ml.bga_live ../data/bga-live --players 3
+    cd python && uv run python -m py7wonders_ml.bga_live summary ../data/bga-live --players 3
+
+``styles`` turns BGA seats into style weights for ``trainer --styles-from``
+(``style_bank``), so the style network's seats lean the way people do.
+
+    cd python && uv run python -m py7wonders_ml.bga_live styles --bga ../data/bga-top-players \
+        --live ../data/bga-live --players 3,4,5,6,7 --out ../runs/bga-styles.npy
 
 Player names never leave this module: seats are numbers.
 """
@@ -38,18 +44,68 @@ BREAKDOWN_KEYS = {
 }
 
 
+# A seat this many standard deviations above its player count's mean in a
+# category gets the full style weight on it (trainer.STYLE_WEIGHT_MAX).
+STYLE_FULL_SD = 2.0
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="py7wonders_ml.bga_live")
-    ap.add_argument("folder", help="bga_watch's output folder, holding tables/")
-    ap.add_argument("--players", type=int, required=True)
-    ap.add_argument("--elo-min", type=int, default=0, help="keep tables whose every player is rated at least this")
+    commands = ap.add_subparsers(dest="command", required=True)
+    summary = commands.add_parser("summary", help="mean measures of the finished live tables")
+    summary.add_argument("folder", help="bga_watch's output folder, holding tables/")
+    summary.add_argument("--players", type=int, required=True)
+    summary.add_argument("--elo-min", type=int, default=0, help="keep tables whose every player is rated at least this")
+    styles = commands.add_parser("styles", help="style weights from BGA seats, for trainer --styles-from")
+    styles.add_argument("--bga", help="folder holding <date>/7wonders_<players>.csv")
+    styles.add_argument("--live", help="bga_watch's output folder, holding tables/")
+    styles.add_argument("--players", default="3,4,5,6,7", help="comma-separated player counts")
+    styles.add_argument("--elo-min", type=int, default=0, help="live tables whose every player is rated at least this")
+    styles.add_argument("--out", required=True, help="the bank, a .npy of float32 [seats, len(STYLE_TERMS)]")
     args = ap.parse_args(argv)
-    seats, report = load_seats(Path(args.folder), args.players, args.elo_min)
-    print(report)
-    if len(seats):
-        from .persona_archive import BGA_COLUMNS
+    from .persona_archive import BGA_COLUMNS, load_bga
 
-        print("  " + "  ".join(f"{name} {seats[:, j].mean():.1f}" for j, name in enumerate(BGA_COLUMNS)))
+    if args.command == "summary":
+        seats, report = load_seats(Path(args.folder), args.players, args.elo_min)
+        print(report)
+        if len(seats):
+            print("  " + "  ".join(f"{name} {seats[:, j].mean():.1f}" for j, name in enumerate(BGA_COLUMNS)))
+        return
+    assert args.bga or args.live, "styles needs --bga, --live or both"
+    banks = []
+    for players in [int(p) for p in args.players.split(",")]:
+        parts = [load_bga(Path(args.bga), players)] if args.bga else []
+        if args.live:
+            live, report = load_seats(Path(args.live), players, args.elo_min)
+            print(report)
+            parts.append(live)
+        seats = np.concatenate(parts)
+        banks.append(style_bank(seats, list(BGA_COLUMNS)))
+        print(f"{players}p: {len(seats)} seats", flush=True)
+    bank = np.concatenate(banks)
+    np.save(args.out, bank)
+    from .action_net import STYLE_TERMS
+
+    weighed = (bank > 0).mean(0)
+    print(f"{len(bank)} styles -> {args.out}; share weighing each term: " + "  ".join(f"{t} {w:.2f}" for t, w in zip(STYLE_TERMS, weighed)))
+
+
+def style_bank(seats: np.ndarray, columns: list[str]) -> np.ndarray:
+    """Per seat [N, len(STYLE_TERMS)] float32: a weight on each category the
+    seat scored above its player count's mean, rising to STYLE_WEIGHT_MAX at
+    STYLE_FULL_SD standard deviations, and 0 on the rest and on the margin.
+    ``seats`` is one player count's measures in ``columns`` order."""
+    from .action_net import STYLE_TERMS
+    from .trainer import STYLE_WEIGHT_MAX
+
+    assert len(seats) >= 2, "a spread needs at least two seats"
+    categories = list(STYLE_TERMS[:-1])
+    points = seats[:, [columns.index(name) for name in categories]]
+    lean = (points - points.mean(0)) / np.maximum(points.std(0), 1e-9)
+    weight = np.clip(lean / STYLE_FULL_SD, 0.0, 1.0) * STYLE_WEIGHT_MAX
+    bank = np.concatenate([weight, np.zeros((len(seats), 1))], 1).astype(np.float32)
+    assert bank.shape == (len(seats), len(STYLE_TERMS)), "one weight per style term"
+    return bank
 
 
 def load_seats(folder: Path, players: int, elo_min: int = 0) -> tuple[np.ndarray, str]:
