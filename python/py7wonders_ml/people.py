@@ -26,6 +26,11 @@ Tables split into two halves by a hash of the table id: ``--half 0`` and
 can sit in the arena while the other drives the search's rollouts without
 sharing a game. Every ``--heldout-every``-th game of the half picks the
 epoch; the other half is the clean test. Shards hold no names or table ids.
+
+Each row carries the BGA rating of the player behind it. ``--elo-min``
+trains and picks the epoch on stronger players only (fine-tune a people
+model with it to imitate them); the test then also reports the other
+half's rows at that rating ("other-strong").
 """
 
 from __future__ import annotations
@@ -34,20 +39,20 @@ from .resources import apply_limits
 
 apply_limits()
 
-import argparse  # noqa: E402
-import math  # noqa: E402
-import time  # noqa: E402
-from pathlib import Path  # noqa: E402
+import argparse
+import math
+import time
+from pathlib import Path
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
-import torch.nn.functional as F  # noqa: E402
+import numpy as np
+import torch
+import torch.nn.functional as F
 
-from . import action_net  # noqa: E402
-from .trainer import Rows, concat, device_of, width_groups  # noqa: E402
+from . import action_net
+from .trainer import Rows, concat, device_of, width_groups
 
-SHARD_VERSION = 1
-TEMPERATURES = np.geomspace(1.0, 50.0, 60)  # the grid calibrate searches
+SHARD_VERSION = 2  # 2: rows carry the player's BGA rating ("elo")
+TEMPERATURES = np.geomspace(0.5, 50.0, 70)  # the grid calibrate searches; below 1 sharpens a fine-tuned people model
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -65,6 +70,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--data", nargs="+", required=True, help="label shards (people_label)")
     ap.add_argument("--half", type=int, choices=[0, 1], default=0, help="the tables to train on")
     ap.add_argument("--heldout-every", type=int, default=10, help="every Nth game of the half picks the epoch")
+    ap.add_argument("--elo-min", type=int, default=0, help="train and pick the epoch on players rated at least this")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--minutes", type=float, default=60.0, help="wall-clock budget")
     ap.add_argument("--lr", type=float, default=1e-4)
@@ -87,13 +93,14 @@ def fit(args) -> None:
     rows.hands = rows.hands[:, : action_net.hand_slots(model)]
     mine = labels["half"] == args.half
     heldout = labels["game_key"] % args.heldout_every == 0
-    splits = {
-        "train": rows.select(torch.from_numpy(np.nonzero(mine & ~heldout)[0])),
-        "heldout": rows.select(torch.from_numpy(np.nonzero(mine & heldout)[0])),
-        "other": rows.select(torch.from_numpy(np.nonzero(~mine)[0])),
-    }
+    strong = labels["elo"] >= args.elo_min
+    masks = {"train": mine & ~heldout & strong, "heldout": mine & heldout & strong, "other": ~mine}
+    if args.elo_min > 0:
+        masks["other-strong"] = ~mine & strong
+    splits = {name: rows.select(torch.from_numpy(np.nonzero(mask)[0])) for name, mask in masks.items()}
+    assert len(splits["train"]) > 0 and len(splits["heldout"]) > 0, "no rows at that rating"
     print("fit: " + ", ".join(f"{len(r)} {name} rows" for name, r in splits.items()) + f" from {len(args.data)} shards; device={args.device}", flush=True)
-    for name in ("heldout", "other"):
+    for name in tests(splits):
         print(f"fit: uniform on {name}: " + format_stats(uniform_stats(splits[name])), flush=True)
     report(0, model, splits, None)
     temperature = calibrate(model, splits["train"])
@@ -110,7 +117,7 @@ def fit(args) -> None:
     for epoch in range(1, args.epochs + 1):
         train_loss = train_epoch(args, model, anchor, optimizer, splits["train"], rng)
         stats = report(epoch, model, splits, train_loss)
-        meta = {"mode": "people-fit", "epoch": epoch, "heldout": stats["heldout"], "other": stats["other"], "args": vars(args)}
+        meta = {"mode": "people-fit", "epoch": epoch, **stats, "args": vars(args)}
         action_net.save(model, out / "latest.pt", **meta)
         if stats["heldout"]["log_loss"] < best:
             best = stats["heldout"]["log_loss"]
@@ -200,11 +207,15 @@ def uniform_stats(rows: Rows) -> dict[str, float]:
 
 
 def report(epoch: int, model, splits: dict[str, Rows], train_loss: float | None) -> dict[str, dict[str, float]]:
-    stats = {name: evaluate(model, splits[name], 16_384) for name in ("heldout", "other")}
+    stats = {name: evaluate(model, splits[name], 16_384) for name in tests(splits)}
     line = "  ".join(f"{name} {format_stats(s)}" for name, s in stats.items())
     prefix = "init" if train_loss is None else f"train {train_loss:.4f}"
     print(f"[{epoch:>3}] {prefix}  {line}", flush=True)
     return stats
+
+
+def tests(splits: dict[str, Rows]) -> list[str]:
+    return [name for name in splits if name != "train"]
 
 
 def format_stats(stats: dict[str, float]) -> str:
@@ -241,6 +252,7 @@ def load_shards(paths: list[str]) -> tuple[Rows, dict[str, np.ndarray]]:
                 # Game numbers restart in every shard: key them by shard too.
                 "game_key": shard["game"].numpy().astype(np.int64) * 7919 + number * 104_729,
                 "half": shard["half"].numpy(),
+                "elo": shard["elo"].numpy().astype(np.int64),
                 "canonical": np.full(n, int(shard["canonical"])),
                 "pass_gain": np.full(n, int(shard["pass_gain"])),
             }
