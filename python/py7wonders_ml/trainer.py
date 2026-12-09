@@ -153,6 +153,9 @@ def main(argv: list[str] | None = None) -> None:
                 # R-NaD's outer loop: the fixed point of one stage regularises the next.
                 regulariser = copy.deepcopy(model).eval()
             stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock, opponents, regulariser)
+            if args.league_every and iteration % args.league_every == 0:
+                opponents.snapshot(model, f"self@{iteration}")
+                print(f"       league: {opponents.summary()}", flush=True)
         current, peak = footprint_mb()
         line = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in stats.items())
         gpu_text = f"  {gpu.take()}" if gpu is not None else ""
@@ -342,7 +345,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--opponent",
         action="append",
         default=[],
-        help="selfplay/td: frozen checkpoint for opponent seats; repeat for a league, each table seats one",
+        help="selfplay/td: frozen checkpoint, or persona:FILE.json, for opponent seats; repeat for a league, each table seats one",
+    )
+    # A league (AlphaStar): past selves join the opponents, and PFSP sends
+    # the tables to the ones the learner still loses to.
+    ap.add_argument("--league-every", type=int, default=0, help="selfplay/td: every N iterations a frozen copy of the learner joins the opponents (0: never)")
+    ap.add_argument("--league-size", type=int, default=8, help="past selves kept; the oldest leaves first")
+    ap.add_argument(
+        "--pfsp",
+        type=float,
+        default=0.0,
+        help="weigh each opponent by (1 - x)^PFSP, x the learner's recent rank score against it (0: uniform)",
     )
     ap.add_argument(
         "--opponent-share",
@@ -447,6 +460,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert 0 < args.styles <= 1, "--styles is a share of seats"
         assert not args.fork_groups, "forked copies never re-deal, so they report no category points"
         assert not args.critic, "--critic predicts the rank score alone"
+    if args.league_every or args.pfsp:
+        assert args.mode in ("selfplay", "td"), "a league fills selfplay's opponent seats"
+        assert args.opponent_share > 0, "a league plays on --opponent-share of the tables"
+    assert args.league_size >= 1, "a league keeps at least one past self"
+    assert args.pfsp >= 0, "PFSP's power is not negative"
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
     return args
@@ -508,23 +526,105 @@ def initial_model(args, venv: py7wonders.VecEnv):
     return model
 
 
-def initial_opponents(args, venv: py7wonders.VecEnv) -> list:
-    opponents = []
+def initial_opponents(args, venv: py7wonders.VecEnv) -> League:
+    from . import personas  # it imports this module
+
+    members = []
     for path in args.opponent:
-        opponent = action_net.load(path).to(args.device)
-        assert opponent.config["card_vocab"] == venv.card_vocab_size
-        opponents.append(opponent)
-    return opponents
+        if path.startswith(PERSONA):
+            member = personas.load(path.removeprefix(PERSONA), args.device)
+        else:
+            member = personas.Persona(action_net.load(path).to(args.device))
+        assert member.model.config["card_vocab"] == venv.card_vocab_size
+        assert action_net.plays_canonical(member.model) == args.canonical_payments, f"{path} plays other payments"
+        members.append(member)
+    return League(members, list(args.opponent), args.pfsp, args.league_size)
 
 
-def opponent_table(seeds: np.ndarray, share: float, count: int) -> np.ndarray:
-    """Which ``--opponent`` checkpoint fills each deal's non-learner seats, or
-    -1 for the teacher, fixed per deal by its seed (uint64). Uses other seed
-    bits than ``learner_seats``, so the two choices are independent."""
-    u = (seeds * np.uint64(2246822519) % np.uint64(2**32)) / 2**32
-    if count == 0:
+PERSONA = "persona:"
+# PFSP's estimate of the learner's rank score against a member: recent
+# games (each iteration's weigh LEAGUE_DECAY as much as the next's) on top
+# of LEAGUE_PRIOR_GAMES pseudo-games at an even 0.5.
+LEAGUE_DECAY = 0.9
+LEAGUE_PRIOR_GAMES = 20.0
+
+
+class League:
+    """The opponents that fill non-learner seats: ``--opponent`` members
+    (``personas.Persona``s; a plain one is a greedy network) and, with
+    ``--league-every``, past copies of the learner.
+
+    Each table seats one member, drawn with AlphaStar's prioritised
+    fictitious self-play weight (1 - x)^power, x the learner's recent rank
+    score against it (``rank``): the tables go to the members it still
+    loses to, and a member it always beats drops out. Power 0 is uniform.
+    """
+
+    def __init__(self, members: list, names: list[str], power: float, size_max: int):
+        assert len(members) == len(names), "one name per member"
+        self.members = list(members)
+        self.names = list(names)
+        self.fixed = len(members)  # --opponent members never leave
+        self.power = power
+        self.size_max = size_max
+        self.rank_sum = np.zeros(len(members))
+        self.games = np.zeros(len(members))
+
+    def __len__(self) -> int:
+        return len(self.members)
+
+    def rank(self) -> np.ndarray:
+        """The learner's recent mean rank score against each member."""
+        return (self.rank_sum + 0.5 * LEAGUE_PRIOR_GAMES) / (self.games + LEAGUE_PRIOR_GAMES)
+
+    def weights(self) -> np.ndarray:
+        """Each member's share of the league's tables."""
+        weight = (1.0 - self.rank()) ** self.power
+        return weight / weight.sum()
+
+    def record(self, member: np.ndarray, rank: np.ndarray) -> None:
+        """One iteration's games: the member each faced and the learner's rank score."""
+        assert len(member) == len(rank), "one member per game"
+        assert ((member >= 0) & (member < len(self))).all(), "a game against no member"
+        self.rank_sum *= LEAGUE_DECAY
+        self.games *= LEAGUE_DECAY
+        np.add.at(self.rank_sum, member, rank)
+        np.add.at(self.games, member, 1.0)
+
+    def snapshot(self, model, name: str) -> None:
+        """A frozen copy of ``model`` joins; past ``size_max`` copies the oldest leaves."""
+        from . import personas
+
+        self.members.append(personas.Persona(copy.deepcopy(model).eval()))
+        self.names.append(name)
+        self.rank_sum = np.append(self.rank_sum, 0.0)
+        self.games = np.append(self.games, 0.0)
+        if len(self) - self.fixed > self.size_max:
+            for field in ("members", "names"):
+                getattr(self, field).pop(self.fixed)
+            self.rank_sum = np.delete(self.rank_sum, self.fixed)
+            self.games = np.delete(self.games, self.fixed)
+
+    def summary(self) -> str:
+        rank, weight = self.rank(), self.weights()
+        return "  ".join(f"{name} x={rank[i]:.2f} w={weight[i]:.2f}" for i, name in enumerate(self.names))
+
+
+def opponent_table(seeds: np.ndarray, share: float, weights: np.ndarray) -> np.ndarray:
+    """Which league member fills each deal's non-learner seats, or -1 for
+    the teacher, fixed per deal by its seed (uint64): a ``share`` of deals
+    get a member, drawn by ``weights``. Uses other seed bits than
+    ``learner_seats``, so the two choices are independent.
+
+    The weights change between iterations, so a table still playing then
+    may change member; only rows from finished games train, and those after
+    the change all face the new member."""
+    if len(weights) == 0:
         return np.full(len(seeds), -1)
-    return np.where(u < share, np.minimum(count - 1, (u / share * count).astype(np.int64)), -1)
+    u = (seeds * np.uint64(2246822519) % np.uint64(2**32)) / 2**32
+    edges = np.cumsum(weights) / np.sum(weights)
+    member = np.minimum(len(weights) - 1, np.searchsorted(edges, u / share, side="right"))
+    return np.where(u < share, member, -1)
 
 
 def param_count(model: torch.nn.Module) -> int:
@@ -1083,13 +1183,16 @@ def learner_seats(seeds: np.ndarray, players: int, self_play_share: float) -> np
     return mask
 
 
-def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opponents: list, regulariser=None) -> dict:
-    """Play ``--games`` tables against teacher and checkpoint opponents, then
+def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opponents: League, regulariser=None) -> dict:
+    """Play ``--games`` tables against teacher and league opponents, then
     update with PPO (selfplay) or toward TD(lambda) returns (td)."""
     collected: list[Rows] = []
     learner_rank: list[float] = []
+    league_member: list[int] = []  # per finished league game, for PFSP
+    league_rank: list[float] = []
+    weights = opponents.weights()
     # Opponent rows are cut from the learner's, so fetch hands for whoever reads more.
-    slots = max([action_net.hand_slots(model)] + [acting_hand_slots(o) for o in opponents])
+    slots = max([action_net.hand_slots(model)] + [acting_hand_slots(o.model) for o in opponents.members])
     finished = steps = fork_count = 0
     games_per_venv = max(1, args.games // len(venvs))
     for venv in venvs:
@@ -1113,20 +1216,19 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                 table_learner = learner_seats(seeds, players, args.self_play_share)
                 learner = table_learner.reshape(-1)
                 # The checkpoint playing each non-learner seat; -1 for the teacher (or the learner).
-                table_opponent = opponent_table(seeds, args.opponent_share, len(opponents))
+                table_opponent = opponent_table(seeds, args.opponent_share, weights)
                 seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
                 table_style = seat_styles(seeds, players, args.styles)
             with clock("table"):
                 rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
                 choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
-            if opponents:
+            if len(opponents):
                 with clock("act"):
                     row_opponent = seat_opponent[seat_index]
-                    for k, opponent in enumerate(opponents):
+                    for k, opponent in enumerate(opponents.members):
                         theirs = np.nonzero(row_opponent == k)[0]
                         if len(theirs):
-                            their_rows = rows.select(torch.from_numpy(theirs))
-                            choices[seat_index[theirs]] = policy_act(opponent, their_rows, sample=False)[0].numpy()
+                            choices[seat_index[theirs]] = opponent.act(rows.select(torch.from_numpy(theirs)), rng)
                     own = np.nonzero(row_opponent < 0)[0]
                     rows, seat_index = rows.select(torch.from_numpy(own)), seat_index[own]
             if len(rows):
@@ -1162,14 +1264,19 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
                         reward = reward + style_reward(table_style[e], breakdowns[e])
                     finish_trajectories(pending.take(e), reward, scores[e], args.gae_lambda)
                     learner_rank.extend(rank_score[e][table_learner[e]])
+                    if table_opponent[e] >= 0 and not table_learner[e].all():
+                        league_member.append(table_opponent[e])
+                        league_rank.append(float(rank_score[e][table_learner[e]].mean()))
                     done_here += 1
         finished += done_here
         # Rows of tables still playing keep NaN targets and are left out.
     with clock("update"):
         update = td_update if args.mode == "td" else ppo_update
         stats = update(args, model, optimizer, collected, rng)
+    opponents.record(np.array(league_member, np.int64), np.array(league_rank))
     fork = {"fork_rows": fork_count} if args.fork_groups else {}
-    return {"games": finished, "steps": steps, "learner_rank": float(np.mean(learner_rank)), **fork, **stats}
+    league = {"league": len(opponents), "league_rank_min": float(opponents.rank().min())} if len(opponents) else {}
+    return {"games": finished, "steps": steps, "learner_rank": float(np.mean(learner_rank)), **fork, **league, **stats}
 
 
 def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> list[Rows]:
