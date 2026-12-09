@@ -754,6 +754,29 @@ def greedy_act(model: ActionScoringNet, rows: Rows) -> tuple[torch.Tensor, torch
     return choice.cpu(), value.float().cpu()
 
 
+def sampled_act(model, rows: Rows, temperature: float, rng) -> np.ndarray:
+    """A move per row drawn from softmax(logits / ``temperature``); the
+    argmax (``greedy_act``) at 0."""
+    if temperature == 0:
+        return greedy_act(model, rows)[0].numpy()
+    logits = root_heads(model, rows)[0]
+    return sample_moves(logits, rows.counts.numpy(), rows.offsets.numpy(), temperature, rng)
+
+
+def sample_moves(logits: np.ndarray, counts: np.ndarray, offsets: np.ndarray, temperature: float, rng) -> np.ndarray:
+    """Per row (actions ``offsets[i] : offsets[i] + counts[i]`` of the flat
+    ``logits``), a move drawn from softmax(logits / ``temperature``) by
+    Gumbel-max; the argmax at 0."""
+    assert len(counts) > 0, "no rows to choose for"
+    assert temperature >= 0, "a temperature is not negative"
+    slots = np.arange(int(counts.max()))
+    legal = slots[None, :] < counts[:, None]
+    scores = logits[np.minimum(offsets[:, None] + slots[None, :], len(logits) - 1)]
+    if temperature > 0:
+        scores = scores / temperature + rng.gumbel(size=scores.shape)
+    return np.where(legal, scores, -np.inf).argmax(1)
+
+
 def flat_forward(model, rows: Rows) -> tuple[torch.Tensor, torch.Tensor] | None:
     """The policy's logits for every action [M], flattened like the rows'
     actions, and the value per row [N], with ``action_net.flat_heads``: no
@@ -1487,7 +1510,9 @@ def search_worlds(
         branch = venv.branch(
             (seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle or future, future=future
         )
-        per_world[r, played + w, c] = rollout_values(rollout_model or model, branch, seats, candidates[r, c], counts[r], args, opponent=opponent)
+        per_world[r, played + w, c] = rollout_values(
+            rollout_model or model, branch, seats, candidates[r, c], counts[r], args, opponent=opponent, rng=rng
+        )
         if played + args.worlds >= worlds_max:
             break
         # Rows whose best alternative is still within SEARCH_STOP_Z of the top move play more worlds.
@@ -1565,7 +1590,7 @@ def gumbel_search(model, venv: py7wonders.VecEnv, rows: Rows, seat_index: np.nda
         world_base = int(rng.integers(2**62))
         seats = seat_index[r] % players
         branch = venv.branch((seat_index[r] // players).tolist(), seats.tolist(), (world_base + r * worlds + w).tolist(), oracle=args.search_oracle)
-        values = rollout_values(model, branch, seats, candidates[r, c], counts[r], args)
+        values = rollout_values(model, branch, seats, candidates[r, c], counts[r], args, rng=rng)
         np.add.at(total, (r, c), values)
         np.add.at(visits, (r, c), 1)
         if round_index + 1 < rounds:
@@ -1889,6 +1914,15 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         action="store_true",
         help="network rollouts sample each move from the policy instead of playing its top move",
     )
+    # Greedy opponents play one future per world once the hands are dealt,
+    # so a search can be sure of a game it then loses to people who play
+    # otherwise: sampling them spreads each world over what they might do.
+    ap.add_argument(
+        "--rollout-opponent-temperature",
+        type=float,
+        default=0.0,
+        help="network rollouts sample the other seats' moves at this softmax temperature; the searching seat stays greedy (0: greedy)",
+    )
     ap.add_argument(
         "--mcts",
         type=int,
@@ -1939,13 +1973,16 @@ def rollout_values(
     args,
     successor: np.ndarray | None = None,
     opponent=None,
+    rng=None,
 ) -> np.ndarray:
     """Play every branch table on from its root: table ``i``'s root seat
     ``seats[i]`` first plays move ``forced[i]`` (it had ``counts[i]`` moves),
     then ``--rollout`` plays every seat. Returns the root's rank score.
 
-    ``opponent``, when given, plays the other seats greedily and ``model``
-    the roots (``search``'s diagnostics; full greedy network rollouts).
+    ``opponent``, when given, plays the other seats and ``model`` the roots
+    (``search``'s diagnostics; full network rollouts). With
+    ``--rollout-opponent-temperature`` the other seats (``opponent``, else
+    ``model``) sample their moves with ``rng`` while the roots stay greedy.
 
     With ``--rollout-depth D``, a table still playing after ``D`` steps is
     instead scored by the network's value head (or ``--value-model``) for
@@ -1963,6 +2000,12 @@ def rollout_values(
         assert args.rollout_depth == 0, "rollouts with an opponent network play to the end"
         assert not args.rollout_sample, "rollouts with an opponent network play greedily, as the real game does"
         assert successor is None, "rollouts with an opponent network record no successors"
+    temperature = args.rollout_opponent_temperature
+    assert temperature >= 0, "a temperature is not negative"
+    if temperature > 0:
+        assert args.rollout == "network", "sampled opponents are network rollouts"
+        assert not args.rollout_sample, "--rollout-sample already samples every seat"
+        assert rng is not None, "sampled opponents need a generator"
     players = branch.players
     tables = branch.num_envs
     roots = np.arange(tables) * players + seats
@@ -1974,16 +2017,19 @@ def rollout_values(
         if not np.isnan(value).any():
             break
         cut = 0 < args.rollout_depth <= t
-        if opponent is not None:
-            slots = max(acting_hand_slots(model), acting_hand_slots(opponent))
+        if opponent is not None or temperature > 0:
+            others = model if opponent is None else opponent
+            slots = max(acting_hand_slots(model), acting_hand_slots(others))
             rows, seat_index = observe_rows(branch, None, half=False, hand_slots=slots)
             choices = np.full(tables * players, -1, np.int32)
-            mine = on_roots[seat_index]
-            for player, part in ((model, mine), (opponent, ~mine)):
-                index = np.nonzero(part)[0]
-                if len(index) > 0:
-                    choices[seat_index[index]] = greedy_act(player, rows.select(torch.from_numpy(index)))[0].numpy()
-            row_value = None
+            row_value = torch.zeros(len(seat_index))  # read only at root rows
+            mine = np.nonzero(on_roots[seat_index])[0]
+            theirs = np.nonzero(~on_roots[seat_index])[0]
+            if len(mine) > 0:
+                choice, row_value[mine] = greedy_act(model, rows.select(torch.from_numpy(mine)))
+                choices[seat_index[mine]] = choice.numpy()
+            if len(theirs) > 0:
+                choices[seat_index[theirs]] = sampled_act(others, rows.select(torch.from_numpy(theirs)), temperature, rng)
         elif args.rollout == "network":
             rows, seat_index = observe_rows(branch, None, half=False, hand_slots=acting_hand_slots(model))
             choices = np.full(tables * players, -1, np.int32)

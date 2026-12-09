@@ -70,7 +70,7 @@ VALUE_SEED_GROUP_STRIDE = 1_000_000  # per player count; each finished table use
 EVAL_CHUNK_ROWS = 65_536
 BRANCH_TABLES_MAX = 8192  # VecEnv.branch's cap (crates/py7wonders/src/vec_env.rs)
 # --siblings rollouts: the network greedy to the end, like search's (trainer.search_worlds).
-SIBLING_ROLLOUT = argparse.Namespace(rollout="network", rollout_depth=0, rollout_sample=False, value_model=None)
+SIBLING_ROLLOUT = argparse.Namespace(rollout="network", rollout_depth=0, rollout_sample=False, rollout_opponent_temperature=0.0, value_model=None)
 
 
 class ValueNet(nn.Module):

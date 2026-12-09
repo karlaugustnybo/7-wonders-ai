@@ -6,10 +6,13 @@ searches each decision with rollouts it plays itself?
         --opponent ../checkpoints_hub/frozen/r2d-final.pt --players 3 --tables 120
 
 One seat per table, rotating with the table, is the searching agent; the
-other seats play ``--opponent``: a network (greedy), a built-in bot
-("greedy", "heuristic", "tuned", "random"), or ``mix:A|B|...``, which seats
+other seats play ``--opponent``: a network, a built-in bot ("greedy",
+"heuristic", "tuned", "random"), or ``mix:A|B|...``, which seats
 the k-th player after the searcher with the (k-1)-th entry, cycling, as the
-strength arena's mixed tables do. Search is the trainer's ``exit``
+strength arena's mixed tables do. A network plays greedily; ``PATH@1``
+samples its softmax at temperature 1 (varied, a stand-in for people) and
+``PATH+red`` builds every red card it can (a denial bot; colours stack,
+``PATH+brown+grey``). Search is the trainer's ``exit``
 search: the top ``--candidates`` policy moves, each played to the end in
 ``--worlds`` determinized worlds, or with ``--mcts SIMS`` its IS-MCTS.
 ``--candidates 1`` turns search off and gives the baseline on the same
@@ -44,6 +47,8 @@ from .trainer import (  # noqa: E402
     observe_threads,
     observe_rows,
     policy_act,
+    root_heads,
+    sample_moves,
     search,
     step,
 )
@@ -72,8 +77,9 @@ def main(argv: list[str] | None = None) -> None:
     # Who the rollouts play in the other seats: the rollout network itself
     # unless a stand-in is named; a clairvoyant search plays the real opponent.
     if args.clairvoyant:
-        assert len(field.styles) == 1 and not isinstance(field.styles[0], str), "a clairvoyant search models one opponent network"
-    modelled = field.styles[0] if args.clairvoyant else None
+        assert len(field.styles) == 1 and isinstance(field.styles[0], Network), "a clairvoyant search models one opponent network"
+        assert field.styles[0].temperature == 0 and not field.styles[0].hoards, "a clairvoyant search models a greedy network"
+    modelled = field.styles[0].model if args.clairvoyant else None
     if args.rollout_opponent:
         modelled = action_net.load(args.rollout_opponent).to(args.device)
         assert action_net.plays_canonical(modelled) == action_net.plays_canonical(model), "--rollout-opponent must match --model's payments"
@@ -103,7 +109,7 @@ def main(argv: list[str] | None = None) -> None:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="py7wonders_ml.search_arena")
     ap.add_argument("--model", required=True, help="the searching network")
-    ap.add_argument("--opponent", required=True, help=f"every other seat: a network (greedy), one of {', '.join(BOTS)}, or {MIX}A|B|... per seat")
+    ap.add_argument("--opponent", required=True, help=f"every other seat: a network PATH[@TEMPERATURE][+COLOUR...], one of {', '.join(BOTS)}, or {MIX}A|B|... per seat")
     ap.add_argument("--wonder-sides", choices=("day", "night", "random"), default="day", help="boards dealt; random flips a coin per board")
     ap.add_argument(
         "--rollout-model",
@@ -143,10 +149,29 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
+class Network:
+    """A network opponent: greedy, or with ``temperature`` sampling its
+    softmax (varied and mistake-prone, a stand-in for people). With
+    ``hoards`` it builds every card of those colours it legally can: its
+    builds of them get ``HOARD_BONUS`` on their logits (a denial bot)."""
+
+    def __init__(self, model, temperature: float, hoards: tuple[int, ...]):
+        assert temperature >= 0, "a temperature is not negative"
+        self.model = model
+        self.temperature = temperature
+        self.hoards = hoards
+
+
+# Schema v3's colour one-hot (schema_v3.rs COLORS) follows the 4-way action kind, build first.
+ACTION_COLOURS = ("brown", "grey", "blue", "yellow", "red", "green", "purple", "black")
+ACTION_COLOUR_FIRST = 4
+HOARD_BONUS = 20.0  # past any logit gap: +3 barely changed the champion's play
+
+
 class Field:
-    """``--opponent`` parsed: the distinct opponents (``styles``: networks,
-    or a built-in's name) and, per seat after the searcher, its style's
-    index (``seats``, cycled over the table)."""
+    """``--opponent`` parsed: the distinct opponents (``styles``: a
+    ``Network``, or a built-in's name) and, per seat after the searcher, its
+    style's index (``seats``, cycled over the table)."""
 
     def __init__(self, styles: list, seats: list[int]):
         assert len(seats) > 0, "no opponent named"
@@ -154,14 +179,29 @@ class Field:
         self.seats = np.array(seats)
 
     def networks(self) -> list:
-        return [style for style in self.styles if not isinstance(style, str)]
+        return [style.model for style in self.styles if isinstance(style, Network)]
 
 
 def load_field(spec: str, device) -> Field:
+    """Each name is a bot, or ``PATH[@TEMPERATURE][+COLOUR...]``: a network,
+    sampled at that temperature, building every card of those colours."""
     names = spec.removeprefix(MIX).split("|") if spec.startswith(MIX) else [spec]
     keys = [name if name in BOTS else name.removeprefix("ckpt:") for name in names]
     distinct = list(dict.fromkeys(keys))
-    styles = [key if key in BOTS else action_net.load(key).to(device) for key in distinct]
+    models: dict[str, object] = {}
+    styles = []
+    for key in distinct:
+        if key in BOTS:
+            styles.append(key)
+            continue
+        path, *colours = key.split("+")
+        path, _, temperature = path.partition("@")
+        unknown = set(colours) - set(ACTION_COLOURS)
+        assert not unknown, f"unknown colours {sorted(unknown)} in {key}"
+        if path not in models:
+            models[path] = action_net.load(path).to(device)
+        hoards = tuple(ACTION_COLOURS.index(colour) for colour in colours)
+        styles.append(Network(models[path], float(temperature or 0), hoards))
     return Field(styles, [distinct.index(key) for key in keys])
 
 
@@ -235,9 +275,19 @@ def play_round(
 
 
 def opponent_act(style, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, bot_rng) -> np.ndarray:
-    """Moves for rows ``theirs``, all played by one opponent ``style``."""
-    if not isinstance(style, str):
-        return policy_act(style, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
+    """Moves for rows ``theirs``, all played by one opponent ``style``.
+    Sampled networks draw from ``bot_rng`` like the random bot, so their
+    draws do not depend on the search's randomness."""
+    if isinstance(style, Network):
+        picked = rows.select(torch.from_numpy(theirs))
+        if style.temperature == 0 and not style.hoards:
+            return policy_act(style.model, picked, sample=False)[0].numpy()
+        logits = root_heads(style.model, picked)[0]
+        features = picked.action_features.numpy()
+        build = features[:, 0] == 1
+        colour = features[:, ACTION_COLOUR_FIRST : ACTION_COLOUR_FIRST + len(ACTION_COLOURS)].argmax(1)
+        logits = logits + HOARD_BONUS * (build & np.isin(colour, style.hoards))
+        return sample_moves(logits, picked.counts.numpy(), picked.offsets.numpy(), style.temperature, bot_rng)
     if style == RANDOM:
         return bot_rng.integers(rows.counts.numpy()[theirs])
     return np.frombuffer(venv.agent_choices(style), np.int32)[seat_index[theirs]]
