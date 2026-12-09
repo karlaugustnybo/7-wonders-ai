@@ -1630,9 +1630,6 @@ def search(
     seat_index: np.ndarray,
     args,
     rng,
-    rollout_model=None,
-    opponent=None,
-    future: bool = False,
     personas: list | None = None,
     robust: float = 0.0,
     target: np.ndarray | None = None,
@@ -1647,16 +1644,6 @@ def search(
     With ``--search-worlds-max``, rows still undecided after a round play
     another ``--worlds`` worlds (see ``SEARCH_STOP_Z``), so the budget goes
     to close calls; each round forks at most as many worlds as the first.
-
-    ``rollout_model``, when given, plays the rollouts in place of ``model``
-    (e.g. a smaller distilled network, for more worlds in the same time).
-
-    Two measurements, not players (search_arena's diagnostics): ``opponent``,
-    when given, plays the other seats in the rollouts, the network that
-    really plays them, so the search predicts the opponents exactly.
-    ``future`` (with ``opponent``) also makes every world the real game,
-    every hand and every later deal, so with greedy play each rollout is the
-    game's actual future after the candidate: a clairvoyant search.
 
     ``personas`` (``personas.Persona``s), when given, play the other seats
     in the rollouts, as Pluribus's continuation strategies stand in for the
@@ -1680,11 +1667,10 @@ def search(
     Returns per row: the best move, its mean rank score minus that of the
     policy's top move, and the policy's top move.
     """
-    assert not future or opponent is not None, "a clairvoyant search plays the real opponents"
     assert robust >= 0, "a soft minimum's sharpness is not negative"
     assert robust == 0 or personas, "a robust search scores candidates per persona"
     candidates, valid, per_world = search_worlds(
-        model, venv, rows, seat_index, args, rng, rollout_model, opponent, future, personas=personas, per_table=robust > 0, target=target, rival=rival, spite=spite
+        model, venv, rows, seat_index, args, rng, personas=personas, per_table=robust > 0, target=target, rival=rival, spite=spite
     )
     n = len(candidates)
     mean = robust_means(per_world, valid, len(personas), robust) if robust > 0 else candidate_means(per_world, valid)
@@ -1704,9 +1690,6 @@ def search_worlds(
     seat_index: np.ndarray,
     args,
     rng,
-    rollout_model=None,
-    opponent=None,
-    future: bool = False,
     personas: list | None = None,
     per_table: bool = False,
     target: np.ndarray | None = None,
@@ -1740,17 +1723,16 @@ def search_worlds(
         seats = seat_index[r] % players
         seeds = world_base + r * worlds_max + played + w
         branch = venv.branch(
-            (seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle or future, future=future
+            (seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle
         )
         continuation = None if personas is None else continuation_of(seeds, played + w, players, len(personas), per_table)
         per_world[r, played + w, c] = rollout_values(
-            rollout_model or model,
+            model,
             branch,
             seats,
             candidates[r, c],
             counts[r],
             args,
-            opponent=opponent,
             rng=rng,
             personas=personas,
             continuation=continuation,
@@ -2161,7 +2143,7 @@ def top_moves(model, rows: Rows, k: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def add_rollout_args(ap: argparse.ArgumentParser) -> None:
-    """Rollout flags shared by the trainer's ``exit`` and ``search_arena``."""
+    """Rollout flags shared by the trainer's ``exit``, ``offline_exit`` and ``tie_probe``."""
     ap.add_argument(
         "--rollout",
         choices=["network", "tuned", "heuristic"],
@@ -2241,7 +2223,6 @@ def rollout_values(
     counts: np.ndarray,
     args,
     successor: np.ndarray | None = None,
-    opponent=None,
     rng=None,
     personas: list | None = None,
     continuation: np.ndarray | None = None,
@@ -2253,10 +2234,8 @@ def rollout_values(
     ``seats[i]`` first plays move ``forced[i]`` (it had ``counts[i]`` moves),
     then ``--rollout`` plays every seat. Returns the root's rank score.
 
-    ``opponent``, when given, plays the other seats and ``model`` the roots
-    (``search``'s diagnostics; full network rollouts). With
-    ``--rollout-opponent-temperature`` the other seats (``opponent``, else
-    ``model``) sample their moves with ``rng`` while the roots stay greedy.
+    With ``--rollout-opponent-temperature`` the other seats sample
+    ``model``'s moves with ``rng`` while the roots stay greedy.
     ``personas`` instead play the other seats, seat ``s`` of table ``i``
     persona ``continuation[i, s]`` (``search``'s continuation strategies).
     ``target`` [tables], when given, names the seat whose negated rank
@@ -2275,11 +2254,6 @@ def rollout_values(
     """
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
     assert successor is None or args.rollout == "network", "successors are observed by network rollouts"
-    if opponent is not None:
-        assert args.rollout == "network", "rollouts with an opponent network are network rollouts"
-        assert args.rollout_depth == 0, "rollouts with an opponent network play to the end"
-        assert not args.rollout_sample, "rollouts with an opponent network play greedily, as the real game does"
-        assert successor is None, "rollouts with an opponent network record no successors"
     temperature = args.rollout_opponent_temperature
     assert temperature >= 0, "a temperature is not negative"
     if temperature > 0:
@@ -2289,7 +2263,7 @@ def rollout_values(
     players = branch.players
     tables = branch.num_envs
     if personas is not None:
-        assert opponent is None and temperature == 0, "personas replace the rollout opponent"
+        assert temperature == 0, "personas carry their own temperatures"
         assert args.rollout == "network", "rollouts with personas are network rollouts"
         assert args.rollout_depth == 0, "rollouts with personas play to the end"
         assert not args.rollout_sample, "rollouts with personas keep the roots greedy"
@@ -2314,9 +2288,8 @@ def rollout_values(
         if not np.isnan(value).any():
             break
         cut = 0 < args.rollout_depth <= t
-        if opponent is not None or temperature > 0 or personas is not None:
-            others = model if opponent is None else opponent
-            networks = [model, others] if personas is None else [model, *(p.model for p in personas)]
+        if temperature > 0 or personas is not None:
+            networks = [model] if personas is None else [model, *(p.model for p in personas)]
             slots = max(acting_hand_slots(network) for network in networks)
             rows, seat_index = observe_rows(branch, None, half=False, hand_slots=slots)
             choices = np.full(tables * players, -1, np.int32)
@@ -2330,7 +2303,7 @@ def rollout_values(
                 which = continuation.reshape(-1)[seat_index[theirs]]
                 choices[seat_index[theirs]] = persona_moves(personas, which, rows.select(torch.from_numpy(theirs)), rng)
             elif len(theirs) > 0:
-                choices[seat_index[theirs]] = sampled_act(others, rows.select(torch.from_numpy(theirs)), temperature, rng)
+                choices[seat_index[theirs]] = sampled_act(model, rows.select(torch.from_numpy(theirs)), temperature, rng)
         elif args.rollout == "network":
             rows, seat_index = observe_rows(branch, None, half=False, hand_slots=acting_hand_slots(model))
             choices = np.full(tables * players, -1, np.int32)
