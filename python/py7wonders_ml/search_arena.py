@@ -62,12 +62,19 @@ def main(argv: list[str] | None = None) -> None:
     assert action_net.plays_canonical(rollout_model) == action_net.plays_canonical(model), "--rollout-model must match --model's payments"
     assert not action_net.uses_pass_gain(rollout_model) or action_net.uses_pass_gain(model), "--rollout-model reads pass gain --model does not"
     assert not (args.mcts and args.rollout_model), "--rollout-model applies to candidate rollouts, not IS-MCTS"
+    # Who the rollouts play in the other seats: the rollout network itself
+    # unless a stand-in is named; a clairvoyant search plays the real opponent.
+    modelled = opponent if args.clairvoyant else None
+    if args.rollout_opponent:
+        modelled = action_net.load(args.rollout_opponent).to(args.device)
+        assert action_net.plays_canonical(modelled) == action_net.plays_canonical(model), "--rollout-opponent must match --model's payments"
+        assert not action_net.uses_pass_gain(modelled) or action_net.uses_pass_gain(model), "--rollout-opponent reads pass gain --model does not"
     for players in args.players:
         start = time.perf_counter()
         profiler = cProfile.Profile() if args.profile else None
         if profiler:
             profiler.enable()
-        rank, points, others, breakdown = play(args, model, rollout_model, opponent, players, rng)
+        rank, points, others, breakdown = play(args, model, rollout_model, opponent, modelled, players, rng)
         if profiler:
             profiler.disable()
             pstats.Stats(profiler).sort_stats("tottime").print_stats(25)
@@ -101,12 +108,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="a ceiling, not a player: search sees every hand, every later deal and the opponents' network (pass --worlds 1)",
     )
-    # Exploits the benchmark opponent: a diagnostic of how much predicting
-    # the opponents limits search, never a strength result.
+    # Naming --opponent's own file here exploits the benchmark opponent: a
+    # diagnostic of how much predicting the opponents limits search, never
+    # a strength result. Any other network is an honest stand-in.
     ap.add_argument(
-        "--model-opponents",
-        action="store_true",
-        help="a diagnostic, not a player: rollouts play the other seats with --opponent's network; hands and deals stay sampled",
+        "--rollout-opponent",
+        help="network that plays the other seats in the rollouts (default: the rollout network); hands and deals stay sampled",
     )
     add_rollout_args(ap)
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
@@ -121,11 +128,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.worlds == 1, "a clairvoyant search needs one world per candidate"
         assert args.search_worlds_max == 0, "a clairvoyant search has nothing left to resolve"
         assert not args.mcts, "a clairvoyant search plays candidate rollouts"
-    assert not (args.model_opponents and args.mcts), "--model-opponents plays candidate rollouts"
+    assert not (args.rollout_opponent and args.mcts), "--rollout-opponent plays candidate rollouts"
+    assert not (args.rollout_opponent and args.clairvoyant), "a clairvoyant search plays the real opponent"
     return args
 
 
-def play(args, model, rollout_model, opponent, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def play(args, model, rollout_model, opponent, modelled, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """One game per table; returns the searcher's rank score and points, the
     mean points of its opponents, and the searcher's points by category
     (``BREAKDOWN``), per table.
@@ -134,7 +142,7 @@ def play(args, model, rollout_model, opponent, players: int, rng) -> tuple[np.nd
     play in rounds. Table ``t`` always gets deal ``DEAL_BASE + t`` and seat
     ``t % players``, so a run's first N tables match any shorter run's."""
     rounds = [
-        play_round(args, model, rollout_model, opponent, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
+        play_round(args, model, rollout_model, opponent, modelled, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
         for start in range(0, args.tables, ROUND_TABLES_MAX)
     ]
     rank, points, others, breakdown = (np.concatenate(parts) for parts in zip(*rounds))
@@ -144,7 +152,7 @@ def play(args, model, rollout_model, opponent, players: int, rng) -> tuple[np.nd
 
 
 def play_round(
-    args, model, rollout_model, opponent, players: int, start: int, count: int, rng
+    args, model, rollout_model, opponent, modelled, players: int, start: int, count: int, rng
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     canonical = action_net.plays_canonical(model)
     pass_gain = action_net.uses_pass_gain(model) or action_net.uses_pass_gain(opponent)
@@ -172,7 +180,7 @@ def play_round(
         mine = searcher[seat_index]
         theirs = np.nonzero(~mine)[0]
         choices[seat_index[theirs]] = policy_act(opponent, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
-        choices[seat_index[mine]] = choose(args, model, rollout_model, opponent, venv, rows, seat_index, np.nonzero(mine)[0], rng)
+        choices[seat_index[mine]] = choose(args, model, rollout_model, modelled, venv, rows, seat_index, np.nonzero(mine)[0], rng)
         done, rank_score, scores = step(venv, choices)
         finished = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(tables, players, len(BREAKDOWN))
         for e in np.nonzero(done & np.isnan(rank))[0]:
@@ -185,9 +193,10 @@ def play_round(
     return rank, points, others, breakdown
 
 
-def choose(args, model, rollout_model, opponent, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
+def choose(args, model, rollout_model, modelled, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
     """The searcher's move for rows ``mine``: greedy, or searched in chunks
-    that fit one branch."""
+    that fit one branch. ``modelled`` plays the other seats in the rollouts
+    (None: the rollout network)."""
     choice = policy_act(model, rows.select(torch.from_numpy(mine)), sample=False)[0].numpy()
     if args.candidates == 1 and not args.mcts:
         return choice
@@ -200,7 +209,6 @@ def choose(args, model, rollout_model, opponent, venv, rows, seat_index: np.ndar
         if args.mcts:
             choice[part] = mcts_search(model, venv, picked, seat_index[mine[part]], args, rng)[0]
         else:
-            modelled = opponent if args.clairvoyant or args.model_opponents else None
             choice[part] = search(
                 model, venv, picked, seat_index[mine[part]], args, rng, rollout_model=rollout_model, opponent=modelled, future=args.clairvoyant
             )[0]
