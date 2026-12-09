@@ -17,7 +17,12 @@ samples its softmax at temperature 1 (varied, a stand-in for people) and
 searcher, with network PATH and ``--spoiler-candidates`` x
 ``--spoiler-worlds``, but scores each move by the searcher's rank score,
 negated, so it plays only to sink the player under test (hate-drafting,
-military against it, kingmaking). A mix places it: ``mix:spoil:A|B`` at
+military against it, kingmaking). ``rival:PATH`` searches the same way
+but plays to finish ahead of the searcher (1 ahead, 1/2 level, 0 behind),
+whatever the other seats do: it must also build its own game.
+``spoil@W:PATH`` scores (1 - W) x its own rank score minus W x the
+searcher's, so W = 0.5 weighs winning and sinking the searcher alike
+(``spoil:`` is W = 1). A mix places any of them: ``mix:spoil:A|B`` at
 3p, or with six entries at 7p the entry's position is its distance from
 the searcher. Search is the trainer's ``exit``
 search: the top ``--candidates`` policy moves, each played to the end in
@@ -74,6 +79,7 @@ BOTS = BUILTINS + (RANDOM,)
 MIX = "mix:"
 PERSONA = "persona:"
 SPOIL = "spoil:"
+RIVAL = "rival:"
 # Columns of VecEnv.finished_breakdowns; guild points count as commercial.
 BREAKDOWN = ("civilian", "military", "treasury", "science", "commercial", "wonder", "total")
 
@@ -158,8 +164,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="with --rollout-personas: one persona per world, and a move scores the soft minimum (this sharpness, on rank score) of its mean under each",
     )
     add_rollout_args(ap)
-    ap.add_argument("--spoiler-candidates", type=int, default=4, help="a spoil: seat's candidate moves")
-    ap.add_argument("--spoiler-worlds", type=int, default=256, help="a spoil: seat's worlds per candidate")
+    ap.add_argument("--spoiler-candidates", type=int, default=4, help="a spoil: or rival: seat's candidate moves")
+    ap.add_argument("--spoiler-worlds", type=int, default=256, help="a spoil: or rival: seat's worlds per candidate")
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -198,10 +204,15 @@ def rollout_personas(spec: str, model, device) -> list:
 
 
 class Spoiler:
-    """A ``spoil:`` seat: ``model`` searches to lower the searcher's rank."""
+    """A ``spoil:`` seat: ``model`` searches to lower the searcher's rank,
+    blended with its own by ``spite`` (``spoil@SPITE:``); with ``rival``
+    (``rival:``), to finish ahead of the searcher."""
 
-    def __init__(self, model):
+    def __init__(self, model, rival: bool, spite: float):
+        assert 0 <= spite <= 1, "spite is a weight in [0, 1]"
         self.model = model
+        self.rival = rival
+        self.spite = spite
 
 
 class Field:
@@ -234,8 +245,15 @@ def load_field(spec: str, device) -> Field:
         if key.startswith(PERSONA):
             styles.append(personas.load(key.removeprefix(PERSONA), device, models))
             continue
-        if key.startswith(SPOIL):
-            styles.append(Spoiler(personas.network(key.removeprefix(SPOIL), device, models)))
+        if key.startswith(RIVAL):
+            styles.append(Spoiler(personas.network(key.removeprefix(RIVAL), device, models), rival=True, spite=1.0))
+            continue
+        if key.startswith(SPOIL.removesuffix(":")):
+            # spoil:PATH or spoil@SPITE:PATH
+            head, _, path = key.partition(":")
+            spite = float(head.removeprefix("spoil@")) if head.startswith("spoil@") else 1.0
+            assert head in ("spoil", f"spoil@{head.removeprefix('spoil@')}"), f"unknown spoiler {head}"
+            styles.append(Spoiler(personas.network(path, device, models), rival=False, spite=spite))
             continue
         path, *colours = key.split("+")
         path, _, temperature = path.partition("@")
@@ -304,7 +322,7 @@ def play_round(
                 continue
             if isinstance(style, Spoiler):
                 target = (start + seat_index[theirs] // players) % players  # the searcher's seat
-                choices[seat_index[theirs]] = spoil(args, style.model, venv, rows, seat_index, theirs, target, bot_rng)
+                choices[seat_index[theirs]] = spoil(args, style, venv, rows, seat_index, theirs, target, bot_rng)
             else:
                 choices[seat_index[theirs]] = opponent_act(style, venv, rows, seat_index, theirs, bot_rng)
         choices[seat_index[mine]] = choose(args, model, rollout_model, modelled, venv, rows, seat_index, np.nonzero(mine)[0], rng)
@@ -375,19 +393,20 @@ def choose(args, model, rollout_model, modelled, venv, rows, seat_index: np.ndar
     return choice
 
 
-def spoil(args, model, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, target: np.ndarray, rng) -> np.ndarray:
+def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, target: np.ndarray, rng) -> np.ndarray:
     """A spoiler's moves for rows ``theirs``: the search of ``choose``, with
     its own budget, scoring each move by row ``i``'s ``target[i]`` seat's
-    rank score, negated. It draws from ``rng`` (search_arena passes the
+    rank score, negated, or for a rival by finishing ahead of it. It draws from ``rng`` (search_arena passes the
     deal-seeded generator) and plays its own network in every rollout seat."""
     budget = argparse.Namespace(**{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0})
+    model = spoiler.model
     choice = policy_act(model, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
     open_rows = np.nonzero(rows.counts.numpy()[theirs] > 1)[0]
     chunk = BRANCH_TABLES_MAX // (budget.candidates * budget.worlds)
     for start in range(0, len(open_rows), chunk):
         part = open_rows[start : start + chunk]
         picked = rows.select(torch.from_numpy(theirs[part]))
-        choice[part] = search(model, venv, picked, seat_index[theirs[part]], budget, rng, target=target[part])[0]
+        choice[part] = search(model, venv, picked, seat_index[theirs[part]], budget, rng, target=target[part], rival=spoiler.rival, spite=spoiler.spite)[0]
     return choice
 
 
