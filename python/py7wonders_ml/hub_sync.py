@@ -27,7 +27,8 @@ from huggingface_hub import HfApi
 
 # Only finished files: action_net.save writes "*.pt.partial" and renames it.
 # "*.npz" are search-arena results per table, for paired comparisons.
-SYNCED_PATTERNS = ["*.pt", "*.npz", "train.log", "command.txt"]
+# JSON: persona_archive saves archive.json and personas/*.json.
+SYNCED_PATTERNS = ["*.pt", "*.npz", "*.json", "*/*.json", "train.log", "command.txt"]
 
 
 def main(argv: list[str] | None = None) -> int:
