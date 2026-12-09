@@ -35,9 +35,10 @@ network greedily, sampled at ``--rollout-opponent-temperature``, or
 ``--rollout-personas`` (as ``--opponent``, networks and personas only, one
 drawn per seat of each world: Pluribus's continuation strategies);
 ``--rollout-robust BETA`` gives each world one persona and scores a move
-by its soft minimum over them. A rollout persona may not be an opponent's
-network: a search that models the real opponents measures a leak, not
-strength.
+by its soft minimum over them. A rollout persona may not share an
+opponent's weights: a search that models the real opponents measures a
+leak, not strength. Without personas the rollouts play ``--model``, so a
+field of ``--model`` itself is the same leak; read it as an upper bound.
 
 Table ``t`` gets deal ``DEAL_BASE + t`` and seat ``t % players`` in every
 run, so ``compare`` pairs runs table by table. The deals are held out from
@@ -51,6 +52,7 @@ from .resources import apply_limits
 apply_limits()
 
 import argparse  # noqa: E402
+import hashlib  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
 
@@ -97,8 +99,10 @@ def main(argv: list[str] | None = None) -> None:
     field = load_field(args.opponent, args.device, models)
     args.personas = rollout_personas(args.rollout_personas, model, args.device, models) if args.rollout_personas else None
     if args.personas:
-        opponents = {id(network) for network in field.networks()}
-        assert not any(id(persona.model) in opponents for persona in args.personas), "a rollout persona plays an opponent's own network"
+        # By weights, not by object: a persona archive saves its own copy of
+        # the network it styles (a1b's model.pt is the champion's weights).
+        opponents = {weights_digest(network) for network in field.networks()}
+        assert not any(weights_digest(persona.model) in opponents for persona in args.personas), "a rollout persona plays an opponent's own network"
     for players in args.players:
         start = time.perf_counter()
         rank, points, others, breakdown = play(args, model, field, players, rng)
@@ -190,6 +194,16 @@ def compare(argv: list[str]) -> None:
 
 def paired_interval(diff: np.ndarray) -> str:
     return f"{diff.mean():+.1f} ± {1.96 * diff.std(ddof=1) / np.sqrt(len(diff)):.1f}"
+
+
+def weights_digest(network) -> str:
+    """A network's identity for the leak check: equal weights, equal digest,
+    whichever file they were loaded from."""
+    digest = hashlib.sha256()
+    for name, tensor in network.state_dict().items():
+        digest.update(name.encode())
+        digest.update(tensor.detach().cpu().contiguous().numpy().tobytes())
+    return digest.hexdigest()
 
 
 def rollout_personas(spec: str, model, device, models: dict) -> list:
