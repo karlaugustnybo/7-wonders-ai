@@ -13,7 +13,13 @@ longer than a table still plays. A network plays greedily; ``PATH@1``
 samples its softmax at temperature 1 (varied, a stand-in for people) and
 ``PATH+red`` builds every red card it can (a denial bot; colours stack,
 ``PATH+brown+grey``). ``persona:FILE.json`` seats a saved persona (see
-``personas``). Search is the trainer's ``exit``
+``personas``). ``spoil:PATH`` seats a spoiler: it searches like the
+searcher, with network PATH and ``--spoiler-candidates`` x
+``--spoiler-worlds``, but scores each move by the searcher's rank score,
+negated, so it plays only to sink the player under test (hate-drafting,
+military against it, kingmaking). A mix places it: ``mix:spoil:A|B`` at
+3p, or with six entries at 7p the entry's position is its distance from
+the searcher. Search is the trainer's ``exit``
 search: the top ``--candidates`` policy moves, each played to the end in
 ``--worlds`` determinized worlds, or with ``--mcts SIMS`` its IS-MCTS.
 ``--candidates 1`` turns search off and gives the baseline on the same
@@ -67,6 +73,7 @@ RANDOM = "random"  # uniform over the legal moves, drawn here
 BOTS = BUILTINS + (RANDOM,)
 MIX = "mix:"
 PERSONA = "persona:"
+SPOIL = "spoil:"
 # Columns of VecEnv.finished_breakdowns; guild points count as commercial.
 BREAKDOWN = ("civilian", "military", "treasury", "science", "commercial", "wonder", "total")
 
@@ -151,6 +158,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="with --rollout-personas: one persona per world, and a move scores the soft minimum (this sharpness, on rank score) of its mean under each",
     )
     add_rollout_args(ap)
+    ap.add_argument("--spoiler-candidates", type=int, default=4, help="a spoil: seat's candidate moves")
+    ap.add_argument("--spoiler-worlds", type=int, default=256, help="a spoil: seat's worlds per candidate")
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -171,6 +180,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert not args.mcts, "--rollout-personas plays candidate rollouts"
         assert not args.clairvoyant, "a clairvoyant search plays the real opponent"
     assert args.rollout_robust == 0 or args.rollout_personas, "--rollout-robust scores a move per persona"
+    assert args.spoiler_candidates >= 2, "a spoiler searches between moves"
+    assert args.spoiler_candidates * args.spoiler_worlds <= BRANCH_TABLES_MAX, "one spoiler decision forks too many worlds"
     return args
 
 
@@ -186,6 +197,13 @@ def rollout_personas(spec: str, model, device) -> list:
     return styles
 
 
+class Spoiler:
+    """A ``spoil:`` seat: ``model`` searches to lower the searcher's rank."""
+
+    def __init__(self, model):
+        self.model = model
+
+
 class Field:
     """``--opponent`` parsed: the distinct opponents (``styles``: a
     ``Persona``, or a built-in's name) and the mix's entries as style
@@ -197,7 +215,7 @@ class Field:
         self.seats = np.array(seats)
 
     def networks(self) -> list:
-        return [style.model for style in self.styles if isinstance(style, Persona)]
+        return [style.model for style in self.styles if isinstance(style, (Persona, Spoiler))]
 
 
 def load_field(spec: str, device) -> Field:
@@ -215,6 +233,9 @@ def load_field(spec: str, device) -> Field:
             continue
         if key.startswith(PERSONA):
             styles.append(personas.load(key.removeprefix(PERSONA), device, models))
+            continue
+        if key.startswith(SPOIL):
+            styles.append(Spoiler(personas.network(key.removeprefix(SPOIL), device, models)))
             continue
         path, *colours = key.split("+")
         path, _, temperature = path.partition("@")
@@ -248,6 +269,7 @@ def play_round(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     canonical = action_net.plays_canonical(model)
     networks = [model, *field.networks()]
+    assert all(action_net.plays_canonical(network) == canonical for network in networks), "every network must match --model's payments"
     pass_gain = any(action_net.uses_pass_gain(network) for network in networks)
     hand_slots = max(acting_hand_slots(network) for network in networks)
     venv = py7wonders.VecEnv(
@@ -278,7 +300,12 @@ def play_round(
         mine = searcher[seat_index]
         for style_index, style in enumerate(field.styles):
             theirs = np.nonzero(roles[seat_index] == style_index)[0]
-            if len(theirs) > 0:
+            if len(theirs) == 0:
+                continue
+            if isinstance(style, Spoiler):
+                target = (start + seat_index[theirs] // players) % players  # the searcher's seat
+                choices[seat_index[theirs]] = spoil(args, style.model, venv, rows, seat_index, theirs, target, bot_rng)
+            else:
                 choices[seat_index[theirs]] = opponent_act(style, venv, rows, seat_index, theirs, bot_rng)
         choices[seat_index[mine]] = choose(args, model, rollout_model, modelled, venv, rows, seat_index, np.nonzero(mine)[0], rng)
         done, rank_score, scores = step(venv, choices)
@@ -308,6 +335,7 @@ def opponent_act(style, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, 
     """Moves for rows ``theirs``, all played by one opponent ``style``.
     Sampled personas draw from ``bot_rng`` like the random bot, so their
     draws do not depend on the search's randomness."""
+    assert not isinstance(style, Spoiler), "a spoiler searches; search_arena's play_round seats it"
     if isinstance(style, Persona):
         return style.act(rows.select(torch.from_numpy(theirs)), bot_rng)
     if style == RANDOM:
@@ -344,6 +372,22 @@ def choose(args, model, rollout_model, modelled, venv, rows, seat_index: np.ndar
                 personas=args.personas,
                 robust=args.rollout_robust,
             )[0]
+    return choice
+
+
+def spoil(args, model, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, target: np.ndarray, rng) -> np.ndarray:
+    """A spoiler's moves for rows ``theirs``: the search of ``choose``, with
+    its own budget, scoring each move by row ``i``'s ``target[i]`` seat's
+    rank score, negated. It draws from ``rng`` (search_arena passes the
+    deal-seeded generator) and plays its own network in every rollout seat."""
+    budget = argparse.Namespace(**{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0})
+    choice = policy_act(model, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
+    open_rows = np.nonzero(rows.counts.numpy()[theirs] > 1)[0]
+    chunk = BRANCH_TABLES_MAX // (budget.candidates * budget.worlds)
+    for start in range(0, len(open_rows), chunk):
+        part = open_rows[start : start + chunk]
+        picked = rows.select(torch.from_numpy(theirs[part]))
+        choice[part] = search(model, venv, picked, seat_index[theirs[part]], budget, rng, target=target[part])[0]
     return choice
 
 

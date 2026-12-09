@@ -1635,6 +1635,7 @@ def search(
     future: bool = False,
     personas: list | None = None,
     robust: float = 0.0,
+    target: np.ndarray | None = None,
 ) -> tuple[np.ndarray, ...]:
     """Pick each row's move among its top ``--candidates`` policy moves by
     playing each to the end in ``--worlds`` determinized worlds, the network
@@ -1664,6 +1665,11 @@ def search(
     ``robust`` its sharpness): a move that is good against every kind of
     table, not only on average.
 
+    ``target``, when given, is per row a seat of the row's table, and the
+    search scores moves by that seat's negated rank score instead of the
+    root's: a spoiler that plays only to sink one player (search_arena's
+    ``spoil:``). The returned gain is then in the target's rank score, lost.
+
     Returns per row: the best move, its mean rank score minus that of the
     policy's top move, and the policy's top move.
     """
@@ -1671,7 +1677,7 @@ def search(
     assert robust >= 0, "a soft minimum's sharpness is not negative"
     assert robust == 0 or personas, "a robust search scores candidates per persona"
     candidates, valid, per_world = search_worlds(
-        model, venv, rows, seat_index, args, rng, rollout_model, opponent, future, personas=personas, per_table=robust > 0
+        model, venv, rows, seat_index, args, rng, rollout_model, opponent, future, personas=personas, per_table=robust > 0, target=target
     )
     n = len(candidates)
     mean = robust_means(per_world, valid, len(personas), robust) if robust > 0 else candidate_means(per_world, valid)
@@ -1696,11 +1702,13 @@ def search_worlds(
     future: bool = False,
     personas: list | None = None,
     per_table: bool = False,
+    target: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``search``'s rollouts: per row its candidates (the policy's top
     ``--candidates`` moves, best first) [N, K], which exist [N, K], and the
     root's rank score in each world for each candidate [N, worlds_max, K],
-    NaN where not played."""
+    NaN where not played. With ``target`` (a seat per row), the target
+    seat's rank score negated, in place of the root's."""
     players = venv.players
     candidates, valid = top_moves(model, rows, args.candidates)
     n, k = candidates.shape
@@ -1709,6 +1717,7 @@ def search_worlds(
     worlds_max = max(args.worlds, args.search_worlds_max)
     assert worlds_max == args.worlds or args.worlds >= 2, "deciding to stop needs two worlds per round"
     assert not per_table or args.worlds % len(personas) == 0, "every persona plays as many worlds per round"
+    assert target is None or target.shape == (len(rows),), "one target seat per row"
     # NaN marks worlds a row did not play (it stopped early) and invalid candidates.
     per_world = np.full((n, worlds_max, k), np.nan)
     world_base = int(rng.integers(2**62))
@@ -1734,6 +1743,7 @@ def search_worlds(
             rng=rng,
             personas=personas,
             continuation=continuation,
+            target=None if target is None else target[r],
         )
         if played + args.worlds >= worlds_max:
             break
@@ -2222,6 +2232,7 @@ def rollout_values(
     rng=None,
     personas: list | None = None,
     continuation: np.ndarray | None = None,
+    target: np.ndarray | None = None,
 ) -> np.ndarray:
     """Play every branch table on from its root: table ``i``'s root seat
     ``seats[i]`` first plays move ``forced[i]`` (it had ``counts[i]`` moves),
@@ -2233,6 +2244,8 @@ def rollout_values(
     ``model``) sample their moves with ``rng`` while the roots stay greedy.
     ``personas`` instead play the other seats, seat ``s`` of table ``i``
     persona ``continuation[i, s]`` (``search``'s continuation strategies).
+    ``target`` [tables], when given, names the seat whose negated rank
+    score is returned in place of the root's (``search``'s spoiler).
 
     With ``--rollout-depth D``, a table still playing after ``D`` steps is
     instead scored by the network's value head (or ``--value-model``) for
@@ -2266,6 +2279,12 @@ def rollout_values(
         assert successor is None, "rollouts with personas record no successors"
         assert rng is not None, "personas sample with a generator"
         assert continuation is not None and continuation.shape == (tables, players), "one persona per seat of each table"
+    if target is not None:
+        assert target.shape == (tables,), "one target seat per table"
+        assert ((0 <= target) & (target < players)).all(), "a target is a seat"
+        assert (target != seats).all(), "a spoiler does not target itself"
+        # A cut rollout is valued by the root's head, which predicts the root's rank, not the target's.
+        assert args.rollout_depth == 0, "a spoiler's rollouts play to the end"
     roots = np.arange(tables) * players + seats
     on_roots = np.zeros(tables * players, bool)
     on_roots[roots] = True
@@ -2325,7 +2344,10 @@ def rollout_values(
                 value[valued] = unshaped_value(model, branch, roots[valued], row_value.numpy()[root_row[valued]])
         done, rank_score, _ = step(branch, choices)
         finished = done & np.isnan(value)
-        value[finished] = rank_score[finished, seats[finished]]
+        if target is None:
+            value[finished] = rank_score[finished, seats[finished]]
+        else:
+            value[finished] = -rank_score[finished, target[finished]]
     assert not np.isnan(value).any(), f"rollouts did not finish in {ROLLOUT_STEPS_MAX} steps"
     return value
 
