@@ -96,6 +96,11 @@ def main(argv: list[str] | None = None) -> None:
         rest[rest.index("--out") + 1] = str(out / stem)
         measure(rest)
         return
+    if argv[:1] == ["persona-archive"]:
+        from . import persona_archive
+
+        persona_archive.main(["search", *argv[1:]])
+        return
     if argv[:1] == ["chain"]:
         run_chain(argv[1:])
         return

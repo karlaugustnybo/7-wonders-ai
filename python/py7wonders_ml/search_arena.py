@@ -7,9 +7,9 @@ searches each decision with rollouts it plays itself?
 
 One seat per table, rotating with the table, is the searching agent; the
 other seats play ``--opponent``: a network, a built-in bot ("greedy",
-"heuristic", "tuned", "random"), or ``mix:A|B|...``, which seats
-the k-th player after the searcher with the (k-1)-th entry, cycling, as the
-strength arena's mixed tables do. A network plays greedily; ``PATH@1``
+"heuristic", "tuned", "random"), or ``mix:A|B|...``, whose entries take
+the opponent seats in turn, table after table (``seat_roles``), so a mix
+longer than a table still plays. A network plays greedily; ``PATH@1``
 samples its softmax at temperature 1 (varied, a stand-in for people) and
 ``PATH+red`` builds every red card it can (a denial bot; colours stack,
 ``PATH+brown+grey``). ``persona:FILE.json`` seats a saved persona (see
@@ -152,8 +152,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 class Field:
     """``--opponent`` parsed: the distinct opponents (``styles``: a
-    ``Persona``, or a built-in's name) and, per seat after the searcher, its
-    style's index (``seats``, cycled over the table)."""
+    ``Persona``, or a built-in's name) and the mix's entries as style
+    indices (``seats``, handed out by ``seat_roles``)."""
 
     def __init__(self, styles: list, seats: list[int]):
         assert len(seats) > 0, "no opponent named"
@@ -224,9 +224,8 @@ def play_round(
         threads=observe_threads(),
     )
     tables = venv.num_envs
-    # Per (table, seat): -1 for the searcher, else the index of the style playing it.
-    after = (np.arange(players)[None, :] - ((start + np.arange(tables)) % players)[:, None]) % players
-    roles = np.where(after == 0, -1, field.seats[(after - 1) % len(field.seats)]).ravel()
+    table_index = start + np.arange(tables)
+    roles = seat_roles(field, players, table_index, table_index % players)
     searcher = roles < 0
     # The random bot's draws depend only on the deals, not on --seed.
     bot_rng = np.random.default_rng(DEAL_BASE + start)
@@ -256,6 +255,17 @@ def play_round(
             breakdown[e] = finished[e, seat]
     assert not np.isnan(rank).any(), "a table did not finish"
     return rank, points, others, breakdown
+
+
+def seat_roles(field: Field, players: int, table_index: np.ndarray, seat: np.ndarray) -> np.ndarray:
+    """Per (table, seat), flattened: -1 for ``seat``, the player under test,
+    else the index of the style playing it. The mix's entries take the
+    opponent seats in turn, from the seat after ``seat`` and on through the
+    next table, so each entry plays an equal share of seats. A mix whose
+    length divides players - 1 seats every table alike."""
+    after = (np.arange(players)[None, :] - seat[:, None]) % players
+    turn = table_index[:, None] * (players - 1) + after - 1
+    return np.where(after == 0, -1, field.seats[turn % len(field.seats)]).ravel()
 
 
 def opponent_act(style, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, bot_rng) -> np.ndarray:
