@@ -1,0 +1,261 @@
+"""People models: networks fitted to the moves people made on BGA.
+
+Search rolls its worlds out with a policy, and the arena seats opponents;
+both stand in for the people the AI will meet. Finished BGA tables
+(``bga_games``) become one row per human decision, and ``fit`` trains a
+network to make those moves.
+
+    cd python && uv run python -m py7wonders_ml.people_label \\
+        --tables /tmp/bga-snapshot --model MODEL --out people.pt
+    trainer people-fit --init MODEL --data people.pt --half 0 --out DIR
+
+``people_label`` writes the shards; it needs the table tracker
+(``py7wonders.track``) and runs locally, while ``fit`` runs on molab.
+
+A spectator never sees a hand, so each position is the engine's guess,
+consistent with the whole log (``py7wonders.track(..., before=k)``): every
+card someone later built from a hand is in it, the face-down rest is
+guessed. A build names its card; a wonder stage or a discard does not, so
+every move of that kind (and, with free payments, that payment) counts as
+played. ``fit`` maximises the probability of the played set, so a model
+that spreads a discard over the cards is not punished for the choice
+nobody saw.
+
+Tables split into two halves by a hash of the table id: ``--half 0`` and
+``--half 1`` train on disjoint people-tables (people-A, people-B), so one
+can sit in the arena while the other drives the search's rollouts without
+sharing a game. Every ``--heldout-every``-th game of the half picks the
+epoch; the other half is the clean test. Shards hold no names or table ids.
+"""
+
+from __future__ import annotations
+
+from .resources import apply_limits
+
+apply_limits()
+
+import argparse  # noqa: E402
+import math  # noqa: E402
+import time  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
+
+from . import action_net  # noqa: E402
+from .trainer import Rows, concat, device_of, width_groups  # noqa: E402
+
+SHARD_VERSION = 1
+TEMPERATURES = np.geomspace(1.0, 50.0, 60)  # the grid calibrate searches
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    torch.manual_seed(args.seed)
+    fit(args)
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("mode", choices=["fit"])
+    ap.add_argument("--out", required=True, help="the run directory")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--init", required=True, help="the network to train")
+    ap.add_argument("--data", nargs="+", required=True, help="label shards (people_label)")
+    ap.add_argument("--half", type=int, choices=[0, 1], default=0, help="the tables to train on")
+    ap.add_argument("--heldout-every", type=int, default=10, help="every Nth game of the half picks the epoch")
+    ap.add_argument("--epochs", type=int, default=30)
+    ap.add_argument("--minutes", type=float, default=60.0, help="wall-clock budget")
+    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--anchor", type=float, default=0.0, help="weight of KL(init || model) on the moves")
+    ap.add_argument("--minibatch-slots", type=int, default=16_384)
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    return ap.parse_args(argv)
+
+
+# ---- fit --------------------------------------------------------------------
+
+
+def fit(args) -> None:
+    model = action_net.load(args.init).to(args.device)
+    anchor = action_net.load(args.init).to(args.device).eval() if args.anchor > 0 else None
+    rows, labels = load_shards(args.data)
+    assert int(labels["canonical"]) == action_net.plays_canonical(model), "the shards were labelled for other payments"
+    assert int(labels["pass_gain"]) == action_net.uses_pass_gain(model), "the shards were labelled for other action columns"
+    assert rows.hands.shape[1] >= action_net.hand_slots(model), "the shards lack the hands the network reads"
+    rows.hands = rows.hands[:, : action_net.hand_slots(model)]
+    mine = labels["half"] == args.half
+    heldout = labels["game_key"] % args.heldout_every == 0
+    splits = {
+        "train": rows.select(torch.from_numpy(np.nonzero(mine & ~heldout)[0])),
+        "heldout": rows.select(torch.from_numpy(np.nonzero(mine & heldout)[0])),
+        "other": rows.select(torch.from_numpy(np.nonzero(~mine)[0])),
+    }
+    print("fit: " + ", ".join(f"{len(r)} {name} rows" for name, r in splits.items()) + f" from {len(args.data)} shards; device={args.device}", flush=True)
+    for name in ("heldout", "other"):
+        print(f"fit: uniform on {name}: " + format_stats(uniform_stats(splits[name])), flush=True)
+    report(0, model, splits, None)
+    temperature = calibrate(model, splits["train"])
+    print(f"fit: temperature {temperature:.2f} fitted on train, folded into the scorer", flush=True)
+    if anchor is not None:
+        fold_temperature(anchor, temperature)  # stay near the calibrated init, not the sure one
+    report(0, model, splits, None)
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    rng = np.random.default_rng(args.seed)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    best = math.inf
+    start = time.time()
+    for epoch in range(1, args.epochs + 1):
+        train_loss = train_epoch(args, model, anchor, optimizer, splits["train"], rng)
+        stats = report(epoch, model, splits, train_loss)
+        meta = {"mode": "people-fit", "epoch": epoch, "heldout": stats["heldout"], "other": stats["other"], "args": vars(args)}
+        action_net.save(model, out / "latest.pt", **meta)
+        if stats["heldout"]["log_loss"] < best:
+            best = stats["heldout"]["log_loss"]
+            action_net.save(model, out / "best.pt", **meta)
+            print(f"[{epoch:>3}] new best", flush=True)
+        if time.time() - start >= args.minutes * 60:
+            break
+    print(f"done; best held-out log-loss {best:.4f}; checkpoints in {out}", flush=True)
+
+
+def calibrate(model, rows: Rows) -> float:
+    """Fit one temperature to the training moves and divide the scorer's
+    output by it. A strong network is far surer than people are (its
+    log-loss on their moves is several times uniform's), and descending
+    from there spends the first epochs only on that scale."""
+    device = device_of(model)
+    groups = []
+    with torch.no_grad():
+        for index in width_groups(rows.counts, 16_384, None):
+            groups.append((model.heads(*rows.batch(index, device))[0], rows.policy_targets(index, device)))
+
+    def loss(temperature: float) -> float:
+        return sum(float(-played_logp(F.log_softmax(logits / temperature, dim=1), target).sum()) for logits, target in groups)
+
+    temperature = float(min(TEMPERATURES, key=loss))
+    fold_temperature(model, temperature)
+    return temperature
+
+
+def fold_temperature(model, temperature: float) -> None:
+    last = model.scorer[-1]
+    assert isinstance(last, torch.nn.Linear) and last.out_features == 1, "the scorer must end in one linear output"
+    with torch.no_grad():
+        last.weight /= temperature
+        last.bias /= temperature
+
+
+def train_epoch(args, model, anchor, optimizer, rows: Rows, rng) -> float:
+    device = device_of(model)
+    model.train()
+    loss_sum, count = 0.0, 0
+    for index in width_groups(rows.counts, args.minibatch_slots, rng):
+        batch = rows.batch(index, device)
+        logp = F.log_softmax(model.heads(*batch)[0], dim=1)
+        loss = -played_logp(logp, rows.policy_targets(index, device)).mean()
+        if anchor is not None:
+            with torch.no_grad():
+                anchor_logp = F.log_softmax(anchor.heads(*batch)[0], dim=1)
+            valid = batch[2] > 0
+            kl = (anchor_logp.exp() * (anchor_logp - logp) * valid).sum(1).mean()
+            loss = loss + args.anchor * kl
+        optimizer.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+        loss_sum += loss.item() * len(index)
+        count += len(index)
+    model.eval()
+    return loss_sum / max(1, count)
+
+
+def played_logp(logp: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """log P(the move was one of the played set), per row; ``target`` is
+    positive exactly on the played moves (padded [B, W])."""
+    return torch.logsumexp(logp.masked_fill(target <= 0, -math.inf), dim=1)
+
+
+def evaluate(model, rows: Rows, slots: int) -> dict[str, float]:
+    device = device_of(model)
+    model.eval()
+    loss_sum = hits = 0.0
+    with torch.no_grad():
+        for index in width_groups(rows.counts, slots, None):
+            logp = F.log_softmax(model.heads(*rows.batch(index, device))[0], dim=1)
+            target = rows.policy_targets(index, device)
+            loss_sum += float(-played_logp(logp, target).sum())
+            hits += float((target.gather(1, logp.argmax(1, keepdim=True)) > 0).sum())
+    n = max(1, len(rows))
+    return {"log_loss": loss_sum / n, "top1": hits / n}
+
+
+def uniform_stats(rows: Rows) -> dict[str, float]:
+    played = torch.zeros(len(rows))
+    played.index_add_(0, torch.repeat_interleave(torch.arange(len(rows)), rows.counts), (rows.policy_target > 0).float())
+    share = played / rows.counts
+    return {"log_loss": float(-share.log().mean()), "top1": float(share.mean())}
+
+
+def report(epoch: int, model, splits: dict[str, Rows], train_loss: float | None) -> dict[str, dict[str, float]]:
+    stats = {name: evaluate(model, splits[name], 16_384) for name in ("heldout", "other")}
+    line = "  ".join(f"{name} {format_stats(s)}" for name, s in stats.items())
+    prefix = "init" if train_loss is None else f"train {train_loss:.4f}"
+    print(f"[{epoch:>3}] {prefix}  {line}", flush=True)
+    return stats
+
+
+def format_stats(stats: dict[str, float]) -> str:
+    return f"log-loss {stats['log_loss']:.4f} top-1 {stats['top1']:.1%}"
+
+
+def load_shards(paths: list[str]) -> tuple[Rows, dict[str, np.ndarray]]:
+    parts, labels = [], []
+    for number, path in enumerate(paths):
+        shard = torch.load(path, map_location="cpu", weights_only=True)
+        assert int(shard["version"]) == SHARD_VERSION, f"{path}: label it again"
+        counts = shard["counts"].long()
+        n = len(counts)
+        parts.append(
+            Rows(
+                obs=shard["obs"],
+                action_features=shard["action_features"],
+                action_ids=shard["action_ids"].long(),
+                offsets=torch.cumsum(counts, 0) - counts,
+                counts=counts,
+                target=torch.zeros(n, dtype=torch.int64),
+                value_target=torch.full((n,), float("nan")),
+                logp=torch.zeros(n),
+                value=torch.zeros(n),
+                aux_target=torch.full((n, action_net.AUX_OUTPUTS), float("nan")),
+                policy_target=shard["played"].float() / torch.repeat_interleave(played_counts(shard["played"], counts), counts),
+                potential=torch.zeros(n),
+                reward=torch.zeros(n),
+                hands=shard["hands"],
+            )
+        )
+        labels.append(
+            {
+                # Game numbers restart in every shard: key them by shard too.
+                "game_key": shard["game"].numpy().astype(np.int64) * 7919 + number * 104_729,
+                "half": shard["half"].numpy(),
+                "canonical": np.full(n, int(shard["canonical"])),
+                "pass_gain": np.full(n, int(shard["pass_gain"])),
+            }
+        )
+    merged = {key: np.concatenate([lab[key] for lab in labels]) for key in labels[0]}
+    for flag in ("canonical", "pass_gain"):
+        assert len(set(merged[flag].tolist())) == 1, f"the shards disagree on {flag}"
+        merged[flag] = merged[flag][0]
+    return concat(parts), merged
+
+
+def played_counts(played: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:
+    rows = torch.repeat_interleave(torch.arange(len(counts)), counts)
+    return torch.zeros(len(counts)).index_add_(0, rows, played.float())
+
+
+if __name__ == "__main__":
+    main()

@@ -113,6 +113,11 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] == ["value"]:
         value_net.main(argv)
         return
+    if argv[:1] == ["people-fit"]:
+        from . import people
+
+        people.main(["fit", *argv[1:]])
+        return
     args = parse_args(argv)
     # TF32 matmuls: several times faster on the GPU's tensor cores, and
     # plenty precise for a policy trained with clipped, noisy gradients.
