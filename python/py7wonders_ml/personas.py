@@ -20,11 +20,16 @@ A persona is saved as JSON, any key but ``model`` optional:
      "style": {"science": 1.0}, "bias": {"discard": -1.5, "build_red": 0.5}}
 
 The model path is resolved against the JSON file's folder when relative.
+A path ``hf:RUN/personas/NAME.json`` is fetched, with its model, from the
+checkpoint repo on Hugging Face: the molab queue only fetches arguments
+that start with ``hf:``, not personas inside a ``mix:`` spec.
 """
 
 from __future__ import annotations
 
 import json
+import posixpath
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +53,8 @@ DESCRIPTORS = (
     "coins",  # coins the move gains / 5
 )
 HOARD_BONUS = 20.0  # past any logit gap: +3 barely changed the champion's play
+HF = "hf:"
+HF_REPO = "Hourglass4566/7-wonders-checkpoints"  # AGENTS.md: where molab mirrors its runs
 
 
 class Persona:
@@ -108,15 +115,27 @@ def styled(rows: Rows, style: np.ndarray) -> Rows:
 
 
 def load(path: str | Path, device, models: dict | None = None) -> Persona:
-    """The persona saved at ``path``; ``models`` caches networks by path."""
-    path = Path(path)
-    spec = json.loads(path.read_text())
+    """The persona saved at ``path`` (or ``hf:REPO_PATH``); ``models``
+    caches networks by path."""
+    path = str(path)
+    if path.startswith(HF):
+        remote = path.removeprefix(HF)
+        spec = json.loads(Path(hub_file(remote)).read_text())
+        assert not Path(spec["model"]).is_absolute(), f"{path}: a persona on the hub names its model relative to itself"
+        model_path = hub_file(posixpath.normpath(posixpath.join(posixpath.dirname(remote), spec["model"])))
+    else:
+        spec = json.loads(Path(path).read_text())
+        model_path = Path(path).parent / spec["model"]  # an absolute model path replaces the folder
     unknown = set(spec) - {"model", "temperature", "style", "bias", "note"}
     assert not unknown, f"{path}: unknown keys {sorted(unknown)}"
-    model_path = Path(spec["model"])
-    if not model_path.is_absolute():
-        model_path = path.parent / model_path
     return from_spec(spec, network(str(model_path), device, models))
+
+
+def hub_file(remote: str) -> str:
+    """A local copy of ``remote`` from ``HF_REPO`` (HF_TOKEN from the environment)."""
+    from huggingface_hub import hf_hub_download  # molab has it; local runs pass local paths
+
+    return hf_hub_download(HF_REPO, remote, local_dir=Path(tempfile.gettempdir()) / "py7w-hub")
 
 
 def from_spec(spec: dict, model) -> Persona:
@@ -149,6 +168,9 @@ def named_vector(weights: dict, names: tuple[str, ...]) -> np.ndarray:
 
 
 def network(path: str, device, models: dict | None):
+    """The network at ``path`` (``hf:REPO_PATH`` fetches it), cached in ``models``."""
+    if path.startswith(HF):
+        path = hub_file(path.removeprefix(HF))
     if models is None:
         return action_net.load(path).to(device)
     if path not in models:

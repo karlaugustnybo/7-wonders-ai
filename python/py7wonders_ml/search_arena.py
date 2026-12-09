@@ -19,6 +19,13 @@ search: the top ``--candidates`` policy moves, each played to the end in
 ``--candidates 1`` turns search off and gives the baseline on the same
 deals, so compare the runs pairwise.
 
+``--rollout-personas`` (the same syntax as ``--opponent``, networks and
+personas only) plays the other seats in the rollouts with those personas,
+one drawn per seat of each world: Pluribus's continuation strategies, so
+the search plans against several ways the table may play on, not only
+its own network's. ``--rollout-robust BETA`` gives each world one persona
+for every seat and scores a move by its soft minimum over them.
+
 The deals are held out from training but are not the strength arena's, so
 the numbers are comparable to each other, not to the leaderboard.
 """
@@ -85,6 +92,7 @@ def main(argv: list[str] | None = None) -> None:
         modelled = action_net.load(args.rollout_opponent).to(args.device)
         assert action_net.plays_canonical(modelled) == action_net.plays_canonical(model), "--rollout-opponent must match --model's payments"
         assert not action_net.uses_pass_gain(modelled) or action_net.uses_pass_gain(model), "--rollout-opponent reads pass gain --model does not"
+    args.personas = rollout_personas(args.rollout_personas, model, args.device) if args.rollout_personas else None
     for players in args.players:
         start = time.perf_counter()
         profiler = cProfile.Profile() if args.profile else None
@@ -132,6 +140,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--rollout-opponent",
         help="network that plays the other seats in the rollouts (default: the rollout network); hands and deals stay sampled",
     )
+    ap.add_argument(
+        "--rollout-personas",
+        help=f"continuations for the other seats in the rollouts, as --opponent but networks and {PERSONA}FILE.json only; one drawn per seat of each world",
+    )
+    ap.add_argument(
+        "--rollout-robust",
+        type=float,
+        default=0.0,
+        help="with --rollout-personas: one persona per world, and a move scores the soft minimum (this sharpness, on rank score) of its mean under each",
+    )
     add_rollout_args(ap)
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
@@ -147,7 +165,25 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert not args.mcts, "a clairvoyant search plays candidate rollouts"
     assert not (args.rollout_opponent and args.mcts), "--rollout-opponent plays candidate rollouts"
     assert not (args.rollout_opponent and args.clairvoyant), "a clairvoyant search plays the real opponent"
+    if args.rollout_personas:
+        assert not args.rollout_opponent, "--rollout-personas replaces --rollout-opponent"
+        assert args.rollout_opponent_temperature == 0, "personas carry their own temperatures"
+        assert not args.mcts, "--rollout-personas plays candidate rollouts"
+        assert not args.clairvoyant, "a clairvoyant search plays the real opponent"
+    assert args.rollout_robust == 0 or args.rollout_personas, "--rollout-robust scores a move per persona"
     return args
+
+
+def rollout_personas(spec: str, model, device) -> list:
+    """``--rollout-personas`` parsed, a mix's entries in order: naming one
+    twice draws it twice as often."""
+    field = load_field(spec, device)
+    styles = [field.styles[index] for index in field.seats]
+    for style in styles:
+        assert isinstance(style, Persona), "rollout personas are networks or personas, not built-in bots"
+        assert action_net.plays_canonical(style.model) == action_net.plays_canonical(model), "a rollout persona must match --model's payments"
+        assert not action_net.uses_pass_gain(style.model) or action_net.uses_pass_gain(model), "a rollout persona reads pass gain --model does not"
+    return styles
 
 
 class Field:
@@ -296,7 +332,17 @@ def choose(args, model, rollout_model, modelled, venv, rows, seat_index: np.ndar
             choice[part] = mcts_search(model, venv, picked, seat_index[mine[part]], args, rng)[0]
         else:
             choice[part] = search(
-                model, venv, picked, seat_index[mine[part]], args, rng, rollout_model=rollout_model, opponent=modelled, future=args.clairvoyant
+                model,
+                venv,
+                picked,
+                seat_index[mine[part]],
+                args,
+                rng,
+                rollout_model=rollout_model,
+                opponent=modelled,
+                future=args.clairvoyant,
+                personas=args.personas,
+                robust=args.rollout_robust,
             )[0]
     return choice
 
