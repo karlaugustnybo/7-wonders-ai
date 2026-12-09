@@ -1,0 +1,156 @@
+"""Personas: opponents that play like a network with habits of their own.
+
+A persona is a network, a softmax temperature, a style (when the network
+reads one, see ``action_net.add_style_input``) and biases on the kind of
+move it makes. It plays
+
+    logits = (network logits + bias . descriptors(move)) / temperature
+
+sampled, or the argmax at temperature 0. The descriptors (``DESCRIPTORS``)
+are read off the schema v3 action features: building a wonder stage,
+discarding, building each colour, paying neighbours, and the coins a move
+gains. A bias of ``HOARD_BONUS`` on one colour is a denial bot that builds
+every card of it; a small one is a habit, such as a player who discards too
+rarely. ``human_moves`` fits biases and temperature to people's moves and
+``persona_archive`` searches them for a varied field.
+
+A persona is saved as JSON, any key but ``model`` optional:
+
+    {"model": "../bench/champion.pt", "temperature": 5.0,
+     "style": {"science": 1.0}, "bias": {"discard": -1.5, "build_red": 0.5}}
+
+The model path is resolved against the JSON file's folder when relative.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from . import action_net
+from .trainer import Rows, policy_act, root_heads, sample_moves
+
+# Schema v3 action features (schema_v3.rs encode_action_v3): the action kind
+# (build, wonder, discard, babel), then the card's colour (COLORS order).
+KIND_FIRST = 0
+COLOURS = ("brown", "grey", "blue", "yellow", "red", "green", "purple", "black")
+COLOUR_FIRST = 4
+COINS_GAINED = 36  # the gain summary's coins / 5
+COINS_LEFT = 40  # the payment's coins to the left neighbour / 5, then to the right
+DESCRIPTORS = (
+    "wonder",
+    "discard",
+    *(f"build_{colour}" for colour in COLOURS[:7]),
+    "buys",  # pays a neighbour for resources
+    "coins",  # coins the move gains / 5
+)
+HOARD_BONUS = 20.0  # past any logit gap: +3 barely changed the champion's play
+
+
+class Persona:
+    """A network opponent with a temperature, a style and move biases."""
+
+    def __init__(self, model, temperature: float = 0.0, bias: np.ndarray | None = None, style: np.ndarray | None = None):
+        assert temperature >= 0, "a temperature is not negative"
+        self.model = model
+        self.temperature = float(temperature)
+        self.bias = np.zeros(len(DESCRIPTORS)) if bias is None else np.asarray(bias, np.float64)
+        assert self.bias.shape == (len(DESCRIPTORS),), "one bias per descriptor"
+        self.style = None if style is None else np.asarray(style, np.float32)
+        if self.style is not None:
+            assert model.config.get("style") == len(action_net.STYLE_TERMS), "this network reads no style"
+            assert self.style.shape == (len(action_net.STYLE_TERMS),), "one weight per style term"
+
+    def plain(self) -> bool:
+        """Whether this persona plays exactly as its greedy network."""
+        return self.temperature == 0 and not self.bias.any() and (self.style is None or not self.style.any())
+
+    def logits(self, rows: Rows) -> np.ndarray:
+        """Pre-temperature logits [M] for ``rows``' moves."""
+        if self.style is not None:
+            rows = styled(rows, self.style)
+        logits = root_heads(self.model, rows)[0]
+        if self.bias.any():
+            logits = logits + descriptors(rows.action_features.float().numpy()) @ self.bias
+        return logits
+
+    def act(self, rows: Rows, rng: np.random.Generator) -> np.ndarray:
+        """One move per row, as an index among its legal moves."""
+        if self.plain():
+            return policy_act(self.model, rows, sample=False)[0].numpy()
+        return sample_moves(self.logits(rows), rows.counts.numpy(), rows.offsets.numpy(), self.temperature, rng)
+
+
+def descriptors(features: np.ndarray) -> np.ndarray:
+    """Per move [M, len(DESCRIPTORS)] float64, from its action features [M, F]."""
+    kind = features[:, KIND_FIRST : KIND_FIRST + 4].argmax(1)
+    has_card = features[:, KIND_FIRST : KIND_FIRST + 4].max(1) > 0
+    colour = features[:, COLOUR_FIRST : COLOUR_FIRST + len(COLOURS)].argmax(1)
+    build = has_card & (kind == 0)
+    columns = [
+        has_card & (kind == 1),
+        has_card & (kind == 2),
+        *(build & (colour == c) for c in range(7)),
+        features[:, COINS_LEFT] + features[:, COINS_LEFT + 1] > 0,
+    ]
+    out = np.stack(columns, 1).astype(np.float64)
+    return np.concatenate([out, features[:, COINS_GAINED, None].astype(np.float64)], 1)
+
+
+def styled(rows: Rows, style: np.ndarray) -> Rows:
+    """``rows`` with ``style`` appended to every observation."""
+    rows = rows.select(torch.arange(len(rows)))
+    rows.obs = torch.cat([rows.obs, torch.from_numpy(style).expand(len(rows), -1)], 1)
+    return rows
+
+
+def load(path: str | Path, device, models: dict | None = None) -> Persona:
+    """The persona saved at ``path``; ``models`` caches networks by path."""
+    path = Path(path)
+    spec = json.loads(path.read_text())
+    unknown = set(spec) - {"model", "temperature", "style", "bias", "note"}
+    assert not unknown, f"{path}: unknown keys {sorted(unknown)}"
+    model_path = Path(spec["model"])
+    if not model_path.is_absolute():
+        model_path = path.parent / model_path
+    return from_spec(spec, network(str(model_path), device, models))
+
+
+def from_spec(spec: dict, model) -> Persona:
+    """A persona from its JSON fields and an already loaded network."""
+    return Persona(
+        model,
+        spec.get("temperature", 0.0),
+        named_vector(spec.get("bias", {}), DESCRIPTORS),
+        named_vector(spec["style"], action_net.STYLE_TERMS).astype(np.float32) if "style" in spec else None,
+    )
+
+
+def to_spec(persona: Persona, model_path: str, note: str = "") -> dict:
+    """``persona`` as JSON fields, dropping zero biases and style weights."""
+    spec: dict = {"model": model_path, "temperature": round(persona.temperature, 4)}
+    if persona.style is not None:
+        spec["style"] = {t: round(float(w), 4) for t, w in zip(action_net.STYLE_TERMS, persona.style) if w}
+    bias = {d: round(float(b), 4) for d, b in zip(DESCRIPTORS, persona.bias) if b}
+    if bias:
+        spec["bias"] = bias
+    if note:
+        spec["note"] = note
+    return spec
+
+
+def named_vector(weights: dict, names: tuple[str, ...]) -> np.ndarray:
+    unknown = set(weights) - set(names)
+    assert not unknown, f"unknown names {sorted(unknown)}; expected some of {names}"
+    return np.array([float(weights.get(name, 0.0)) for name in names])
+
+
+def network(path: str, device, models: dict | None):
+    if models is None:
+        return action_net.load(path).to(device)
+    if path not in models:
+        models[path] = action_net.load(path).to(device)
+    return models[path]
