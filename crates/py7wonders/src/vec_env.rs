@@ -384,15 +384,23 @@ impl PyVecEnv {
     ///
     /// `oracle` keeps every hidden hand as it really is and reseeds only
     /// the later deals: a search that sees the other hands but not the
-    /// future, for measuring what hidden information is worth.
-    #[pyo3(signature = (tables, seats, world_seeds, oracle=false))]
+    /// future, for measuring what hidden information is worth. `future`
+    /// (with `oracle`) also keeps the later deals: the copy is the real game,
+    /// for measuring what a clairvoyant search could reach.
+    #[pyo3(signature = (tables, seats, world_seeds, oracle=false, future=false))]
     fn branch(
         &self,
         tables: Vec<usize>,
         seats: Vec<u8>,
         world_seeds: Vec<u64>,
         oracle: bool,
+        future: bool,
     ) -> PyResult<PyVecEnv> {
+        if future && !oracle {
+            return Err(PyValueError::new_err(
+                "future needs oracle: a known future with resampled hands is not a real game",
+            ));
+        }
         let count = tables.len();
         if count == 0 || count > BRANCH_TABLES_MAX {
             return Err(PyValueError::new_err(format!(
@@ -416,10 +424,11 @@ impl PyVecEnv {
                 )));
             }
             let mut world = self.envs[table].clone();
-            if oracle {
-                world.rng = RngState::from_seed(world_seed);
-            } else {
+            // With `future` the clone already is the real game, later deals included.
+            if !oracle {
                 agents::determinize(&mut world, seat, world_seed);
+            } else if !future {
+                world.rng = RngState::from_seed(world_seed);
             }
             envs.push(world);
         }

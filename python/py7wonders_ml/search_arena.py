@@ -96,6 +96,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--tables", type=int, default=120, help="games per player count")
     ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
     ap.add_argument("--worlds", type=int, default=16)
+    ap.add_argument(
+        "--clairvoyant",
+        action="store_true",
+        help="a ceiling, not a player: search sees every hand, every later deal and the opponents' network (pass --worlds 1)",
+    )
     add_rollout_args(ap)
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for paired comparison")
@@ -104,6 +109,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     args = ap.parse_args(argv)
     args.players = [int(p) for p in args.players.split(",")]
     assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one decision forks too many worlds"
+    if args.clairvoyant:
+        # Every world is the real game and all play is greedy, so a second world repeats the first.
+        assert args.worlds == 1, "a clairvoyant search needs one world per candidate"
+        assert args.search_worlds_max == 0, "a clairvoyant search has nothing left to resolve"
+        assert not args.mcts, "a clairvoyant search plays candidate rollouts"
     return args
 
 
@@ -154,7 +164,7 @@ def play_round(
         mine = searcher[seat_index]
         theirs = np.nonzero(~mine)[0]
         choices[seat_index[theirs]] = policy_act(opponent, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
-        choices[seat_index[mine]] = choose(args, model, rollout_model, venv, rows, seat_index, np.nonzero(mine)[0], rng)
+        choices[seat_index[mine]] = choose(args, model, rollout_model, opponent, venv, rows, seat_index, np.nonzero(mine)[0], rng)
         done, rank_score, scores = step(venv, choices)
         finished = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(tables, players, len(BREAKDOWN))
         for e in np.nonzero(done & np.isnan(rank))[0]:
@@ -167,7 +177,7 @@ def play_round(
     return rank, points, others, breakdown
 
 
-def choose(args, model, rollout_model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
+def choose(args, model, rollout_model, opponent, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
     """The searcher's move for rows ``mine``: greedy, or searched in chunks
     that fit one branch."""
     choice = policy_act(model, rows.select(torch.from_numpy(mine)), sample=False)[0].numpy()
@@ -182,7 +192,8 @@ def choose(args, model, rollout_model, venv, rows, seat_index: np.ndarray, mine:
         if args.mcts:
             choice[part] = mcts_search(model, venv, picked, seat_index[mine[part]], args, rng)[0]
         else:
-            choice[part] = search(model, venv, picked, seat_index[mine[part]], args, rng, rollout_model=rollout_model)[0]
+            seen = opponent if args.clairvoyant else None
+            choice[part] = search(model, venv, picked, seat_index[mine[part]], args, rng, rollout_model=rollout_model, opponent=seen)[0]
     return choice
 
 
