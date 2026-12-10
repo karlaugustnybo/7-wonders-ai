@@ -31,6 +31,9 @@ Each row carries the BGA rating of the player behind it. ``--elo-min``
 trains and picks the epoch on stronger players only (fine-tune a people
 model with it to imitate them); the test then also reports the other
 half's rows at that rating ("other-strong").
+
+``people_baselines`` scores simpler models (card popularity, a conditional
+logit, gradient-boosted trees) on the same shards, to show what a network buys.
 """
 
 from __future__ import annotations
