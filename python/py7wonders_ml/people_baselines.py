@@ -43,6 +43,7 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -116,7 +117,9 @@ def main(argv: list[str] | None = None) -> None:
         ensembles[family] = {k: average(best[2], d) for k, d in tests.items()}
         report(f"{family} (cv {best[0]:.4f})", ensembles[family], tests)
     for spec in args.network:
-        name, path = spec.split("=", 1)
+        # A bare path is named after its run folder, so the molab queue can
+        # pass `hf:people-b3/best.pt` (it resolves only whole `hf:` arguments).
+        name, path = spec.split("=", 1) if "=" in spec else (Path(spec).parent.name, spec)
         net = action_net.load(path).eval()
         scores = {k: network_scores(net, d) for k, d in tests.items()}
         report(name, scores, tests)
@@ -133,7 +136,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--families", nargs="+", choices=FAMILIES, default=list(FAMILIES), help="model families to tune and score")
     ap.add_argument("--trials", type=int, default=8, help="settings to try per tree family: the default, then random draws")
     ap.add_argument("--elo-strong", type=int, default=1600, help="also report decisions by players rated at least this")
-    ap.add_argument("--network", nargs="*", default=[], metavar="NAME=PATH", help="people networks to score and mix with the trees")
+    ap.add_argument("--network", nargs="*", default=[], metavar="[NAME=]PATH", help="people networks to score and mix with the trees; NAME defaults to the folder")
     ap.add_argument("--jobs", type=int, default=2, help="threads for the random forest (2 is this machine's budget)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args(argv)
