@@ -118,6 +118,16 @@ def main(argv: list[str] | None = None) -> None:
 
         people.main(["fit", *argv[1:]])
         return
+    if argv[:1] == ["people-baselines"]:
+        # A measurement like search-arena: its results are train.log, so the
+        # queue's --out only has to exist.
+        from . import people_baselines
+
+        rest = argv[1:]
+        Path(rest.pop(rest.index("--out") + 1)).mkdir(parents=True, exist_ok=True)
+        rest.remove("--out")
+        people_baselines.main(rest)
+        return
     args = parse_args(argv)
     # TF32 matmuls: several times faster on the GPU's tensor cores, and
     # plenty precise for a policy trained with clipped, noisy gradients.
