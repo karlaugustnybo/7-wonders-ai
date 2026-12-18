@@ -111,9 +111,9 @@ games are about 750k decisions, 15 times the v4 shards people-a4/b4 were fitted 
 
 **Models.**
 - **y5** is the strongest network. It never saw BGA data. Its lineage:
-  1. imitate the tuned bot (DAgger);
-  2. PPO;
-  3. soup;
+  1. imitate the heuristic bot, then PPO in rounds against bots;
+  2. four short PPO variants;
+  3. their weight average (soup-w2);
   4. bps2;
   5. x8a, which is self-play only with sibling-baseline forks;
   6. y5, which uses more forks.
@@ -442,38 +442,60 @@ the recipe below is filled in with the winners.
 
 ## Phase 2: rebuild the base game from scratch
 
-**First reproduce y5 exactly, then test new ideas against that
-reproduction** (decided 2026-12-18). The reproduction is the reference: it
-proves the recipe is written down completely, and it gives every new idea a
-control trained the same way.
+**First rebuild y5 with a simplified, updated recipe, then test new ideas
+against that rebuild** (decided 2026-12-18; simplified and updated the same
+day). The rebuild is the reference: it shows y5's strength comes from a
+recipe short enough to write down and rerun, and it gives every new idea a
+control trained the same way, at today's commit.
 
-### B-ref: y5's recipe
+### B-ref: y5's recipe, simplified and updated
 
-y5's lineage, from each run's `command.txt` on the hub. Every PPO stage
-shares these flags: `selfplay --canonical-payments --lr 1e-4 --ppo-epochs 8
---kl-max 0.02 --num-envs 512 --games 1024 --minibatch-slots 262144
---iterations 1000000 --shaping 0.5`.
+y5's real lineage has ten runs (traced below). Most of them are PPO
+against tuned bots with small changes in flags, so B-ref folds them into
+one long PPO stage. It keeps the compute: the iteration caps add up to the
+iterations behind y5's own checkpoints (big-ppo-shaping's best at 10,000,
+then bps2's at 34,000; x8a's at 1,000, then y5's at 1,297). Caps are in
+iterations, not minutes, so runs sharing molab's GPU get the same compute;
+`--minutes` only guards the 12-hour session. The PPO stages share
+`selfplay --canonical-payments --lr 1e-4 --ppo-epochs 8 --kl-max 0.02
+--num-envs 512 --games 1024 --minibatch-slots 262144 --shaping 0.5`.
 
-| stage | run | init | extra flags | minutes | commit |
-|---|---|---|---|---|---|
-| 1 | imitation of the tuned bot, then rounds 1–2 (r2-d, "slow PPO") | — | trace on the hub | ? | ? |
-| 2 | `soup-w2`: average of the wave-2 runs from r2-d (`soup.py`) | wave-2 runs | — | — | ? |
-| 3 | `big-ppo-shaping` | soup-w2 | `--eval-every 2000`; pass `--self-play-share 0.25` (the default, then and now): 75% of tables seat one learner among tuned bots | 480 | e1c1f4d |
-| 4 | `big-ppo-shaping-2` (bps2) | big-ppo-shaping | same | 600 | 32bb2a9 |
-| 5 | `x8a-ppo-forks` | bps2 | `--self-play-share 1.0 --fork-groups 64 --fork-size 8 --threads 1 --eval-every 500` | 100 | 256871d |
-| 6 | `y5-heavy-forks` | x8a | `--self-play-share 1.0 --fork-groups 128 --fork-size 16 --threads 1 --eval-every 500` | 110 | 256871d |
+Every stage, imitation included, passes `--wonder-sides random`: 71% of
+real BGA seats play Night, and y5 only ever trained on Day. Training on
+random sides cost nothing measurable in the 25-minute screen w4 (see
+"Night wonder sides" in `EXPERIMENTS.md`). Player counts stay at the
+default 3 and 7: training on all counts 3–7 lost 7.1 in wave 3.
 
-- Stages 1–2 are not traced yet: their runs predate the habit of writing
-  `command.txt`, and the soup averaged several runs. Trace them from the hub
-  folders, `git log` and the wave tables at the top of `EXPERIMENTS.md`.
-  Where a stage can't be reproduced exactly, replace it with its closest
-  documented equivalent and record the difference in the model card.
-- Run each stage at today's commit with its original flags. If a flag's
-  default changed since, pass the old value explicitly.
-- **Accept B-ref** when it ties y5 in `compare` on the standard suite and
-  on the people field, with and without the app's search (tie or slightly
-  worse; see "How models are judged"). If it can't, find what the written
-  recipe is missing before testing anything new.
+| stage | run | init | flags beyond the shared ones | iterations |
+|---|---|---|---|---|
+| 1 | `bref1-imitate`: imitate the tuned bot (DAgger) | — | `imitate` defaults | 100 |
+| 2 | `bref1-ppo-a`: PPO, 75% of tables one learner among tuned bots | stage 1 | `--self-play-share 0.25 --eval-every 2000` | 22,000 |
+| 3 | `bref1-ppo-b`: the same, continued | stage 2 best | same | 22,000 |
+| 4 | `bref1-forks`: self-play with sibling-baseline forks | stage 3 best | `--self-play-share 1.0 --fork-groups 128 --fork-size 16 --threads 1 --eval-every 500` | 2,300 |
+
+Stages 2 and 3 are one run, split only by molab's 12-hour session cap.
+Each continues from the previous stage's `best.pt`, as y5's stages did.
+
+What the simplification drops, each recorded in B-ref's model card
+(the one addition is random sides):
+- the heuristic teacher of the first imitation, and the two short PPO
+  rounds at `--lr 3e-4` with smaller batches (ppo-v1, r1-a);
+- r2-b and r2-d, and the four wave-2 runs (league opponents, auxiliary
+  loss, both, neither) with their weight average, soup-w2;
+- x8a's smaller forks (64 × 8) before y5's (128 × 16).
+
+y5's traced lineage, for reference: imitate-v1 (heuristic teacher) →
+ppo-v1 (vs heuristic) → r1-a (vs tuned) → r2-d (slow PPO) → wave 2:
+s1b-league-aux, s2-ppo-control, s2-league-only, s2-aux-only → soup-w2
+(uniform mean) → big-ppo-shaping (e1c1f4d) → bps2 (32bb2a9) → x8a →
+y5 (256871d). Commands are in each run's `command.txt` on the hub.
+
+- **Accept B-ref** when, in `compare` against y5, it ties or beats y5 on
+  the people field with random sides, with and without the app's search,
+  and does not lose on the Day-only standard suite by more than noise
+  (see "How models are judged"). If it falls short, the dropped
+  steps are the first suspects: rerun the faithful chain from the point
+  where B-ref falls behind y5's lineage, not the whole of it.
 
 ### New ideas against B-ref
 
@@ -486,7 +508,7 @@ calibrated field as well as the standard suite.
 | stage | what | input | output | accept when |
 |---|---|---|---|---|
 | B0 | snapshot + split | watcher | manifest, train/val shards | counts logged |
-| B1 | B-ref, y5's recipe | tuned bot | `release/base-v1/ref` | ties y5 (above) |
+| B1 | B-ref, y5's recipe simplified, random sides | tuned bot | `release/base-v1/ref` | ties y5 (above) |
 | B2 | agent: B-ref + Phase 1 winners, one at a time | B-ref | `release/base-v1/agent` | beats B-ref on the calibrated field |
 | B3 | people models A and B | train halves, init per 1a | `release/base-v1/people-{a,b}` | val log-loss ≤ b4's; fidelity targets met |
 | B4 | agent v2 (only if 1b says people opponents help) | B2 + B3-B field | `release/base-v1/agent` | `compare` vs B2 and B-ref |
