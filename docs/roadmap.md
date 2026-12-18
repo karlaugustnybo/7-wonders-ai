@@ -71,7 +71,7 @@ Hypotheses, with the check that decides each one:
 4. **Information or configuration in the app.**
    - The tracker's view of the table may be wrong (face-down discards, the
      pile).
-   - The app's search settings may differ from the arena's (top 8 at 4p+).
+   - The app's search settings may differ from the arena's.
    - *Check:* replay the user's games through `Advisor` and compare with
      the arena's agent on the same positions.
    - *Result (2026-12-18): ruled out.* 47 of 48 tracker games end on
@@ -128,8 +128,8 @@ games are about 750k decisions, 15 times the v4 shards people-a4/b4 were fitted 
   4. bps2;
   5. x8a, which is self-play only with sibling-baseline forks;
   6. y5, which uses more forks.
-- **The app** plays y5 with search: the top 4 moves at 3p (top 8 at 4p+),
-  256 worlds each, the z = 1 gate, and people-a@0.3 playing the rollouts.
+- **The app** plays y5 with search: the top 4 moves at every player count
+  (the arena saturates at 8 for 4p+, so 4p+ tables could use 8), 256 worlds each, the z = 1 gate, and people-a@0.3 playing the rollouts.
 - **People models** are y5 fine-tuned on BGA moves: people-a/b, versions v1
   to v4. Two halves split by table, so one can play the arena field while the
   other plays the rollouts.
