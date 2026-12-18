@@ -1651,3 +1651,45 @@ fields. Real: the user's 31 finished 4p tracker games (win rate about
 - So real tables play the agent like a strong field, though their own
   score (50.8) is a people field's. The piKL field (f4, 51.35 points in
   fidelity) is the candidate with both; f4-f6 started 20:31 CET.
+
+## 2026-12-18: Hypothesis 5, piKL fields (molab, f4-f6) and the search's own win chances (local)
+
+The same agent and protocol as f1-f3:
+
+| field | rollouts | win | points | opponents | science |
+|---|---|---|---|---|---|
+| **real tables** (31 games) | | **39%** | **57.1** | **50.8** | **14.4** |
+| f2: big-ppo-shaping-2 | people-a@0.3 | 46.6% | 57.6 | 52.7 | 17.0 |
+| f4: pf2-b-e120@1 ^0.05 big-ppo-shaping-2 | people-a@0.3 | 69.1% | 59.6 | 49.6 | 19.3 |
+| f5: f4 with β 0.02 / 0.05 / 0.25 per seat | people-a@0.3 | 66.6% | 60.0 | 50.4 | 20.8 |
+| f6: f4 | pf2-a-e120@1 ^0.05 y5 | 75.3% | 61.3 | 49.7 | 21.7 |
+
+- The piKL field plays like people among themselves (fidelity 0.079,
+  51.35 points) but the agent beats it as easily as the old T = 0.3
+  field (69% against 70%). Fidelity on all-people tables does not
+  predict how a field holds up against the agent.
+- Human-like rollouts make the search stronger against a human-like
+  field (f6 +6 points of win over f4) and push science further (21.7).
+  The search exploits whatever its rollout model leaves open.
+
+**The search's own win chances at the user's real positions.** For every
+decision in the 48 finished tracker games: the search's win chance for
+the move played (y5 greedy afterwards, people-a@0.3 for the others),
+against the real result:
+
+| | decisions 1-6 | 7-12 | 13-18 | games, real win |
+|---|---|---|---|---|
+| 3p predicted / real | 61% / 47% | 59% / 41% | 69% / 55% | 11, 45% |
+| 4p predicted / real | 47% / 39% | 51% / 40% | 49% / 42% | 31, 40% |
+
+- At 4p the search expects about 48% from the start (greedy play from
+  then on), and the user wins 40%: optimistic by 8 points, about one
+  standard error. In the arena the same search wins 70%.
+- So on real tables the agent wins no more than its greedy continuation
+  is predicted to, while in the arena search adds about 20 points of
+  win. The search's gain is what fails to transfer: it finds edges
+  against the rollout model that real people do not give (hypothesis
+  2). c1/c2 (real-regret on val, T = 0.3 against piKL rollouts) measure
+  that transfer directly.
+- The one field that predicts the real result is the strong network,
+  which gives the search no such edges.
