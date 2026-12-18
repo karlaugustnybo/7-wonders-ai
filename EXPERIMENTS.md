@@ -1717,3 +1717,53 @@ against the real result:
 - The arena can predict real results today as "greedy against the piKL
   field". It cannot yet say whether a search change helps on real
   tables; c1/c2 (real-regret transfer on val) is the test for that.
+
+## 2026-12-18: Rating as a people-model input (molab pf3, local fidelity)
+
+pf3-b-rating and pf3-b-ctrl: half B of base-v2 train, 120 epochs from
+y5-heavy-forks, with and without the BGA rating as an input
+(`people-fit --rating`, zero-initialised). Epoch 120, val log-loss:
+
+| val band | rows' rating | control | rating input | change |
+|---|---|---|---|---|
+| all | | 0.9935 | **0.9793** | -0.014 |
+| below 1400 | | 1.2837 | 1.2188 | **-0.065** |
+| 1400-1500 | | 1.0764 | 1.0593 | -0.017 |
+| 1500-1600 | | 0.9466 | 0.9445 | -0.002 |
+| 1600-1700 | | 0.8945 | 0.8798 | -0.015 |
+| 1700+ | | 0.8846 | 0.8646 | -0.020 |
+
+Best held-out log-loss 0.9819 against 0.9957. Top-1 moves little (59.7%
+against 59.4%). The rating is worth most where play is least like the
+average: the weakest players.
+
+Fidelity, 4p, 1,024 tables (piKL anchor big-ppo-shaping-2):
+
+| field | against | points (real) | mean W1/sd | points W1/sd |
+|---|---|---|---|---|
+| control@1 | 1400-1500 | 48.0 (49.0) | 0.077 | 0.126 |
+| rating 1450@1 | 1400-1500 | 46.8 (49.0) | 0.093 | 0.144 |
+| control@1 | 1600-1700 | 48.0 (54.3) | 0.181 | 0.262 |
+| rating 1650@1 | 1600-1700 | 49.8 (54.3) | 0.116 | 0.191 |
+| rating 1650@1 ^0.05 | 1600-1700 | 52.4 (54.3) | 0.101 | 0.156 |
+| rating 1580@1 | all 4p | 48.8 (51.2) | **0.069** | 0.112 |
+| rating 1800 / 2000 / 2200 @1 | all 4p | 50.1 / 49.3 / 48.5 | 0.100 / 0.196 / 0.245 | |
+| rating 1580@1 ^0.03 | all 4p | 50.9 | 0.072 | 0.083 |
+| mix of ratings 1400 / 1580 / 1750, each ^0.05 | all 4p | **51.4** | 0.072 | **0.080** |
+| piKL without rating (pf2-b-e120@1 ^0.05) | all 4p | 51.35 | 0.077 | 0.085 |
+
+- Conditioning moves the simulated strength the right way but only 3
+  points from 1450 to 1650, where real tables span 5. Above the data
+  (1800+) the model breaks: it discards 4-5 times as often as people.
+- The rating closes part of the gap to the strong band (0.181 to 0.116)
+  and is the best single model at T = 1 (0.069). With a light anchor, a
+  mix of ratings is as close to real tables as anything yet (0.072, and
+  the mean score's W1 0.019), but only a little better than unrated piKL.
+- Greedy y5 against fields with ratings, 4p, 320 tables: the mix with
+  anchor 44.4% / 56.8 points (opponents 50.6), 1580 alone at T = 1 66.2%
+  / 58.4 (48.0), 1750 with anchor 42.5% / 57.6 (52.0). Like the piKL
+  field, near the user's real 39% / 57.1 / 50.8 without search.
+- Verdict for 1a: keep the rating input (it predicts moves better and
+  lets a field be set to a band), but it does not change the picture of
+  hypothesis 5: these fields still play like people and the question is
+  what the search gains against them.
