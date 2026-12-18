@@ -75,6 +75,7 @@ class Persona:
         anchor=None,
         anchor_weight: float = 0.0,
         rating: float | None = None,
+        latent: np.ndarray | None = None,
     ):
         assert temperature >= 0, "a temperature is not negative"
         assert (anchor is None) == (anchor_weight == 0), "an anchor comes with a nonzero weight"
@@ -98,10 +99,14 @@ class Persona:
         if self.rating is not None:
             assert model.config.get("rating"), "this network reads no rating"
             assert self.rating > 0, "a rating is positive"
+        # A style latent the network reads (action_net.add_latent_input), one per game.
+        self.latent = None if latent is None else np.asarray(latent, np.float32)
+        if self.latent is not None:
+            assert self.latent.shape == (model.config.get("latent", 0),), "this network reads no latent of that size"
 
     def plain(self) -> bool:
         """Whether this persona plays exactly as its greedy network."""
-        return self.temperature == 0 and not self.bias.any() and (self.style is None or not self.style.any()) and self.anchor is None and self.rating is None
+        return self.temperature == 0 and not self.bias.any() and (self.style is None or not self.style.any()) and self.anchor is None and self.rating is None and self.latent is None
 
     def networks(self) -> list:
         """Every network this persona plays with: its own, then its anchor."""
@@ -118,13 +123,17 @@ class Persona:
 
     def inputs(self, rows: Rows) -> Rows:
         """``rows`` as this persona's network reads them: plain, or with
-        the style columns and then the rating column appended."""
-        if self.style is None and self.rating is None:
+        the style columns, the rating column and the latent appended as far
+        as the last one it has (the network reads missing ones as zero)."""
+        if self.style is None and self.rating is None and self.latent is None:
             return rows
-        style = self.style if self.style is not None else np.zeros(self.model.config.get("style", 0), np.float32)
-        if self.rating is None:
-            return styled(rows, style)
-        return styled(rows, np.concatenate([style, action_net.rating_column(np.array([self.rating]))[0]]))
+        groups = [self.style if self.style is not None else np.zeros(self.model.config.get("style", 0), np.float32)]
+        if self.rating is not None or self.latent is not None:
+            # A missing rating reads as the centre, the column's zero.
+            groups.append(action_net.rating_column(np.array([self.rating if self.rating is not None else -1.0]))[0][: self.model.config.get("rating", 0)])
+        if self.latent is not None:
+            groups.append(self.latent)
+        return styled(rows, np.concatenate(groups))
 
     def act(self, rows: Rows, rng: np.random.Generator) -> np.ndarray:
         """One move per row, as an index among its legal moves."""
@@ -194,6 +203,7 @@ def to_spec(persona: Persona, model_path: str, note: str = "") -> dict:
     """``persona`` as JSON fields, dropping zero biases and style weights."""
     assert persona.anchor is None, "a persona JSON has no anchor field"
     assert persona.rating is None, "a persona JSON has no rating field"
+    assert persona.latent is None, "a persona JSON has no latent field"
     spec: dict = {"model": model_path, "temperature": round(persona.temperature, 4)}
     if persona.style is not None:
         spec["style"] = {t: round(float(w), 4) for t, w in zip(action_net.STYLE_TERMS, persona.style) if w}

@@ -82,3 +82,46 @@ def test_rating_needs_a_network_that_reads_it(tmp_path):
     field = load_field(f"{path}@1~1650^0.05:{CHAMPION}", "cpu")
     persona = field.styles[0]
     assert persona.rating == 1650 and persona.temperature == 1 and persona.anchor_weight == 0.05
+
+
+def latent_network(tmp_path, bank_rows: int = 5):
+    """The champion reading a rating and a 3-wide latent, with a bank, saved."""
+    model = action_net.load(CHAMPION)
+    action_net.add_rating_input(model)
+    action_net.add_latent_input(model, 3)
+    action_net.set_latent_bank(model, torch.arange(bank_rows * 3, dtype=torch.float32).reshape(bank_rows, 3))
+    path = tmp_path / "latent.pt"
+    action_net.save(model, path)
+    return model, path
+
+
+def test_latent_input_starts_silent_then_conditions(tmp_path):
+    plain_model = action_net.load(CHAMPION)
+    rows = rows_of(plain_model)
+    plain = Persona(plain_model, 1.0).logits(rows)
+    model, _ = latent_network(tmp_path)
+    np.testing.assert_allclose(Persona(model, 1.0, latent=np.ones(3)).logits(rows), plain, rtol=1e-5)
+    with torch.no_grad():
+        model.state_encoder[0][0].weight[:, -3:] = 0.5
+    assert not np.allclose(Persona(model, 1.0, latent=np.ones(3)).logits(rows), plain)
+    # A zero latent and a missing rating read as the plain network.
+    np.testing.assert_allclose(Persona(model, 1.0, latent=np.zeros(3)).logits(rows), plain, rtol=1e-5)
+    with pytest.raises(AssertionError):
+        Persona(model, 1.0, latent=np.ones(2))
+    with pytest.raises(AssertionError):
+        Persona(plain_model, 1.0, latent=np.ones(3))
+
+
+def test_field_draws_latents_from_the_bank(tmp_path):
+    model, path = latent_network(tmp_path)
+    assert action_net.load(path).latent_bank.shape == (5, 3)
+    field = load_field(f"{path}@1&4", "cpu")
+    assert len(field.styles) == 4 and list(field.seats) == [0, 1, 2, 3]
+    drawn = np.stack([style.latent for style in field.styles])
+    assert len({tuple(row) for row in drawn}) == 4, "no repeats while the bank lasts"
+    assert all(tuple(row) in {tuple(b) for b in model.latent_bank.numpy()} for row in drawn)
+    # A mix keeps equal shares: the plain entry plays every other seat.
+    mixed = load_field(f"mix:{path}@1&2|{CHAMPION}@1", "cpu")
+    assert len(mixed.styles) == 3 and list(mixed.seats) == [0, 2, 1, 2]
+    with pytest.raises(AssertionError):
+        load_field(f"{CHAMPION}@1&2", "cpu")  # no bank

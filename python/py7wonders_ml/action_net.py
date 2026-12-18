@@ -32,6 +32,12 @@ one column after the style's, ``rating_column`` of the rating. A missing
 column counts as zero, which is a player rated ``RATING_CENTER``, so one
 model plays a 1400 or a 1700 table and still plays anywhere a plain one does.
 
+A people model can also read a style latent (``add_latent_input``): a few
+columns after the rating, one learned vector per player and game that
+holds what the rating misses (a science player, a coin hoarder). The fit
+keeps a bank of the fitted vectors (``latent_bank``); a simulated seat
+draws one for its whole game. Missing columns again count as zero.
+
 Either network can carry an auxiliary head (``aux_outputs``) that predicts
 final points of the viewer and both neighbours. It only shapes training
 (points are a denser signal than rank); acting ignores it.
@@ -89,6 +95,8 @@ class ActionScoringNet(nn.Module):
         belief: bool = False,
         style: int = 0,
         rating: int = 0,
+        latent: int = 0,
+        latent_bank: int = 0,
     ):
         super().__init__()
         # ``canonical_payments``: the policy is offered one payment per play
@@ -104,11 +112,15 @@ class ActionScoringNet(nn.Module):
             "aux_outputs": aux_outputs,
             "style": style,
             "rating": rating,
+            "latent": latent,
+            "latent_bank": latent_bank,
         }
         assert depth >= 1
         # ``depth`` linear layers per encoder. Checkpoints from before the
         # option have no "depth" key and load as the default 2.
-        self.state_encoder = nn.Sequential(_mlp([obs_size + style + rating] + [hidden] * depth), nn.ReLU())
+        self.state_encoder = nn.Sequential(_mlp([obs_size + style + rating + latent] + [hidden] * depth), nn.ReLU())
+        if latent_bank:
+            self.register_buffer("latent_bank", torch.zeros(latent_bank, latent))
         self.card_embedding = nn.Embedding(card_vocab, card_dim, padding_idx=0)
         self.action_encoder = nn.Sequential(_mlp([action_size + card_dim] + [hidden] * depth), nn.ReLU())
         self.scorer = _mlp([3 * hidden, hidden, 1])
@@ -194,15 +206,17 @@ def flat_heads(
 
 
 def _encode_state(model, obs: torch.Tensor) -> torch.Tensor:
-    """``state_encoder`` on ``obs`` [B, D], which may leave off the rating
-    column, or the style and the rating (see ``add_style_input`` and
-    ``add_rating_input``): missing ones count as zero."""
+    """``state_encoder`` on ``obs`` [B, D], which may leave off the last
+    column groups, latent, rating and style in that order (see
+    ``add_style_input``, ``add_rating_input`` and ``add_latent_input``):
+    missing ones count as zero."""
     first = model.state_encoder[0][0]
     width = obs.shape[1]
     if width == first.in_features:
         return model.state_encoder(obs)
     plain = model.config["obs_size"]
-    assert width in (plain, plain + model.config.get("style", 0)), "obs is not a width this network reads"
+    styled = plain + model.config.get("style", 0)
+    assert width in (plain, styled, styled + model.config.get("rating", 0)), "obs is not a width this network reads"
     x = nn.functional.linear(obs, first.weight[:, :width], first.bias)
     for layer in model.state_encoder[0][1:]:
         x = layer(x)
@@ -235,6 +249,7 @@ def add_rating_input(model) -> None:
     assert isinstance(model, ActionScoringNet), "only ActionScoringNet reads a rating"
     if model.config.get("rating"):
         return
+    assert not model.config.get("latent"), "add the rating before the latent"
     old = model.state_encoder[0][0]
     assert old.in_features == model.config["obs_size"] + model.config.get("style", 0), "unexpected observation width"
     grown = nn.Linear(old.in_features + 1, old.out_features)
@@ -244,6 +259,34 @@ def add_rating_input(model) -> None:
         grown.bias.copy_(old.bias)
     model.state_encoder[0][0] = grown.to(old.weight.device)
     model.config["rating"] = 1
+
+
+def add_latent_input(model, size: int) -> None:
+    """Widen ``model``'s observation by ``size`` latent columns, after any
+    style and rating columns, with zero weights, so a trained checkpoint
+    plays exactly as before until they learn."""
+    assert isinstance(model, ActionScoringNet), "only ActionScoringNet reads a latent"
+    assert size > 0, "a latent has columns"
+    assert not model.config.get("latent"), "this network already reads a latent"
+    old = model.state_encoder[0][0]
+    assert old.in_features == model.config["obs_size"] + model.config.get("style", 0) + model.config.get("rating", 0), "unexpected observation width"
+    grown = nn.Linear(old.in_features + size, old.out_features)
+    with torch.no_grad():
+        grown.weight.zero_()
+        grown.weight[:, : old.in_features] = old.weight
+        grown.bias.copy_(old.bias)
+    model.state_encoder[0][0] = grown.to(old.weight.device)
+    model.config["latent"] = size
+
+
+def set_latent_bank(model, bank: torch.Tensor) -> None:
+    """Keep ``bank`` [M, latent], fitted vectors of real players, in the
+    checkpoint, for ``Persona`` to draw a seat's latent from."""
+    assert model.config.get("latent"), "this network reads no latent"
+    assert bank.ndim == 2 and bank.shape[1] == model.config["latent"], "one latent per bank row"
+    assert len(bank) > 0, "an empty bank"
+    model.config["latent_bank"] = len(bank)
+    model.register_buffer("latent_bank", bank.detach().float().to(model.state_encoder[0][0].weight.device).clone())
 
 
 def rating_column(rating: np.ndarray) -> np.ndarray:

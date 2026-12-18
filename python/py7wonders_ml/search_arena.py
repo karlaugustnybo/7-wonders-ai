@@ -253,18 +253,21 @@ class Field:
 
 def load_field(spec: str, device, models: dict | None = None) -> Field:
     """Each name is a bot, ``persona:FILE.json``, a hostile seat, or
-    ``PATH[@TEMPERATURE][+COLOUR...][~RATING][^WEIGHT:ANCHOR]``: a network,
-    sampled at that temperature, building every card of those colours,
-    playing a player of that BGA rating (a people model that reads one),
-    with the network at ``ANCHOR`` added at ``WEIGHT`` (``Persona``'s
-    anchor), e.g. ``hf:people/best.pt@1~1650^0.05:hf:strong/best.pt``. ``models`` caches
-    networks by path, so one file loads once across fields."""
+    ``PATH[@TEMPERATURE][+COLOUR...][~RATING][&DRAWS][^WEIGHT:ANCHOR]``: a
+    network, sampled at that temperature, building every card of those
+    colours, playing a player of that BGA rating (a people model that reads
+    one), with ``DRAWS`` style latents from its bank taking its seats in
+    turn (a people model that reads one), with the network at ``ANCHOR``
+    added at ``WEIGHT`` (``Persona``'s anchor), e.g.
+    ``hf:people/best.pt@1~1650&64^0.05:hf:strong/best.pt``. ``models``
+    caches networks by path, so one file loads once across fields."""
     names = spec.removeprefix(MIX).split("|") if spec.startswith(MIX) else [spec]
     keys = [name if name in BOTS else name.removeprefix("ckpt:") for name in names]
     distinct = list(dict.fromkeys(keys))
     models = {} if models is None else models
-    styles = []
+    styles, entries = [], {}
     for key in distinct:
+        entries[key] = list(range(len(styles), len(styles) + 1))
         if key in BOTS:
             styles.append(key)
             continue
@@ -281,18 +284,46 @@ def load_field(spec: str, device, models: dict | None = None) -> Field:
             assert head in ("spoil", f"spoil@{head.removeprefix('spoil@')}"), f"unknown spoiler {head}"
             styles.append(Spoiler(personas.network(path, device, models), rival=False, spite=spite))
             continue
-        key, _, anchored = key.partition("^")
-        weight, _, anchor_path = anchored.partition(":")
-        assert bool(weight) == bool(anchor_path), f"an anchor is WEIGHT:PATH in {key}^{anchored}"
-        anchor = personas.network(anchor_path, device, models) if anchor_path else None
-        key, _, rating = key.partition("~")
-        path, *colours = key.split("+")
-        path, _, temperature = path.partition("@")
-        unknown = set(colours) - set(personas.COLOURS)
-        assert not unknown, f"unknown colours {sorted(unknown)} in {key}"
-        bias = personas.named_vector({f"build_{colour}": personas.HOARD_BONUS for colour in colours}, personas.DESCRIPTORS)
-        styles.append(Persona(personas.network(path, device, models), float(temperature or 0), bias, anchor=anchor, anchor_weight=float(weight or 0), rating=float(rating) if rating else None))
-    return Field(styles, [distinct.index(key) for key in keys])
+        drawn = network_personas(key, device, models)
+        entries[key] = list(range(len(styles), len(styles) + len(drawn)))
+        styles.extend(drawn)
+    lists = [entries[key] for key in keys]
+    rounds = max(len(entry) for entry in lists)
+    assert rounds == 1 or not any(isinstance(style, Spoiler) for style in styles), "a mix with spoilers places them by position; draw no latents in it"
+    # Each entry keeps an equal share of seats; one with draws cycles through them.
+    return Field(styles, [entry[turn % len(entry)] for turn in range(rounds) for entry in lists])
+
+
+def network_personas(key: str, device, models: dict) -> list[Persona]:
+    """The personas one ``PATH...`` name of ``load_field`` plays: one, or
+    one per latent drawn with ``&DRAWS``."""
+    key, _, anchored = key.partition("^")
+    weight, _, anchor_path = anchored.partition(":")
+    assert bool(weight) == bool(anchor_path), f"an anchor is WEIGHT:PATH in {key}^{anchored}"
+    anchor = personas.network(anchor_path, device, models) if anchor_path else None
+    key, _, draws = key.partition("&")
+    key, _, rating = key.partition("~")
+    path, *colours = key.split("+")
+    path, _, temperature = path.partition("@")
+    unknown = set(colours) - set(personas.COLOURS)
+    assert not unknown, f"unknown colours {sorted(unknown)} in {key}"
+    bias = personas.named_vector({f"build_{colour}": personas.HOARD_BONUS for colour in colours}, personas.DESCRIPTORS)
+    network = personas.network(path, device, models)
+    latents = [None] if not draws else list(draw_latents(network, int(draws)))
+    return [
+        Persona(network, float(temperature or 0), bias, anchor=anchor, anchor_weight=float(weight or 0), rating=float(rating) if rating else None, latent=latent)
+        for latent in latents
+    ]
+
+
+def draw_latents(network, draws: int) -> np.ndarray:
+    """``draws`` rows of ``network``'s latent bank [draws, latent], the same
+    ones every run (seed 0), without repeats while the bank lasts."""
+    assert draws > 0, "draw at least one latent"
+    assert network.config.get("latent_bank"), "this network keeps no latent bank (people.py --latent)"
+    bank = network.latent_bank.detach().cpu().numpy()
+    rows = np.random.default_rng(0).choice(len(bank), draws, replace=draws > len(bank))
+    return bank[rows]
 
 
 def play(args, model, field: Field, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

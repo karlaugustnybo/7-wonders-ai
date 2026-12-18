@@ -34,6 +34,17 @@ half's rows at that rating ("other-strong"). ``--rating`` instead feeds the
 rating to the network (``action_net.add_rating_input``), so one model plays
 any rating; validation is reported per rating band either way.
 
+``--latent K`` gives every player in every training game a learned vector
+of K numbers (``action_net.add_latent_input``), fitted jointly with the
+network under a unit Gaussian prior: what one player does differently from
+others at their rating, held for the whole game. Rows name their player
+and game by (game, rating, final score, side), which collide only when two
+seats tie on all three. To judge it honestly, a held-out player's vector
+is fitted from their age-I moves alone, with the network frozen, and the
+log-loss is scored on their ages II-III ("-late" splits, which a run
+without the latent also reports). The checkpoint keeps a bank of the
+fitted training vectors; ``search_arena``'s ``&DRAWS`` seats them.
+
 ``people_baselines`` scores simpler models (card popularity, a conditional
 logit, gradient-boosted trees) on the same shards, to show what a network buys.
 """
@@ -60,6 +71,8 @@ SHARD_VERSION = 3  # 2: rows carry the player's BGA rating ("elo"); 3: turn, sid
 SHARD_VERSIONS_READ = (2, 3)  # version 3 only adds columns
 # Rating bands [low, high) for reports, shared with bga_eda's fidelity targets.
 RATING_BANDS = ((0, 1400), (1400, 1500), (1500, 1600), (1600, 1700), (1700, 10_000))
+LATE_TURN = 6  # turns 0-5 are age I; the "-late" splits score turns from here
+LATENT_BANK_MAX = 4096  # fitted training vectors a checkpoint keeps for simulation
 TEMPERATURES = np.geomspace(0.5, 50.0, 70)  # the grid calibrate searches; below 1 sharpens a fine-tuned people model
 
 
@@ -82,6 +95,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--heldout-every", type=int, default=10, help="every Nth game of the half picks the epoch")
     ap.add_argument("--elo-min", type=int, default=0, help="train and pick the epoch on players rated at least this")
     ap.add_argument("--rating", action="store_true", help="feed each row's BGA rating to the network (zero-initialised)")
+    ap.add_argument("--latent", type=int, default=0, help="learn a style vector of this size per player and game (0: none)")
+    ap.add_argument("--latent-lr", type=float, default=1e-2, help="the training vectors' learning rate")
+    ap.add_argument("--latent-steps", type=int, default=40, help="steps that fit a held-out player's vector to their age-I moves")
+    ap.add_argument("--latent-every", type=int, default=5, help="score the -late splits every N epochs (picks the epoch with --latent)")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--minutes", type=float, default=60.0, help="wall-clock budget")
     ap.add_argument("--lr", type=float, default=1e-4)
@@ -102,10 +119,13 @@ def fit(args) -> None:
     assert int(labels["pass_gain"]) == action_net.uses_pass_gain(model), "the shards were labelled for other action columns"
     assert rows.hands.shape[1] >= action_net.hand_slots(model), "the shards lack the hands the network reads"
     rows.hands = rows.hands[:, : action_net.hand_slots(model)]
+    for network in (model, anchor):
+        # The anchor's new weights are zero: the same moves, and it reads the same rows.
+        if network is not None and args.rating:
+            action_net.add_rating_input(network)
+        if network is not None and args.latent:
+            action_net.add_latent_input(network, args.latent)
     if args.rating:
-        action_net.add_rating_input(model)
-        if anchor is not None:
-            action_net.add_rating_input(anchor)  # zero weights: the same moves, and it reads the same rows
         rows.obs = with_rating(rows.obs, labels["elo"])
     mine = labels["half"] == args.half
     heldout = labels["game_key"] % args.heldout_every == 0
@@ -116,6 +136,7 @@ def fit(args) -> None:
     if args.elo_min > 0:
         masks["other-strong"] = ~mine & strong
     splits = {name: rows.select(torch.from_numpy(np.nonzero(mask)[0])) for name, mask in masks.items()}
+    late = {"heldout-late": late_split(splits["heldout"], select_labels(labels, masks["heldout"]))} if "turn" in labels else {}
     if args.val:
         splits["val"], val_labels = load_shards(args.val, expect_split="val")
         assert int(val_labels["canonical"]) == int(labels["canonical"]), "the validation shards were labelled for other payments"
@@ -126,8 +147,14 @@ def fit(args) -> None:
             band = (val_labels["elo"] >= low) & (val_labels["elo"] < high)
             if band.any():
                 splits[f"val/elo{low}-{high}"] = splits["val"].select(torch.from_numpy(np.nonzero(band)[0]))
+        if "turn" in val_labels:
+            late["val-late"] = late_split(splits["val"], val_labels)
     assert len(splits["train"]) > 0 and len(splits["heldout"]) > 0, "no rows at that rating"
+    assert not args.latent or late, "--latent needs shards with turns (version 3)"
+    latent = TrainLatent(args.latent, select_labels(labels, masks["train"]), args.latent_lr, args.device) if args.latent else None
     print("fit: " + ", ".join(f"{len(r)} {name} rows" for name, r in splits.items()) + f" from {len(args.data)} shards; device={args.device}", flush=True)
+    if latent is not None:
+        print(f"fit: {latent.players} training players-in-games, a latent of {args.latent}", flush=True)
     for name in tests(splits):
         print(f"fit: uniform on {name}: " + format_stats(uniform_stats(splits[name])), flush=True)
     report(0, model, splits, None)
@@ -136,6 +163,14 @@ def fit(args) -> None:
     if anchor is not None:
         fold_temperature(anchor, temperature)  # stay near the calibrated init, not the sure one
     report(0, model, splits, None)
+    report_late(0, model, late, args)
+    run_epochs(args, model, anchor, splits, late, latent)
+
+
+def run_epochs(args, model, anchor, splits: dict[str, Rows], late: dict, latent: TrainLatent | None) -> None:
+    """Train, report and save every epoch; ``best.pt`` is the epoch with
+    the lowest held-out log-loss (with ``--latent``, on "heldout-late",
+    scored every ``--latent-every`` epochs)."""
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     rng = np.random.default_rng(args.seed)
     out = Path(args.out)
@@ -143,17 +178,128 @@ def fit(args) -> None:
     best = math.inf
     start = time.time()
     for epoch in range(1, args.epochs + 1):
-        train_loss = train_epoch(args, model, anchor, optimizer, splits["train"], rng)
+        train_loss = train_epoch(args, model, anchor, optimizer, splits["train"], rng, latent)
         stats = report(epoch, model, splits, train_loss)
+        if late and epoch % args.latent_every == 0:
+            stats.update(report_late(epoch, model, late, args))
+        if latent is not None:
+            action_net.set_latent_bank(model, latent.bank())
         meta = {"mode": "people-fit", "epoch": epoch, **stats, "args": vars(args)}
         action_net.save(model, out / "latest.pt", **meta)
-        if stats["heldout"]["log_loss"] < best:
-            best = stats["heldout"]["log_loss"]
+        pick = "heldout-late" if latent is not None else "heldout"
+        if pick in stats and stats[pick]["log_loss"] < best:
+            best = stats[pick]["log_loss"]
             action_net.save(model, out / "best.pt", **meta)
             print(f"[{epoch:>3}] new best", flush=True)
         if time.time() - start >= args.minutes * 60:
             break
-    print(f"done; best held-out log-loss {best:.4f}; checkpoints in {out}", flush=True)
+    print(f"done; best {pick} log-loss {best:.4f}; checkpoints in {out}", flush=True)
+
+
+class TrainLatent:
+    """The training players' vectors, one per player in a game, fitted with
+    the network. The unit Gaussian prior is spread over a player's rows, so
+    a minibatch's mean loss stays an unbiased share of the whole objective."""
+
+    def __init__(self, size: int, labels: dict[str, np.ndarray], lr: float, device: str):
+        player, rows_per_player = player_games(labels)
+        self.players = len(rows_per_player)
+        self.player = torch.from_numpy(player).to(device)
+        self.prior_weight = torch.from_numpy(0.5 / rows_per_player[player]).float().to(device)
+        generator = torch.Generator().manual_seed(0)
+        # Small and random: the network's latent weights start at zero, so
+        # the vectors must differ for those weights to learn anything.
+        self.table = torch.nn.Embedding(self.players, size, sparse=True)
+        with torch.no_grad():
+            self.table.weight.copy_(0.01 * torch.randn(self.players, size, generator=generator))
+        self.table.to(device)
+        self.optimizer = torch.optim.SparseAdam(self.table.parameters(), lr=lr)
+
+    def rows(self, index: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """The vectors [B, K] of rows ``index`` and their prior loss [B]."""
+        index = index.to(self.player.device)
+        z = self.table(self.player[index])
+        return z, self.prior_weight[index] * z.pow(2).sum(1)
+
+    def bank(self) -> torch.Tensor:
+        """Up to ``LATENT_BANK_MAX`` fitted vectors, the same players every epoch."""
+        rows = np.random.default_rng(0).permutation(self.players)[:LATENT_BANK_MAX]
+        return self.table.weight.detach()[torch.from_numpy(rows).to(self.table.weight.device)]
+
+
+def player_games(labels: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """A dense index per row of the player and game behind it, keyed by
+    (game, rating, final score, side), and the number of rows per index."""
+    key = np.stack([labels["game_index"], labels["elo"], labels["score"], labels["night"]], 1)
+    _, player, rows_per_player = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    return player.reshape(-1), rows_per_player
+
+
+def select_labels(labels: dict, mask: np.ndarray) -> dict:
+    """``labels``' per-row arrays at ``mask``; flags pass through."""
+    return {key: value[mask] if isinstance(value, np.ndarray) and value.shape == mask.shape else value for key, value in labels.items()}
+
+
+class LateSplit:
+    """A split's age-I rows, which fit each player's vector, and its later
+    rows, which score the model with that vector."""
+
+    def __init__(self, rows: Rows, labels: dict[str, np.ndarray]):
+        player, rows_per_player = player_games(labels)
+        early = labels["turn"] < LATE_TURN
+        self.players = len(rows_per_player)
+        self.early = rows.select(torch.from_numpy(np.nonzero(early)[0]))
+        self.late = rows.select(torch.from_numpy(np.nonzero(~early)[0]))
+        self.early_player = torch.from_numpy(player[early])
+        self.late_player = torch.from_numpy(player[~early])
+
+
+def late_split(rows: Rows, labels: dict[str, np.ndarray]) -> LateSplit:
+    assert len(rows) == len(labels["turn"]), "one label per row"
+    return LateSplit(rows, labels)
+
+
+def report_late(epoch: int, model, late: dict[str, LateSplit], args) -> dict[str, dict[str, float]]:
+    """The "-late" splits' stats: with ``--latent``, each player's vector
+    fitted to their age-I moves first (players without one read zero)."""
+    stats = {}
+    for name, split in late.items():
+        latents = None
+        if args.latent:
+            vectors = fit_latents(model, split, args.latent_steps)
+            latents = vectors[split.late_player.to(vectors.device)]
+        stats[name] = evaluate(model, split.late, 16_384, latents)
+    print(f"[{epoch:>3}] late  " + "  ".join(f"{name} {format_stats(s)}" for name, s in stats.items()), flush=True)
+    return stats
+
+
+def fit_latents(model, split: LateSplit, steps: int) -> torch.Tensor:
+    """Each player's vector [players, K], fitted to their age-I moves with
+    the network frozen: full-batch Adam on the same objective as training
+    (their moves' log-loss plus the unit Gaussian prior)."""
+    device = device_of(model)
+    vectors = torch.zeros(split.players, model.config["latent"], device=device, requires_grad=True)
+    optimizer = torch.optim.Adam([vectors], lr=0.1)
+    player = split.early_player.to(device)
+    frozen = [p for p in model.parameters() if p.requires_grad]
+    for p in frozen:
+        p.requires_grad_(False)
+    model.eval()
+    try:
+        for _ in range(steps):
+            optimizer.zero_grad()
+            prior = 0.5 * vectors.pow(2).sum() / max(1, len(split.early))
+            prior.backward()
+            for index in width_groups(split.early.counts, 16_384, None):
+                obs, *rest = split.early.batch(index, device)
+                logp = F.log_softmax(model.heads(torch.cat([obs, vectors[player[index.to(device)]]], 1), *rest)[0], dim=1)
+                loss = -played_logp(logp, split.early.policy_targets(index, device)).sum() / len(split.early)
+                loss.backward()
+            optimizer.step()
+    finally:
+        for p in frozen:
+            p.requires_grad_(True)
+    return vectors.detach()
 
 
 def with_rating(obs: torch.Tensor, elo: np.ndarray) -> torch.Tensor:
@@ -189,14 +335,20 @@ def fold_temperature(model, temperature: float) -> None:
         last.bias /= temperature
 
 
-def train_epoch(args, model, anchor, optimizer, rows: Rows, rng) -> float:
+def train_epoch(args, model, anchor, optimizer, rows: Rows, rng, latent: TrainLatent | None = None) -> float:
     device = device_of(model)
     model.train()
     loss_sum, count = 0.0, 0
     for index in width_groups(rows.counts, args.minibatch_slots, rng):
         batch = rows.batch(index, device)
+        prior = None
+        if latent is not None:
+            z, prior = latent.rows(index)
+            batch = (torch.cat([batch[0], z], 1), *batch[1:])
         logp = F.log_softmax(model.heads(*batch)[0], dim=1)
         loss = -played_logp(logp, rows.policy_targets(index, device)).mean()
+        if prior is not None:
+            loss = loss + prior.mean()
         if anchor is not None:
             with torch.no_grad():
                 anchor_logp = F.log_softmax(anchor.heads(*batch)[0], dim=1)
@@ -204,9 +356,13 @@ def train_epoch(args, model, anchor, optimizer, rows: Rows, rng) -> float:
             kl = (anchor_logp.exp() * (anchor_logp - logp) * valid).sum(1).mean()
             loss = loss + args.anchor * kl
         optimizer.zero_grad()
+        if latent is not None:
+            latent.optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
+        if latent is not None:
+            latent.optimizer.step()
         loss_sum += loss.item() * len(index)
         count += len(index)
     model.eval()
@@ -219,13 +375,18 @@ def played_logp(logp: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     return torch.logsumexp(logp.masked_fill(target <= 0, -math.inf), dim=1)
 
 
-def evaluate(model, rows: Rows, slots: int) -> dict[str, float]:
+def evaluate(model, rows: Rows, slots: int, latents: torch.Tensor | None = None) -> dict[str, float]:
+    """Log-loss and top-1 on ``rows``; ``latents`` [N, K] are the rows'
+    vectors for a network that reads one (none: it reads zero)."""
     device = device_of(model)
     model.eval()
     loss_sum = hits = 0.0
     with torch.no_grad():
         for index in width_groups(rows.counts, slots, None):
-            logp = F.log_softmax(model.heads(*rows.batch(index, device))[0], dim=1)
+            obs, *rest = rows.batch(index, device)
+            if latents is not None:
+                obs = torch.cat([obs, latents[index.to(latents.device)]], 1)
+            logp = F.log_softmax(model.heads(obs, *rest)[0], dim=1)
             target = rows.policy_targets(index, device)
             loss_sum += float(-played_logp(logp, target).sum())
             hits += float((target.gather(1, logp.argmax(1, keepdim=True)) > 0).sum())
@@ -298,6 +459,8 @@ def load_shards(paths: list[str], expect_split: str | None = None) -> tuple[Rows
                 "game_index": shard["game"].numpy().astype(np.int64) + offset,
                 "half": shard["half"].numpy(),
                 "elo": shard["elo"].numpy().astype(np.int64),
+                # Version 3 columns, for the latent's player key and age split.
+                **{key: shard[key].numpy().astype(np.int64) for key in ("turn", "score", "night") if key in shard},
                 "canonical": np.full(n, int(shard["canonical"])),
                 "pass_gain": np.full(n, int(shard["pass_gain"])),
             }
