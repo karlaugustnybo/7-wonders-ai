@@ -18,8 +18,8 @@ a small npz in ``--work``.
 """
 
 import argparse
-import itertools
 import gzip
+import itertools
 import json
 from pathlib import Path
 
