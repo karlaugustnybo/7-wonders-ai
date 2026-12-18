@@ -14,7 +14,10 @@ worktree at REF, so later commits never change a running trainer's code, and
 its own ``hub_sync`` mirror to ``<repo>/NAME/``. A run starts once: a name that
 already has a run directory here, or a folder in the repo from an earlier
 server, is skipped. At most ``--slots`` runs train at once; the rest wait in
-queue order. Events go to ``queue/worker.log`` in the repo.
+queue order. An entry with an argument ``hf:RUN/...`` naming another queued
+run waits until RUN has exited cleanly, so a recipe's stages can be queued
+together; if RUN fails, its dependents are never started. Events go to
+``queue/worker.log`` in the repo.
 
     python -m py7wonders_ml.molab_queue --repo USER/7-wonders-checkpoints
 """
@@ -59,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     log_path = args.runs / "worker.log"
     live: dict[str, subprocess.Popen] = {}
     stopped: set[str] = set()
+    failed: set[str] = set()
+    refused: set[str] = set()  # entries never started because a dependency failed
     last_error: str | None = None
     deadline = time.monotonic() + args.hours * 3600
     log(api, args, log_path, f"worker up at {git('log', '-1', '--format=%h %s')}, slots={args.slots}")
@@ -68,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             status = live.pop(name).returncode
             log(api, args, log_path, f"{name} exited with {status}")
             if status != 0:
+                failed.add(name)
                 # hub_sync uploads the log itself, unless it is what failed.
                 upload_log(api, args, name)
         try:
@@ -87,7 +93,12 @@ def main(argv: list[str] | None = None) -> int:
                 log(api, args, log_path, f"{name} stopping")
             stopped.add(name)
         pending = [e for e in starts if not (args.runs / e.name).exists() and e.name not in hub_runs]
-        for entry in pending[: max(0, args.slots - len(live))]:
+        ready, blocked = schedule(pending, set(live), failed)
+        for entry in blocked:
+            if entry.name not in refused:
+                refused.add(entry.name)
+                log(api, args, log_path, f"{entry.name} not started: it reads a run that failed ({', '.join(sorted(dependencies(entry) & failed))})")
+        for entry in ready[: max(0, args.slots - len(live))]:
             try:
                 live[entry.name] = start(api, args, entry)
                 log(api, args, log_path, f"{entry.name} started: {entry.ref} {entry.mode} {' '.join(entry.args)}")
@@ -140,6 +151,26 @@ def parse_queue(text: str) -> tuple[list[Entry], set[str]]:
         # may be newer than this worker, and rejects a bad one into train.log.
         starts.append(Entry(name, ref, mode, tuple(rest)))
     return starts, stops
+
+
+def dependencies(entry: Entry) -> set[str]:
+    """The runs whose files an entry reads: the folder of each ``hf:`` argument."""
+    return {a.removeprefix("hf:").split("/", 1)[0] for a in entry.args if a.startswith("hf:")}
+
+
+def schedule(pending: list[Entry], live: set[str], failed: set[str]) -> tuple[list[Entry], list[Entry]]:
+    """Pending entries that may start now, in queue order, and those that
+    never will because a run they read failed. An entry waits while a run
+    it reads is still training here or still waiting in the queue."""
+    waiting = live | {e.name for e in pending}
+    ready, blocked = [], []
+    for entry in pending:
+        needs = dependencies(entry)
+        if needs & failed:
+            blocked.append(entry)
+        elif not needs & waiting:
+            ready.append(entry)
+    return ready, blocked
 
 
 def start(api: HfApi, args: argparse.Namespace, entry: Entry) -> subprocess.Popen:

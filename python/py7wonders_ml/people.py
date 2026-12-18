@@ -72,6 +72,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--init", required=True, help="the network to train")
     ap.add_argument("--data", nargs="+", required=True, help="label shards (people_label)")
+    ap.add_argument("--val", nargs="*", default=[], help="validation shards, reported every epoch (never test)")
+    ap.add_argument("--train-games", type=int, default=0, help="train on the first N games of --data, in shard order (0: all)")
     ap.add_argument("--half", type=int, choices=[0, 1], default=0, help="the tables to train on")
     ap.add_argument("--heldout-every", type=int, default=10, help="every Nth game of the half picks the epoch")
     ap.add_argument("--elo-min", type=int, default=0, help="train and pick the epoch on players rated at least this")
@@ -90,7 +92,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 def fit(args) -> None:
     model = action_net.load(args.init).to(args.device)
     anchor = action_net.load(args.init).to(args.device).eval() if args.anchor > 0 else None
-    rows, labels = load_shards(args.data)
+    rows, labels = load_shards(args.data, expect_split="train")
     assert int(labels["canonical"]) == action_net.plays_canonical(model), "the shards were labelled for other payments"
     assert int(labels["pass_gain"]) == action_net.uses_pass_gain(model), "the shards were labelled for other action columns"
     assert rows.hands.shape[1] >= action_net.hand_slots(model), "the shards lack the hands the network reads"
@@ -98,10 +100,16 @@ def fit(args) -> None:
     mine = labels["half"] == args.half
     heldout = labels["game_key"] % args.heldout_every == 0
     strong = labels["elo"] >= args.elo_min
-    masks = {"train": mine & ~heldout & strong, "heldout": mine & heldout & strong, "other": ~mine}
+    # Shards hold games in dataset (hash) order, so fewer games nest in more.
+    within = labels["game_index"] < args.train_games if args.train_games > 0 else np.ones(len(mine), dtype=bool)
+    masks = {"train": mine & ~heldout & strong & within, "heldout": mine & heldout & strong, "other": ~mine}
     if args.elo_min > 0:
         masks["other-strong"] = ~mine & strong
     splits = {name: rows.select(torch.from_numpy(np.nonzero(mask)[0])) for name, mask in masks.items()}
+    if args.val:
+        splits["val"], val_labels = load_shards(args.val, expect_split="val")
+        assert int(val_labels["canonical"]) == int(labels["canonical"]), "the validation shards were labelled for other payments"
+        splits["val"].hands = splits["val"].hands[:, : action_net.hand_slots(model)]
     assert len(splits["train"]) > 0 and len(splits["heldout"]) > 0, "no rows at that rating"
     print("fit: " + ", ".join(f"{len(r)} {name} rows" for name, r in splits.items()) + f" from {len(args.data)} shards; device={args.device}", flush=True)
     for name in tests(splits):
@@ -226,11 +234,19 @@ def format_stats(stats: dict[str, float]) -> str:
     return f"log-loss {stats['log_loss']:.4f} top-1 {stats['top1']:.1%}"
 
 
-def load_shards(paths: list[str]) -> tuple[Rows, dict[str, np.ndarray]]:
+def load_shards(paths: list[str], expect_split: str | None = None) -> tuple[Rows, dict[str, np.ndarray]]:
+    """Rows and per-row labels from ``people_label`` shards. With
+    ``expect_split``, every shard must be a dataset shard of that split, so a
+    test shard can never enter a fit (docs/roadmap.md, "The test set is
+    sealed"). ``game_index`` numbers games across the shards in order."""
     parts, labels = [], []
+    games_before = 0
     for number, path in enumerate(paths):
         shard = torch.load(path, map_location="cpu", weights_only=True)
         assert int(shard["version"]) in SHARD_VERSIONS_READ, f"{path}: label it again"
+        assert shard.get("split") != "test", f"{path} is a test shard"
+        if expect_split is not None:
+            assert shard.get("split") == expect_split, f"{path} is not a {expect_split} shard (split {shard.get('split')!r})"
         counts = shard["counts"].long()
         n = len(counts)
         parts.append(
@@ -251,10 +267,13 @@ def load_shards(paths: list[str]) -> tuple[Rows, dict[str, np.ndarray]]:
                 hands=shard["hands"],
             )
         )
+        offset = games_before
+        games_before += int(shard["game"].max()) + 1 if n else 0
         labels.append(
             {
                 # Game numbers restart in every shard: key them by shard too.
                 "game_key": shard["game"].numpy().astype(np.int64) * 7919 + number * 104_729,
+                "game_index": shard["game"].numpy().astype(np.int64) + offset,
                 "half": shard["half"].numpy(),
                 "elo": shard["elo"].numpy().astype(np.int64),
                 "canonical": np.full(n, int(shard["canonical"])),

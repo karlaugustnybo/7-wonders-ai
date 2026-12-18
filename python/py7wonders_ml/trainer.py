@@ -113,6 +113,19 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] == ["value"]:
         value_net.main(argv)
         return
+    if argv[:1] in (["soup"], ["canonical-copy"]):
+        # Checkpoint surgery a recipe needs between training stages, as queue
+        # entries so the stages can chain on molab (docs/models, B-ref).
+        rest = argv[1:]
+        out = Path(rest.pop(rest.index("--out") + 1))
+        rest.remove("--out")
+        if argv[0] == "soup":
+            from . import soup
+
+            soup.main([str(out / "best.pt"), *rest])
+        else:
+            canonical_copy(rest, out / "best.pt")
+        return
     if argv[:1] == ["people-fit"]:
         from . import people
 
@@ -212,6 +225,19 @@ def main(argv: list[str] | None = None) -> None:
 
 
 CHAIN_STAGE_SEPARATOR = "--then"
+
+
+def canonical_copy(argv: list[str], out: Path) -> None:
+    """``canonical-copy SOURCE``: SOURCE's weights, flagged to play canonical
+    payments. A league opponent must play the run's payments, and the flag
+    only changes which action list a frozen network is offered, so a network
+    trained on every payment plays the shorter list as it is."""
+    assert len(argv) == 1, "canonical-copy takes one checkpoint"
+    model = action_net.load(argv[0])
+    assert not action_net.plays_canonical(model), f"{argv[0]} already plays canonical payments"
+    model.config["canonical_payments"] = True
+    action_net.save(model, out, canonical_copy_of=argv[0])
+    print(f"canonical-copy: {argv[0]} -> {out}", flush=True)
 
 
 def run_chain(argv: list[str]) -> None:
