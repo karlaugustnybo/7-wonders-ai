@@ -1297,3 +1297,58 @@ the watcher's seating; the filter then replays 12,803 tables (was
 `playerorder` runs left round the ring in all 29. 230 tables read their
 seating; 27 tables updated since then have none (first seen after they
 ended), with no seating errors.
+
+## 2026-12-18: Phase 0, dataset base-v2 (local)
+
+Snapshot `data/bga-snapshots/2026-12-18` (26,603 records, gitignored).
+`split.py build` freezes a dataset by table hash: buckets 0–79 train,
+80–89 val, 90–99 test. Within a split it takes tables in hash order up
+to a fixed count and keeps the surplus as a reserve. Test is sealed
+(`--final-test`). The converter commit is recorded, and readers refuse a
+dataset whose converter files changed since.
+
+**base-v1 was superseded within the hour.** Labelling train crashed on a
+table with no BGA final scores whose rebuild never finished: `replay`
+compared `None == None` and kept it. Fixed in `bga_games.replay` (db147fa),
+which dropped one table. base-v1 is kept only as
+`base-v1.superseded.json`.
+
+**base-v2** (converter db147fa): 10,000 / 1,000 / 1,000 base tables.
+Eligible: train 10,248 of 10,700 complete (95.8%), val 1,282 of 1,325
+(96.8%), test 1,308 of 1,357 (96.4%). Train drops: ring direction from war
+pairs only 104, no game fits 99, several boards fit 85, unknown board 77,
+the user's own tables 42, under 18 turns 32, hotseat 9, scores differ 3,
+no final score 1.
+
+Shards (`people_label`, schema v3 with seat, rating, turn, Night, score
+and rank columns): train 752,773 decisions in 10 shards, val 75,752. Both
+are on the hub under `people/base-v2/`. No test shard exists. Night is
+68.6% of val decisions.
+
+**Fidelity targets** (`bga_eda`, train, 41,391 seats; aggregates in
+`bench/fidelity-base-v2.json`). Mean points per seat: 3p 52.8, 4p 51.2,
+5p 51.9, 6p 51.6, 7p 51.9. By category: civilian 13.7, science 10.7,
+commercial (guilds included) 10.2, wonder 7.4, military 5.5, treasury
+4.1. 4p by rating: <1400 44.8 pts / 15% win, 1700+ 54.8 / 38%. Discards
+per age 0.14 / 0.24 / 0.28; wonder stages per age 0.42 / 1.29 / 0.79.
+
+## 2026-12-18: B-ref and the people learning curve (molab, from 18:21 CET)
+
+**B-ref** is y5's recipe simplified and run at today's code on random
+Day/Night sides (`docs/roadmap.md`, Phase 2): imitate the tuned bot, PPO
+22,000 + 22,000 iterations with y5's flags and shaping, then 2,300 fork
+iterations. The runs are bref1-imitate (fb3e4fa), then bref1-ppo-a/-b and
+bref1-forks at f907010, where best.pt is judged on random sides
+(`quick-random`). bref-imitate (Day only) was stopped after 3 minutes.
+
+**People-model learning curve** (pf2-curve-NNN): y5 fine-tuned on half A
+of base-v2 train, limited to the first N games, 30 epochs, judged on val.
+Uniform play scores 2.044 val log-loss.
+
+| train games | train rows | val log-loss | val top-1 |
+|---|---|---|---|
+| 1,200 (12%) | 40,601 | 1.0643 | 56.2% |
+| 2,500 (25%) | 84,906 | 1.0399 | 56.8% |
+
+Both were still improving at epoch 30, so the epoch cap limits the small
+fits. Pending: 600, 5,000 and all 10,000 games.
