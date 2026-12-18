@@ -1,7 +1,7 @@
 """Per-seat outcomes of finished live Board Game Arena tables.
 
 ``bga_watch`` (run by the user, never from here) saves every live table it
-follows as ``tables/<id>.json`` and rewrites the file after each fetch, so
+follows as ``tables/<id>.json.gz`` and rewrites the file after each fetch, so
 the folder changes while it is read. This reader only reads: it keeps
 finished base-game tables (``complete``, no expansions), skips a file that
 does not parse or lacks its final scores, and reports how many it kept, so
@@ -27,10 +27,11 @@ Player names never leave this module: seats are numbers.
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
+
+from . import bga_own, bga_watch
 
 TURNS = 18  # six turns in each of three ages
 # Final score breakdown keys per BGA_COLUMNS measure (conflict holds victories and defeats).
@@ -114,16 +115,20 @@ def load_seats(folder: Path, players: int, elo_min: int = 0) -> tuple[np.ndarray
     from .persona_archive import BGA_COLUMNS  # it imports this module
 
     assert set(BREAKDOWN_KEYS) | {"stages", "discards"} == set(BGA_COLUMNS), "a BGA measure has no live source"
-    paths = sorted((folder / "tables").glob("*.json"))
-    assert paths, f"no tables/*.json under {folder}"
+    paths = bga_watch.record_paths(folder / "tables")
+    assert paths, f"no tables/*{bga_watch.RECORD_SUFFIX} under {folder}"
     rows: list[list[float]] = []
-    counts = {"read": 0, "unreadable": 0, "unfinished": 0, "other": 0, "kept": 0}
+    counts = {"read": 0, "unreadable": 0, "own": 0, "unfinished": 0, "other": 0, "kept": 0}
+    own = bga_own.load()
     for path in paths:
         counts["read"] += 1
         try:
-            record = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
+            record = bga_watch.read_record(path)
+        except (OSError, EOFError, ValueError):
             counts["unreadable"] += 1  # mid-rewrite or removed since the listing
+            continue
+        if own.holds(record):
+            counts["own"] += 1  # the user's own play is partly the AI's
             continue
         if not base_game(record) or len(record["table"]["players"]) != players:
             counts["other"] += 1
