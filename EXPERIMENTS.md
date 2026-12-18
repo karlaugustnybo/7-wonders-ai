@@ -1410,3 +1410,45 @@ win chance against the real result, all 869 searched decisions:
 - Next: hypothesis 3 (fidelity by rating band; the user's opponents
   average about 1,580) and a rollout field sampled from the full people
   distribution (T = 1) for calibration, as the roadmap says.
+
+## 2026-12-18: Fidelity of the people field (local, `fidelity`)
+
+New tool `python -m py7wonders_ml.fidelity --field SPEC --players N`: every
+seat played by the field on the search arena's deals, Night tables at the
+real group's Night share and Day tables for the rest, each seat measured as
+`bga_eda` measures a real one, and W1/sd per measure against
+`bench/fidelity-base-v2.json` (30 measures: points by category, colours by
+age, discards and stages by age). 4p, 400 tables, against the 23,716 real
+4p seats of base-v2 train (real: 51.2 points, 0.13 discards and 0.41
+stages per seat in age I, 7.5 wonder points, 10.7 science):
+
+| field | points | science | wonder pts | age-I discards | age-I stages | mean W1/sd | points W1/sd |
+|---|---|---|---|---|---|---|---|
+| people-b@0.15 | 52.0 | 12.6 | 5.4 | 0.01 | 0.10 | 0.163 | 0.179 |
+| people-b@0.3 (the arena field) | 51.3 | 12.1 | 5.5 | 0.01 | 0.10 | 0.144 | 0.158 |
+| people-b@0.5 | 50.3 | 11.4 | 5.7 | 0.02 | 0.15 | 0.138 | 0.150 |
+| people-b@0.7 | 49.3 | 10.4 | 6.0 | 0.06 | 0.20 | 0.102 | 0.127 |
+| people-b@1 | 47.7 | 9.2 | 6.6 | 0.14 | 0.29 | 0.094 | 0.141 |
+| people-a@0.3 | 51.7 | 12.7 | 5.7 | 0.02 | 0.15 | 0.135 | 0.148 |
+| people-a@1 | 47.4 | 9.2 | 6.6 | 0.13 | 0.30 | 0.094 | 0.163 |
+| pf2-curve-100@0.3 (base-v2, half A, 30 ep) | 51.4 | 13.2 | 4.9 | 0.02 | 0.18 | 0.151 | 0.185 |
+| pf2-curve-100@1 | 48.4 | 10.5 | 6.3 | 0.12 | 0.34 | **0.079** | **0.136** |
+
+- T = 0.3 matches the mean score and nothing else: the field almost never
+  discards, builds a quarter of the real age-I stages, scores 2 wonder
+  points too few and 1.5-2 science points too many. That is the soft,
+  science-heavy field the search learned to exploit (hypothesis 2).
+- T = 1 gets the move mix right (age-I discards exactly) but plays 3-4
+  points weaker than people.
+- Min-p sampling (drop moves below m x the top move's probability, then
+  T = 1; prototype, m = 0.05-0.3) slides along the same trade-off: cutting
+  the tail also cuts the discards and stages. People's early stages and
+  discards sit in the model's tail; the model itself under-rates them (even
+  at T = 1, 0.29 age-I stages against 0.41).
+- More data moves the model toward people: the base-v2 fit at T = 1 has
+  the best fidelity yet (0.079) and is a point stronger than people-a/b at
+  T = 1. The pf2-a/b-e120 fits (120 epochs) are next.
+- Why per-move sampling is weaker than people at the same move mix is
+  open. One guess: people's deviations are coherent within a game (a
+  plan, a style), the model's are independent per move. Rating
+  conditioning or a per-game style is the test.
