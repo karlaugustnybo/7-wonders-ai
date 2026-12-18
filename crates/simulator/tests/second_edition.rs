@@ -160,15 +160,29 @@ fn babylon_night_plays_the_last_card_on_an_extra_turn() {
     ];
     let mut state = game(3, &boards, 1);
     state.player_mut(0).can_play_last_card = true;
-    for _ in 0..6 {
+    for _ in 0..5 {
         let joint = discard_joint(&state);
         advance(&mut state, &joint).expect("advance");
     }
+    // On the sixth turn Babylon keeps the card it does not play; nobody
+    // passes after the last turn.
+    let joint = discard_joint(&state);
+    let played = joint.iter().find(|a| a.player == 0).expect("babylon acts");
+    let &Action::Discard { card: played } = &played.action else {
+        panic!("discard_joint discards");
+    };
+    let kept: Vec<CardId> = state.hands[0]
+        .iter()
+        .copied()
+        .filter(|&c| c != played)
+        .collect();
+    assert_eq!(kept.len(), 1);
+    advance(&mut state, &joint).expect("advance");
     // Everyone else's last card went to the discard pile; Babylon still
-    // holds one and acts alone.
+    // holds its own and acts alone.
     assert_eq!(state.age, Age::I);
     assert!(matches!(state.phase, GamePhase::Drafting { turn: 7, .. }));
-    assert_eq!(state.hands[0].len(), 1);
+    assert_eq!(state.hands[0], kept);
     assert!(legal_actions(&state, 1).is_empty());
 
     // Seats with no card may not act, and Babylon may not skip.

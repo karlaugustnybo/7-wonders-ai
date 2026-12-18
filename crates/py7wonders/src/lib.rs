@@ -47,6 +47,7 @@ use engine::wonders::WonderRegistry;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
+mod tracker;
 mod vec_env;
 
 /// Convert a Rust `Action` into a Python tuple.
@@ -1408,7 +1409,7 @@ impl PyBatch {
 
 /// Opaque game state snapshot for MCTS/search.
 #[pyclass(name = "GameStateSnapshot")]
-struct PyGameState(engine::state::GameState);
+pub(crate) struct PyGameState(pub(crate) engine::state::GameState);
 
 /// Python module definition.
 #[pymodule]
@@ -1417,6 +1418,12 @@ fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBatch>()?;
     m.add_class::<vec_env::PyVecEnv>()?;
     m.add_class::<PyGameState>()?;
+    m.add_function(wrap_pyfunction!(tracker::track, m)?)?;
+    m.add_function(wrap_pyfunction!(tracker::table_view, m)?)?;
+    m.add_function(wrap_pyfunction!(tracker::catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(tracker::leader_catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(tracker::play_options, m)?)?;
+    m.add_function(wrap_pyfunction!(tracker::leader_play_options, m)?)?;
     Ok(())
 }
 

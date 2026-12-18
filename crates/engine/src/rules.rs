@@ -450,7 +450,11 @@ pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameE
                 apply_babel_tiles(state);
             }
 
-            rotate_hands(state);
+            // After the last turn nobody passes: each seat discards the card
+            // left in its own hand, which Babylon (Night) plays instead.
+            if turn < turns_for_age(&state.config) {
+                rotate_hands(state);
+            }
             end_turn(state, age, turn)
         }
         GamePhase::DiscardBuild { age, turn } => {
@@ -477,7 +481,7 @@ pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameE
 /// Bookkeeping after a drafting turn resolves and hands rotate.
 fn end_turn(state: &mut GameState, age: Age, turn: u8) -> Result<bool, GameError> {
     if turn == turns_for_age(&state.config) {
-        // Age end: everyone discards the card they were passed, except a
+        // Age end: everyone discards the card left in their hand, except a
         // Babylon (Night) owner, who plays it in an extra turn.
         for p in 0..state.num_players() {
             if state.players[p].can_play_last_card {

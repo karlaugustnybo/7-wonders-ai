@@ -229,24 +229,37 @@ fn rollout(
 /// hand treats those as known, the same leak as leaving the discard pile
 /// as it is.
 pub fn determinize(world: &mut GameState, me: PlayerId, world_seed: u64) {
-    let mut rng = RngState::from_seed(world_seed);
-    resample_unseen_hands(world, me, &mut rng);
-    world.rng = RngState::from_seed(rng.next_u64());
-}
-
-/// Deal the hands `me` has not held afresh from the cards in them, keeping
-/// every hand's size.
-fn resample_unseen_hands(world: &mut GameState, me: PlayerId, rng: &mut RngState) {
     let unseen: Vec<bool> = (0..world.num_players())
         .map(|seat| seat != me as usize && !hand_known_v3(world, me, seat))
         .collect();
+    resample(world, &unseen, world_seed);
+}
+
+/// Turn `world` into one sample of a game nobody has looked at yet: every
+/// hand, `me`'s too, is redealt from the cards in them, and the RNG that
+/// deals later ages is reseeded. For choices made before the first hand is
+/// seen, such as a board's side; the same `world_seed` gives the same deal.
+pub fn deal_afresh(world: &mut GameState, world_seed: u64) {
+    let unseen = vec![true; world.num_players()];
+    resample(world, &unseen, world_seed);
+}
+
+fn resample(world: &mut GameState, unseen: &[bool], world_seed: u64) {
+    let mut rng = RngState::from_seed(world_seed);
+    resample_hands(world, unseen, &mut rng);
+    world.rng = RngState::from_seed(rng.next_u64());
+}
+
+/// Deal the `unseen` hands afresh from the cards in them, keeping every
+/// hand's size.
+fn resample_hands(world: &mut GameState, unseen: &[bool], rng: &mut RngState) {
     let mut pool = Vec::new();
-    for (hand, _) in world.hands.iter().zip(&unseen).filter(|(_, u)| **u) {
+    for (hand, _) in world.hands.iter().zip(unseen).filter(|(_, u)| **u) {
         pool.extend_from_slice(hand);
     }
     rng.shuffle(&mut pool);
     let mut cards = pool.into_iter();
-    for (hand, _) in world.hands.iter_mut().zip(&unseen).filter(|(_, u)| **u) {
+    for (hand, _) in world.hands.iter_mut().zip(unseen).filter(|(_, u)| **u) {
         let size = hand.len();
         hand.clear();
         hand.extend(cards.by_ref().take(size));

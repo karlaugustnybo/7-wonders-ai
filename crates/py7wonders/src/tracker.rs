@@ -1,0 +1,682 @@
+//! `track` and `table_view`: rebuild a real table from one seat's log
+//! (`agents::tracker`) and describe it for the table-tracker app.
+//!
+//! ```python
+//! steps = [
+//!     # Leaders only: four draft rounds, then a recruitment before each age.
+//!     ("draft", hand_leader_ids, kept_leader_id),
+//!     ("recruit", hand_leader_ids, [(seat, "recruit", leader_id, 0, 0),
+//!                                   (seat, "wonder", None, 1, 0), ...], drawn_leader_ids),
+//!     ("turn", hand_ids, [(seat, "build", card_id, coins_left, coins_right, olympia_free),
+//!                         (seat, "wonder", None, 2, 0, False), ...], drawn_leader_ids),
+//!     ("discard_build", seat, card_id),
+//!     ("leader_power", [(seat, "entomb", leader_id, 0, 0)]),
+//! ]
+//! try:
+//!     state = py7wonders.track(wonder_ids, viewer, steps, current_hand_ids,
+//!                              leaders=True, leader_hand=current_leader_ids)
+//! except ValueError as error:
+//!     step, message = error.args
+//! view = py7wonders.table_view(state, viewer)
+//! venv.load(0, state)   # continue it in a VecEnv: policy, search
+//! ```
+
+use agents::tracker::{self, LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step};
+use content::BaseContent;
+use engine::actions::{Action, LeaderRecruitAction, leader_legal_actions, legal_actions};
+use engine::effects::Effect;
+use engine::leaders::{LeaderCost, LeaderEffect};
+use engine::payment::FreeReason;
+use engine::scoring::score_breakdown;
+use engine::state::{GamePhase, GameState};
+use engine::types::{CardCategory, CardId, LeaderId, PlayerId, Resource, Target, WonderId};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+
+use crate::PyGameState;
+
+/// A play as Python passes it: seat, kind, card or None, coins to the left
+/// and right neighbours, built free with Olympia.
+type PlayTuple = (u8, String, Option<u32>, u16, u16, bool);
+/// A leader play: seat, kind ("recruit", "wonder", "discard", "entomb"),
+/// leader or None, coins to the left and right neighbours.
+type LeaderPlayTuple = (u8, String, Option<u32>, u16, u16);
+
+/// Rebuild the game a seat logged; raises `ValueError(step, message)` when
+/// no game fits the log. With `before`, the table just before that step,
+/// its hidden cards still guessed from the whole log (`tracker::track_before`).
+// Python passes each of these by name, so their count does not hurt the call sites.
+#[allow(clippy::too_many_arguments)]
+#[pyfunction]
+#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None))]
+pub fn track(
+    wonders: Vec<u8>,
+    viewer: u8,
+    steps: Vec<Bound<'_, PyAny>>,
+    hand: Option<Vec<u32>>,
+    leaders: bool,
+    leader_hand: Option<Vec<u32>>,
+    before: Option<usize>,
+    pile: Option<Vec<u32>>,
+) -> PyResult<PyGameState> {
+    if steps.len() > tracker::STEPS_MAX {
+        return Err(PyValueError::new_err((
+            0usize,
+            "the log is longer than any game",
+        )));
+    }
+    let content = BaseContent::build();
+    let steps = steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            parse_step(step).map_err(|message| PyValueError::new_err((index, message)))
+        })
+        .collect::<PyResult<Vec<Step>>>()?;
+    let log = Log {
+        wonders: wonders.into_iter().map(WonderId).collect(),
+        viewer: viewer as PlayerId,
+        steps,
+        hand: hand.map(cards),
+        leaders,
+        leader_hand: leader_hand.map(leader_ids),
+        pile: pile.map(cards),
+    };
+    check_ids(&log, content.cards.len(), content.wonders.count())?;
+    match before {
+        None => tracker::track(&log, content.cards, content.wonders, content.leaders),
+        Some(index) => {
+            tracker::track_before(&log, index, content.cards, content.wonders, content.leaders)
+        }
+    }
+    .map(PyGameState)
+    .map_err(|error| PyValueError::new_err((error.step, error.message)))
+}
+
+fn cards(ids: Vec<u32>) -> Vec<CardId> {
+    ids.into_iter().map(CardId).collect()
+}
+
+fn leader_ids(ids: Vec<u32>) -> Vec<LeaderId> {
+    ids.into_iter().map(LeaderId).collect()
+}
+
+fn parse_step(step: &Bound<'_, PyAny>) -> Result<Step, String> {
+    let kind: String = step
+        .get_item(0)
+        .and_then(|kind| kind.extract())
+        .map_err(|_| "a step starts with its kind".to_string())?;
+    match kind.as_str() {
+        "turn" => {
+            let (_, hand, plays, drawn): (String, Option<Vec<u32>>, Vec<PlayTuple>, Vec<u32>) =
+                step.extract().map_err(|e| {
+                    format!("a turn is (\"turn\", hand, plays, drawn leaders): {e}")
+                })?;
+            Ok(Step::Turn {
+                hand: hand.map(cards),
+                plays: plays
+                    .into_iter()
+                    .map(parse_play)
+                    .collect::<Result<_, _>>()?,
+                drawn: leader_ids(drawn),
+            })
+        }
+        "draft" => {
+            let (_, hand, keep): (String, Vec<u32>, u32) = step
+                .extract()
+                .map_err(|e| format!("a draft round is (\"draft\", hand, kept leader): {e}"))?;
+            Ok(Step::Draft {
+                hand: leader_ids(hand),
+                keep: LeaderId(keep),
+            })
+        }
+        "recruit" => {
+            let (_, hand, plays, drawn): (String, Vec<u32>, Vec<LeaderPlayTuple>, Vec<u32>) =
+                step.extract().map_err(|e| {
+                    format!("a recruitment is (\"recruit\", hand, plays, drawn leaders): {e}")
+                })?;
+            Ok(Step::Recruit {
+                hand: leader_ids(hand),
+                plays: parse_leader_plays(plays)?,
+                drawn: leader_ids(drawn),
+            })
+        }
+        "leader_power" => {
+            let (_, plays): (String, Vec<LeaderPlayTuple>) = step
+                .extract()
+                .map_err(|e| format!("a leader power is (\"leader_power\", plays): {e}"))?;
+            Ok(Step::LeaderPower {
+                plays: parse_leader_plays(plays)?,
+            })
+        }
+        "discard_build" => {
+            let (_, seat, card): (String, u8, u32) = step
+                .extract()
+                .map_err(|e| format!("a discard build is (\"discard_build\", seat, card): {e}"))?;
+            Ok(Step::DiscardBuild {
+                seat: seat as PlayerId,
+                card: CardId(card),
+            })
+        }
+        other => Err(format!("unknown step kind {other:?}")),
+    }
+}
+
+fn parse_play(
+    (seat, kind, card, coins_left, coins_right, wonder_free): PlayTuple,
+) -> Result<Play, String> {
+    let kind = match kind.as_str() {
+        "build" => PlayKind::Build,
+        "wonder" => PlayKind::Wonder,
+        "discard" => PlayKind::Discard,
+        other => return Err(format!("unknown play kind {other:?}")),
+    };
+    Ok(Play {
+        seat: seat as PlayerId,
+        kind,
+        card: card.map(CardId),
+        coins_left,
+        coins_right,
+        wonder_free,
+    })
+}
+
+fn parse_leader_plays(plays: Vec<LeaderPlayTuple>) -> Result<Vec<LeaderPlay>, String> {
+    plays
+        .into_iter()
+        .map(|(seat, kind, leader, coins_left, coins_right)| {
+            let kind = match kind.as_str() {
+                "recruit" => LeaderPlayKind::Recruit,
+                "wonder" => LeaderPlayKind::Wonder,
+                "discard" => LeaderPlayKind::Discard,
+                "entomb" => LeaderPlayKind::Entomb,
+                other => return Err(format!("unknown leader play kind {other:?}")),
+            };
+            Ok(LeaderPlay {
+                seat: seat as PlayerId,
+                kind,
+                leader: leader.map(LeaderId),
+                coins_left,
+                coins_right,
+            })
+        })
+        .collect()
+}
+
+/// Reject ids outside the registries before the engine indexes with them.
+/// The tracker checks leader ids itself.
+fn check_ids(log: &Log, cards_len: usize, wonders_len: usize) -> PyResult<()> {
+    let fail = |step: usize, message: String| Err(PyValueError::new_err((step, message)));
+    if let Some(wonder) = log.wonders.iter().find(|w| w.0 as usize >= wonders_len) {
+        return fail(0, format!("unknown wonder id {}", wonder.0));
+    }
+    let bad = |card: &CardId| card.0 as usize >= cards_len;
+    for (index, step) in log.steps.iter().enumerate() {
+        let ids: Vec<CardId> = match step {
+            Step::Turn { hand, plays, .. } => hand
+                .iter()
+                .flatten()
+                .copied()
+                .chain(plays.iter().filter_map(|play| play.card))
+                .collect(),
+            Step::DiscardBuild { card, .. } => vec![*card],
+            Step::Draft { .. } | Step::Recruit { .. } | Step::LeaderPower { .. } => Vec::new(),
+        };
+        if let Some(card) = ids.iter().find(|card| bad(card)) {
+            return fail(index, format!("unknown card id {}", card.0));
+        }
+    }
+    let pending = log.hand.iter().chain(&log.pile).flatten();
+    if let Some(card) = pending.into_iter().find(|card| bad(card)) {
+        return fail(log.steps.len(), format!("unknown card id {}", card.0));
+    }
+    Ok(())
+}
+
+/// How `seat` could play `card` now: `(kind, coins_left, coins_right,
+/// free)` with `free` one of "paid", "chain", "wonder" (Olympia), each way
+/// once. The card need not be in the seat's tracked hand, whose hidden cards
+/// are a guess; `card=None` asks for the wonder stage and discard, which
+/// any card allows.
+#[pyfunction]
+#[pyo3(signature = (state, seat, card=None))]
+pub fn play_options(
+    state: &PyGameState,
+    seat: usize,
+    card: Option<u32>,
+) -> PyResult<Vec<(&'static str, u16, u16, &'static str)>> {
+    let mut state = state.0.clone();
+    if seat >= state.num_players() {
+        return Err(PyValueError::new_err(format!(
+            "seat {seat} is not at the table"
+        )));
+    }
+    if card.is_some_and(|card| card as usize >= state.cards.len()) {
+        return Err(PyValueError::new_err("unknown card id"));
+    }
+    let hand = &mut state.hands[seat];
+    let Some(&held) = hand.first() else {
+        return Ok(Vec::new());
+    };
+    let card = CardId(card.unwrap_or(held.0));
+    if !hand.contains(&card) {
+        hand[0] = card;
+    }
+    let mut options = Vec::new();
+    for action in legal_actions(&state, seat as PlayerId) {
+        let option = match action {
+            Action::BuildCard {
+                card: c,
+                payment,
+                naval: false,
+            } if c == card => (
+                "build",
+                payment.coins_left,
+                payment.coins_right,
+                free_name(payment.free),
+            ),
+            Action::BuildWonder {
+                card: c, payment, ..
+            } if c == card => (
+                "wonder",
+                payment.coins_left,
+                payment.coins_right,
+                free_name(payment.free),
+            ),
+            Action::Discard { card: c } if c == card => ("discard", 0, 0, "paid"),
+            _ => continue,
+        };
+        if !options.contains(&option) {
+            options.push(option);
+        }
+    }
+    Ok(options)
+}
+
+/// How `seat` could play `leader` on the leader step now: `(kind,
+/// coins_left, coins_right)` with `kind` one of "recruit", "wonder",
+/// "discard", "entomb", each way once. Like [`play_options`], the leader
+/// need not be in the seat's tracked hand, whose hidden leaders are a
+/// guess; `leader=None` asks how a face-down leader could go (a wonder
+/// stage or a sale).
+#[pyfunction]
+#[pyo3(signature = (state, seat, leader=None))]
+pub fn leader_play_options(
+    state: &PyGameState,
+    seat: usize,
+    leader: Option<u32>,
+) -> PyResult<Vec<(&'static str, u16, u16)>> {
+    let mut state = state.0.clone();
+    if seat >= state.num_players() {
+        return Err(PyValueError::new_err(format!(
+            "seat {seat} is not at the table"
+        )));
+    }
+    if leader.is_some_and(|leader| leader as usize >= state.leaders.count()) {
+        return Err(PyValueError::new_err("unknown leader id"));
+    }
+    let player = &mut state.players[seat];
+    let entombing = player.entombs_pending > 0;
+    let held = if entombing {
+        &player.recruited_leaders
+    } else {
+        &player.leader_hand
+    };
+    let Some(&first) = held.first() else {
+        return Ok(Vec::new());
+    };
+    let leader = LeaderId(leader.unwrap_or(first.0));
+    if !entombing && !player.leader_hand.contains(&leader) {
+        player.leader_hand[0] = leader;
+    }
+    let mut options = Vec::new();
+    for action in leader_legal_actions(&state, seat as PlayerId) {
+        let option = match action {
+            LeaderRecruitAction::Recruit { leader: l } if l == leader => ("recruit", 0, 0),
+            LeaderRecruitAction::Discard { leader: l } if l == leader => ("discard", 0, 0),
+            LeaderRecruitAction::Entomb { leader: l } if l == leader => ("entomb", 0, 0),
+            LeaderRecruitAction::BuildWonderWithLeader {
+                leader: l,
+                payment,
+                naval: false,
+                edifice: false,
+                ..
+            } if l == leader => ("wonder", payment.coins_left, payment.coins_right),
+            _ => continue,
+        };
+        if !options.contains(&option) {
+            options.push(option);
+        }
+    }
+    Ok(options)
+}
+
+fn free_name(free: FreeReason) -> &'static str {
+    match free {
+        FreeReason::Paid => "paid",
+        FreeReason::Chain => "chain",
+        FreeReason::Wonder => "wonder",
+        FreeReason::Discard => "discard",
+    }
+}
+
+/// A card for the pickers: id, name, age (1-3), colour, effects.
+type CatalogCard = (u32, &'static str, usize, String, Vec<EffectTuple>);
+/// One effect for the app to draw: kind, amount, and the names it refers to
+/// (resources, a science symbol, a direction and category, ...). A kind the
+/// app has no symbol for is "other" with the effect's debug text as name.
+type EffectTuple = (&'static str, i32, Vec<String>);
+/// A wonder board side for the pickers: id, name, side.
+type CatalogWonder = (u8, &'static str, String);
+
+/// The base game's cards and wonder boards for the app's pickers:
+/// `(cards, wonders)`, cards as `(id, name, age, colour, effects)` and boards as
+/// `(id, name, side)`, both in id order. Names repeat across ages and sides.
+#[pyfunction]
+pub fn catalog() -> (Vec<CatalogCard>, Vec<CatalogWonder>) {
+    let content = BaseContent::build();
+    let cards = content
+        .cards
+        .all()
+        .iter()
+        .filter(|def| !def.name.is_empty() && def.expansion.is_empty())
+        .map(|def| {
+            (
+                def.id.0,
+                def.name,
+                def.age.index() + 1,
+                format!("{:?}", def.color).to_lowercase(),
+                def.effects.iter().map(effect_tuple).collect(),
+            )
+        })
+        .collect();
+    let wonders = content
+        .wonders
+        .all()
+        .iter()
+        .filter(|def| def.expansion.is_empty())
+        .map(|def| (def.id.0, def.name, format!("{:?}", def.side).to_lowercase()))
+        .collect();
+    (cards, wonders)
+}
+
+/// A leader for the pickers: id, name, cost in coins (None when it costs
+/// the age's number), effects.
+type CatalogLeader = (u32, &'static str, Option<u16>, Vec<EffectTuple>);
+
+/// The Leaders expansion for the app's pickers: `(leaders, boards)`, the
+/// Leaders deck as `(id, name, cost, effects)` and its boards (Roma, Abu
+/// Simbel) as `(id, name, side)`, both in id order.
+#[pyfunction]
+pub fn leader_catalog() -> (Vec<CatalogLeader>, Vec<CatalogWonder>) {
+    let content = BaseContent::build();
+    let leaders = content
+        .leaders
+        .all()
+        .iter()
+        .filter(|def| !def.name.is_empty() && def.expansion.is_empty())
+        .map(|def| {
+            let cost = match def.cost {
+                LeaderCost::Coins(coins) => Some(coins),
+                LeaderCost::Age => None,
+            };
+            let effects = match &def.effect {
+                LeaderEffect::Standard(effects) => effects.iter().map(effect_tuple).collect(),
+                special => vec![leader_effect_tuple(special)],
+            };
+            (def.id.0, def.name, cost, effects)
+        })
+        .collect();
+    let boards = content
+        .wonders
+        .all()
+        .iter()
+        .filter(|def| def.expansion == "leaders")
+        .map(|def| (def.id.0, def.name, format!("{:?}", def.side).to_lowercase()))
+        .collect();
+    (leaders, boards)
+}
+
+fn effect_tuple(effect: &Effect) -> EffectTuple {
+    let lower = |name: String| name.to_lowercase();
+    match *effect {
+        Effect::Coins(n) => ("coins", n.into(), vec![]),
+        Effect::VictoryPoints(n) => ("points", n.into(), vec![]),
+        Effect::Produce(r) => ("produce", 1, vec![lower(format!("{r:?}"))]),
+        Effect::ProduceChoice(ref choice) => (
+            "choice",
+            choice.amount.into(),
+            Resource::ALL
+                .iter()
+                .filter(|r| choice.allowed.contains(**r))
+                .map(|r| lower(format!("{r:?}")))
+                .collect(),
+        ),
+        Effect::Military(n) => ("shields", n.into(), vec![]),
+        Effect::Science(symbol) => ("science", 1, vec![lower(format!("{symbol:?}"))]),
+        Effect::WildcardScience => ("science_any", 1, vec![]),
+        Effect::Discount {
+            direction,
+            category,
+        } => (
+            "discount",
+            1,
+            vec![
+                lower(format!("{direction:?}")),
+                lower(format!("{category:?}")),
+            ],
+        ),
+        Effect::PointsPer {
+            target,
+            category,
+            multiplier,
+        } => (
+            "points_per",
+            multiplier.into(),
+            vec![target_name(target).into(), lower(format!("{category:?}"))],
+        ),
+        Effect::CoinsPer {
+            target,
+            category,
+            multiplier,
+        } => (
+            "coins_per",
+            multiplier.into(),
+            vec![target_name(target).into(), lower(format!("{category:?}"))],
+        ),
+        Effect::VictoryPointsIfWonderComplete(n) => ("points_if_wonder", n.into(), vec![]),
+        ref other => ("other", 0, vec![format!("{other:?}")]),
+    }
+}
+
+/// A leader's own effect for the app: the kinds it can draw as symbols, or
+/// "other" with one plain sentence.
+fn leader_effect_tuple(effect: &LeaderEffect) -> EffectTuple {
+    let lower = |name: String| name.to_lowercase();
+    let sentence = |text: String| ("other", 0, vec![text]);
+    match effect {
+        LeaderEffect::Science(symbol) => ("science", 1, vec![lower(format!("{symbol:?}"))]),
+        LeaderEffect::FlatVp(n) => ("points", (*n).into(), vec![]),
+        LeaderEffect::VpPerCard {
+            category,
+            multiplier,
+        } => (
+            "points_per",
+            (*multiplier).into(),
+            vec!["self".into(), lower(format!("{category:?}"))],
+        ),
+        LeaderEffect::VpPerWonderStage(n) => {
+            sentence(format!("{n} points per wonder stage you built."))
+        }
+        LeaderEffect::VpBonusPerVictoryToken(n) => {
+            sentence(format!("{n} more point per military victory token."))
+        }
+        LeaderEffect::VpBonusPerScienceSet(n) => {
+            sentence(format!("{n} more points per set of three science symbols."))
+        }
+        LeaderEffect::VpPerCardSet {
+            categories,
+            multiplier,
+        } => {
+            let colours: Vec<String> = categories.iter().map(|c| lower(format!("{c:?}"))).collect();
+            sentence(format!(
+                "{multiplier} points per set of {} cards.",
+                colours.join(", ")
+            ))
+        }
+        LeaderEffect::VpPerThreeCoins(n) => sentence(format!("{n} more point per 3 coins.")),
+        LeaderEffect::BankPurchase => {
+            sentence("Once a turn, buy any resource from the bank for 1 coin.".into())
+        }
+        LeaderEffect::FreeLeaderRecruitment => sentence("Recruits later leaders for free.".into()),
+        LeaderEffect::FreePurpleCards => sentence("Builds guilds for free.".into()),
+        LeaderEffect::FreeBuildFromDiscard => {
+            sentence("Builds one card from the discard pile for free.".into())
+        }
+        LeaderEffect::CoinsPerYellowBuilt(n) => {
+            sentence(format!("{n} coins for each yellow card built from now on."))
+        }
+        LeaderEffect::CoinsPerVictoryToken(n) => {
+            sentence(format!("{n} coins for each military victory from now on."))
+        }
+        LeaderEffect::CoinsPerChainBuild(n) => sentence(format!(
+            "{n} coins for each card built by chain from now on."
+        )),
+        LeaderEffect::FewerResources(CardCategory::Wonder) => {
+            sentence("Wonder stages cost one resource less.".into())
+        }
+        LeaderEffect::FewerResources(category) => sentence(format!(
+            "{} cards cost one resource less.",
+            capital(&lower(format!("{category:?}")))
+        )),
+        other => sentence(format!("{other:?}")),
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+fn target_name(target: Target) -> &'static str {
+    match target {
+        Target::Self_ => "self",
+        Target::Left => "left",
+        Target::Right => "right",
+        Target::Neighbours => "neighbours",
+        Target::SelfAndNeighbours => "self_and_neighbours",
+    }
+}
+
+/// Everything the app shows about a tracked table: what comes next, each
+/// seat's public state and points so far, and the viewer's hand.
+#[pyfunction]
+pub fn table_view<'py>(
+    py: Python<'py>,
+    state: &PyGameState,
+    viewer: u8,
+) -> PyResult<Bound<'py, PyDict>> {
+    let state = &state.0;
+    let view = PyDict::new(py);
+    let (next, age, turn) = match state.phase {
+        GamePhase::LeaderDraft { round } => ("draft", 1, round + 1),
+        GamePhase::LeaderRecruitment { age } => ("recruit", age.index() + 1, 0),
+        GamePhase::LeaderPower { age, turn } => ("leader_power", age.index() + 1, turn),
+        GamePhase::Drafting { age, turn } => ("turn", age.index() + 1, turn),
+        GamePhase::DiscardBuild { age, turn } => ("discard_build", age.index() + 1, turn),
+        GamePhase::GameOver => ("game_over", 3, 0),
+        _ => return Err(PyValueError::new_err("not a base-game or Leaders phase")),
+    };
+    view.set_item("next", next)?;
+    view.set_item("age", age)?;
+    view.set_item("turn", turn)?;
+    // As `usize`: pyo3 turns a `Vec<u8>` into `bytes`.
+    let leader_phase = state.phase.is_leader_phase();
+    let acting: Vec<usize> = (0..state.num_players())
+        .filter(|&seat| match leader_phase {
+            true => !leader_legal_actions(state, seat as PlayerId).is_empty(),
+            false => !legal_actions(state, seat as PlayerId).is_empty(),
+        })
+        .collect();
+    view.set_item("acting", acting)?;
+    view.set_item("discarded", state.discarded.len())?;
+    let hand: Vec<u32> = state.hands[viewer as usize]
+        .iter()
+        .map(|card| card.0)
+        .collect();
+    view.set_item("hand", hand)?;
+    let me = &state.players[viewer as usize];
+    view.set_item("leader_hand", ids(&me.leader_hand))?;
+    view.set_item("leader_draft", ids(&me.leader_draft))?;
+    let seats = PyList::empty(py);
+    for seat in 0..state.num_players() {
+        seats.append(seat_view(py, state, seat)?)?;
+    }
+    view.set_item("seats", seats)?;
+    Ok(view)
+}
+
+fn seat_view<'py>(py: Python<'py>, state: &GameState, seat: usize) -> PyResult<Bound<'py, PyDict>> {
+    let player = &state.players[seat];
+    let points = score_breakdown(state, seat as PlayerId);
+    let dict = PyDict::new(py);
+    dict.set_item("wonder", player.wonder.0)?;
+    dict.set_item("stages_built", player.wonder_stages.built())?;
+    dict.set_item("stages_total", player.wonder_stages.max)?;
+    dict.set_item("coins", player.coins)?;
+    dict.set_item("shields", player.shields())?;
+    dict.set_item("military_points", player.military_points())?;
+    dict.set_item(
+        "cards",
+        player
+            .built_cards
+            .iter()
+            .map(|card| card.0)
+            .collect::<Vec<u32>>(),
+    )?;
+    dict.set_item("hand_size", state.hands[seat].len())?;
+    dict.set_item("leaders", ids(&player.recruited_leaders))?;
+    dict.set_item("entombed", ids(&player.entombed_leaders))?;
+    dict.set_item("leader_hand_size", player.leader_hand.len())?;
+    // Leaders the seat's next wonder stage draws from the box (Roma, Night).
+    let wonder = state.wonder_def(player.wonder);
+    let draws = wonder
+        .stages
+        .get(player.wonder_stages.built() as usize)
+        .map_or(0, |stage| {
+            stage
+                .effects
+                .iter()
+                .map(|effect| match effect {
+                    Effect::DrawLeaders(n) => *n,
+                    _ => 0,
+                })
+                .sum()
+        });
+    dict.set_item("next_stage_draws", draws)?;
+    let power = match state.phase {
+        GamePhase::LeaderPower { .. } if player.entombs_pending > 0 => Some("entomb"),
+        GamePhase::LeaderPower { .. } if player.leader_recruits_pending > 0 => Some("recruit"),
+        _ => None,
+    };
+    dict.set_item("leader_power", power)?;
+    let breakdown = PyDict::new(py);
+    breakdown.set_item("civilian", points.civilian)?;
+    breakdown.set_item("military", points.military)?;
+    breakdown.set_item("treasury", points.treasury)?;
+    breakdown.set_item("science", points.science)?;
+    breakdown.set_item("commercial", points.commercial)?;
+    breakdown.set_item("guild", points.guild)?;
+    breakdown.set_item("wonder", points.wonder)?;
+    breakdown.set_item("total", points.total())?;
+    dict.set_item("points", breakdown)?;
+    Ok(dict)
+}
+
+fn ids(leaders: &[LeaderId]) -> Vec<u32> {
+    leaders.iter().map(|leader| leader.0).collect()
+}

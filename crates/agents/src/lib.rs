@@ -7,8 +7,9 @@
 //! reference opponents.
 
 mod rollout;
+pub mod tracker;
 
-pub use rollout::{Objective, RolloutAgent, determinize};
+pub use rollout::{Objective, RolloutAgent, deal_afresh, determinize};
 
 use engine::actions::{Action, LeaderRecruitAction};
 use engine::effects::Effect;

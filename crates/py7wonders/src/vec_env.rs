@@ -387,7 +387,11 @@ impl PyVecEnv {
     /// future, for measuring what hidden information is worth. `future`
     /// (with `oracle`) also keeps the later deals: the copy is the real game,
     /// for measuring what a clairvoyant search could reach.
-    #[pyo3(signature = (tables, seats, world_seeds, oracle=false, future=false))]
+    ///
+    /// `deal` redeals every hand, the seat's own too: copies of a game no
+    /// one has looked at yet, for choices made before the first hand is
+    /// seen (a board's side). It takes only tables at the very start.
+    #[pyo3(signature = (tables, seats, world_seeds, oracle=false, future=false, deal=false))]
     fn branch(
         &self,
         tables: Vec<usize>,
@@ -395,7 +399,13 @@ impl PyVecEnv {
         world_seeds: Vec<u64>,
         oracle: bool,
         future: bool,
+        deal: bool,
     ) -> PyResult<PyVecEnv> {
+        if deal && oracle {
+            return Err(PyValueError::new_err(
+                "deal redeals every hand, which oracle keeps as it is",
+            ));
+        }
         if future && !oracle {
             return Err(PyValueError::new_err(
                 "future needs oracle: a known future with resampled hands is not a real game",
@@ -425,7 +435,14 @@ impl PyVecEnv {
             }
             let mut world = self.envs[table].clone();
             // With `future` the clone already is the real game, later deals included.
-            if !oracle {
+            if deal {
+                if !at_start(&world) {
+                    return Err(PyValueError::new_err(format!(
+                        "deal takes only games at the very start; table {table} has begun"
+                    )));
+                }
+                agents::deal_afresh(&mut world, world_seed);
+            } else if !oracle {
                 agents::determinize(&mut world, seat, world_seed);
             } else if !future {
                 world.rng = RngState::from_seed(world_seed);
@@ -473,6 +490,29 @@ impl PyVecEnv {
         for table in tables {
             self.retired[table] = true;
         }
+        self.observed = false;
+        Ok(())
+    }
+
+    /// Replace table `table`'s game with `state` (a snapshot, e.g. from
+    /// `py7wonders.track`), to act in it or search from it. The game must
+    /// seat this env's player count.
+    fn load(&mut self, table: usize, state: &crate::PyGameState) -> PyResult<()> {
+        if table >= self.envs.len() {
+            return Err(PyValueError::new_err(format!(
+                "no table {table} in {} tables",
+                self.envs.len()
+            )));
+        }
+        let players = state.0.num_players();
+        if players != self.config.players as usize {
+            return Err(PyValueError::new_err(format!(
+                "the game seats {players}, this env {}",
+                self.config.players
+            )));
+        }
+        self.envs[table] = state.0.clone();
+        self.retired[table] = false;
         self.observed = false;
         Ok(())
     }
@@ -956,4 +996,16 @@ fn i32_bytes<'py>(py: Python<'py>, values: &[i32]) -> Bound<'py, PyBytes> {
     let bytes =
         unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
     PyBytes::new(py, bytes)
+}
+
+/// Before anyone has played a card: Age I's first turn, nothing built,
+/// staged or discarded.
+fn at_start(world: &GameState) -> bool {
+    world.age == engine::types::Age::I
+        && world.turn == 1
+        && world.discarded.is_empty()
+        && world
+            .players
+            .iter()
+            .all(|player| player.built_names.is_empty())
 }
