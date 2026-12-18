@@ -1860,3 +1860,26 @@ share people played:
 - So hypothesis 2's denial is not visible per move. What remains: the
   states the user's agent creates (heavy science) are rare at real
   tables, where the model has little data.
+
+## 2026-12-18: Opponents that plan (full piKL, f7, queued)
+
+The cheap piKL field (people logits plus 0.05 x a strong network's) only
+reshapes the policy; it never looks ahead. If real players beat the arena's
+people because they plan, a field that plans should bring the arena's
+prediction for y5 down toward the user's real 4p results (39% wins, 57.1
+points, opponents 50.8).
+
+`pikl@LAMBDA:SPEC` (search_arena, cf53ead): each opponent takes the people
+model's top 4 moves, plays each out in 64 worlds with the people network
+greedy, and draws a move with probability proportional to
+exp(logit / T + value / LAMBDA). f7-pikl-plan-l003 and -l01 are f4 (y5,
+4 x 256, z = 1, people-a@0.3 rollouts, 320 tables at 4p) with that field at
+LAMBDA 0.03 and 0.1 (rank-score differences between top moves are mostly
+0.02-0.1). Compare each with f4 and with the real results.
+
+## 2026-12-18: Initialise from people (Phase 1b, p2, queued)
+
+Is human play a better PPO start than the tuned-bot clone? p2-init-people
+starts from pf4-a-scratch128 (people only, half A, never saw y5's weights),
+p2-init-tuned from bref1-imitate. Both run B-ref's PPO settings for 25
+minutes. Judged by quick strength and against the half-B people field.
