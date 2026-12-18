@@ -104,11 +104,16 @@ PLAYERS_MIN, PLAYERS_MAX = 3, 7
 # points (ten points weigh as much as losing a place in 1 world of 300 at 4p).
 POINTS_TIEBREAK = 1e-4
 WORLDS_DEFAULT = 256  # the tested play-time budget; see MODEL_DEFAULT
-# Each board's share of people who pick its Night side on BGA (read off
-# newWonders, 8,985 seats of recorded tables, 2026-12): 81% overall. The
-# side comparison deals the other seats' sides from it, since everyone
-# picks at once and no one sees the others' choice.
-NIGHT_SHARE = {"Alexandria": 0.80, "Babylon": 0.80, "Ephesos": 0.91, "Gizah": 0.86, "Halikarnassos": 0.85, "Olympia": 0.74, "Rhodos": 0.70}
+# How often people pick a board's Night side on BGA in the base game, fitted
+# on base-v2's train split (41,391 seats, 67% Night): a share per board and
+# one per player count, added as log-odds (``night_share``). On val it beats
+# the old 81% constants, read off newWonders tables, by 0.07 nats a seat.
+# Rating would help as much again but the app does not know it. The side
+# comparison deals the other seats' sides from it, since everyone picks at
+# once and no one sees the others' choice.
+NIGHT_SHARE_MEAN = 0.674
+NIGHT_SHARE_BOARD = {"Alexandria": 0.624, "Babylon": 0.716, "Ephesos": 0.718, "Gizah": 0.690, "Halikarnassos": 0.671, "Olympia": 0.604, "Rhodos": 0.691}
+NIGHT_SHARE_PLAYERS = {3: 0.674, 4: 0.632, 5: 0.763, 6: 0.719, 7: 0.771}
 SIDES = ("day", "night")
 # Worlds per side: a side is picked once a game, and 2048 worlds take 2 s at
 # four seats, 4 s at seven; there a gap of 0.01 in rank score (0 to 1) is
@@ -576,7 +581,7 @@ class Advisor:
 
         Both sides play the same worlds from the very start: every hand,
         the viewer's too, dealt afresh (the side is picked before the first
-        hand is seen), and the other seats' sides drawn by ``NIGHT_SHARE``
+        hand is seen), and the other seats' sides drawn by ``night_share``
         whatever the log says, as no one knows them yet. The viewer plays
         the network greedy, the other seats the rollout opponents. A side's
         ``z`` is its paired z-score of the score against Day's."""
@@ -603,7 +608,7 @@ class Advisor:
     def sides_worlds(self, model, opponents: Persona, game: dict, names: list[str], wonder_id: dict, worlds: int):
         """The side comparison's progress events (see ``sides``)."""
         viewer, players = game["viewer"], len(names)
-        night_share = np.array([NIGHT_SHARE[name] for name in names])
+        night_share = np.array([night_share(name, players) for name in names])
         chunk = max(1, min(worlds, CHUNK_TABLES // len(SIDES)))
         totals = np.zeros((3, len(SIDES)))  # wins, points, rank score per side
         scores = np.zeros((2, len(SIDES)))  # score, summed and squared
@@ -712,6 +717,15 @@ def win_shares(rank: np.ndarray) -> np.ndarray:
     rank scores): the best rank score wins its table, a tie splits it."""
     best = rank == rank.max(1, keepdims=True)
     return (best / best.sum(1, keepdims=True)).mean(0)
+
+
+def night_share(board: str, players: int) -> float:
+    """The chance a person at a ``players``-seat table picks ``board``'s
+    Night side: the board's and the player count's shares added as
+    log-odds around the overall share (see ``NIGHT_SHARE_MEAN``)."""
+    logit = lambda share: np.log(share / (1 - share))  # noqa: E731
+    odds = logit(NIGHT_SHARE_BOARD[board]) + logit(NIGHT_SHARE_PLAYERS[players]) - logit(NIGHT_SHARE_MEAN)
+    return float(1 / (1 + np.exp(-odds)))
 
 
 MODELS_LOADED_MAX = 3  # a few MB each: the advisor, the rollout opponents and one more stay instant

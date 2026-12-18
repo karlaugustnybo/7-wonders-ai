@@ -187,7 +187,7 @@ games are about 750k decisions, 15 times the v4 shards people-a4/b4 were fitted 
   converter commit. A converter fix makes a new version, never a silent
   change.
 - Nothing reads test tables except the final evaluation of a phase. This
-  covers training, tuning, temperatures, constants (`NIGHT_SHARE`, the T = 0.3
+  covers training, tuning, temperatures, constants (`night_share`, the T = 0.3
   field), converter debugging, EDA and plots.
 - The guard is in code. The shared loader takes `split=` and refuses `test`
   unless it is called with `--final-test`. Test shards are never built ahead
@@ -198,7 +198,8 @@ games are about 750k decisions, 15 times the v4 shards people-a4/b4 were fitted 
   with the old reference models scored in the same run.
 - **Already contaminated.** Every BGA-fitted artefact made before the freeze
   saw tables that now fall in test:
-  - people-a/b v1–v4, the boosted trees and `NIGHT_SHARE`;
+  - people-a/b v1–v4, the boosted trees and the old `NIGHT_SHARE`
+    constants (replaced by `night_share`, fitted on train);
   - the BGA style weights and the persona archive's BGA matching.
   These can still be used, but not scored on test. y5 is clean.
 - **Players recur across tables.** A regular can have games in both train
@@ -384,8 +385,10 @@ Questions, in order:
     players is what real tables are.
   - Judge it on fidelity and on whether the search's win chances become
     calibrated (problem 5), not on log-loss alone.
-- **Side choice.** Model Day/Night from the board, the rating and the player
-  count, in place of the 81% constant.
+- **Side choice.** Done for the app: board + player count, fitted on
+  train, in place of the 81% constants (val log-loss 0.610 against 0.683;
+  rating would reach 0.599 but the app lacks it). See "Side choice on BGA"
+  in `EXPERIMENTS.md`. Base-game Night share is 67%.
 - **Trees.** Retune on train with grouped CV. Keep the trees + network mix
   only if it moves fidelity or use, not just log-loss.
 

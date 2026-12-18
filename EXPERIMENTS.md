@@ -1548,3 +1548,28 @@ each band of base-v2 train:
   so a single-strength field is not obviously too soft for the user's
   tables on score alone. Whether it is too uniform (a mix of strong and
   weak seats, as real tables have) is what f4 and a mixed-beta field test.
+
+## 2026-12-18: Side choice on BGA (local, base-v2)
+
+Who picks Night, on base-v2's train split (41,391 seats; 67.4% Night),
+scored on val (4,169 seats; 68.2% Night):
+
+- By player count: 3p 67%, 4p 63%, 5p 76%, 6p 72%, 7p 77%.
+- By rating band (<1400, 1400s, 1500s, 1600s, 1700+): 50%, 61%, 70%,
+  76%, 77%. Stronger players pick Night more.
+- By board: Alexandria 62%, Babylon 72%, Ephesos 72%, Gizah 69%,
+  Halikarnassos 67%, Olympia 60%, Rhodos 69%.
+
+| model (shares fitted on train) | val log-loss | mean p |
+|---|---|---|
+| the app's `NIGHT_SHARE` (newWonders, 81%) | 0.6827 | 0.808 |
+| overall share | 0.6256 | 0.674 |
+| board | 0.6204 | 0.674 |
+| board + player count (log-odds) | 0.6103 | 0.676 |
+| board + player count + rating | 0.5985 | 0.679 |
+
+- The app's old constants were read off newWonders tables and overstate
+  base-game Night picks by 14 points. They did worse than a single share.
+- The app now draws the other seats' sides from board + player count
+  (`tracker_api.night_share`). It does not know ratings, which would gain
+  as much again.

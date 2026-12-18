@@ -245,8 +245,8 @@ from the pile BGA's state 36 lists all of it: the app passes it as the game's
 While a followed table's seats pick their sides, the app advises Day or
 Night (`/api/sides`): both sides played out in the same 2048 worlds dealt
 afresh (`VecEnv.branch(deal=True)`; BGA deals the first hand after the pick),
-the other seats' sides drawn from how often people pick Night on BGA
-(`NIGHT_SHARE`, 81% overall).
+the other seats' sides drawn from how often people pick Night on BGA's
+base game, by board and player count (`night_share`, 67% overall).
 
 The user's own BGA games stay out of every dataset built from BGA: their
 moves there follow the app's advice. Following a table records the user's
