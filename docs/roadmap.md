@@ -92,6 +92,15 @@ Hypotheses, with the check that decides each one:
      advised move's predicted win is 0.13 ± 0.04 above the real result,
      from age 1 on; 0.3-0.6 predicted wins 22% real. Still to do on
      validation tables.
+   - *Second result (2026-12-18, f1-f6 and greedy controls):* the search
+     adds 20-25 points of win in every arena field, strong or human-like,
+     and none of it shows on real tables. y5 without search against the
+     piKL field matches the user's real points (57.5 / 57.1), opponents'
+     points (51.0 / 50.8), science (15.8 / 14.4) and wins (46% / 39%).
+     A field that plays like people among themselves (fidelity) does not
+     stop the search: it wins 69% against piKL. What is left to measure
+     is whether the search's choices gain anything on real tables: c1/c2
+     (real-regret on val).
 
 **Success measure.** Build an arena field whose predicted win rate and
 points for the app's agent match the user's real results, within noise.
