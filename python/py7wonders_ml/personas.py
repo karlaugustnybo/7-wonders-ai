@@ -1,12 +1,18 @@
 """Personas: opponents that play like a network with habits of their own.
 
 A persona is a network, a softmax temperature, a style (when the network
-reads one, see ``action_net.add_style_input``) and biases on the kind of
-move it makes. It plays
+reads one, see ``action_net.add_style_input``), biases on the kind of
+move it makes, and optionally an anchor: a second, stronger network whose
+logits are added at a weight. It plays
 
-    logits = (network logits + bias . descriptors(move)) / temperature
+    logits = (network logits + bias . descriptors(move)
+              + anchor_weight * anchor logits) / temperature
 
-sampled, or the argmax at temperature 0. The descriptors (``DESCRIPTORS``)
+sampled, or the argmax at temperature 0. The anchor makes a people model
+play like people without their worst slips (piKL, as in Cicero): the
+people model at T = 1 has people's mix of moves but plays weaker than
+people, and a small weight on a strong network restores the score while
+keeping the mix (EXPERIMENTS.md, 2026-12-18). The descriptors (``DESCRIPTORS``)
 are read off the schema v3 action features: building a wonder stage,
 discarding, building each colour, paying neighbours, and the coins a move
 gains. A bias of ``HOARD_BONUS`` on one colour is a denial bot that builds
@@ -60,9 +66,25 @@ HF_REPO = "Hourglass4566/7-wonders-checkpoints"  # AGENTS.md: where molab mirror
 class Persona:
     """A network opponent with a temperature, a style and move biases."""
 
-    def __init__(self, model, temperature: float = 0.0, bias: np.ndarray | None = None, style: np.ndarray | None = None):
+    def __init__(
+        self,
+        model,
+        temperature: float = 0.0,
+        bias: np.ndarray | None = None,
+        style: np.ndarray | None = None,
+        anchor=None,
+        anchor_weight: float = 0.0,
+    ):
         assert temperature >= 0, "a temperature is not negative"
+        assert (anchor is None) == (anchor_weight == 0), "an anchor comes with a nonzero weight"
+        if anchor is not None:
+            assert anchor_weight > 0, "an anchor's weight is positive"
+            assert action_net.plays_canonical(anchor) == action_net.plays_canonical(model), "the anchor must score the same payments"
+            assert action_net.uses_pass_gain(anchor) == action_net.uses_pass_gain(model), "the anchor must read the same actions"
+            assert not anchor.config.get("style"), "an anchor reads no style"
         self.model = model
+        self.anchor = anchor
+        self.anchor_weight = float(anchor_weight)
         self.temperature = float(temperature)
         self.bias = np.zeros(len(DESCRIPTORS)) if bias is None else np.asarray(bias, np.float64)
         assert self.bias.shape == (len(DESCRIPTORS),), "one bias per descriptor"
@@ -73,15 +95,19 @@ class Persona:
 
     def plain(self) -> bool:
         """Whether this persona plays exactly as its greedy network."""
-        return self.temperature == 0 and not self.bias.any() and (self.style is None or not self.style.any())
+        return self.temperature == 0 and not self.bias.any() and (self.style is None or not self.style.any()) and self.anchor is None
+
+    def networks(self) -> list:
+        """Every network this persona plays with: its own, then its anchor."""
+        return [self.model] if self.anchor is None else [self.model, self.anchor]
 
     def logits(self, rows: Rows) -> np.ndarray:
         """Pre-temperature logits [M] for ``rows``' moves."""
-        if self.style is not None:
-            rows = styled(rows, self.style)
-        logits = root_heads(self.model, rows)[0]
+        logits = root_heads(self.model, rows if self.style is None else styled(rows, self.style))[0]
         if self.bias.any():
             logits = logits + descriptors(rows.action_features.float().numpy()) @ self.bias
+        if self.anchor is not None:
+            logits = logits + self.anchor_weight * root_heads(self.anchor, rows)[0]
         return logits
 
     def act(self, rows: Rows, rng: np.random.Generator) -> np.ndarray:
@@ -150,6 +176,7 @@ def from_spec(spec: dict, model) -> Persona:
 
 def to_spec(persona: Persona, model_path: str, note: str = "") -> dict:
     """``persona`` as JSON fields, dropping zero biases and style weights."""
+    assert persona.anchor is None, "a persona JSON has no anchor field"
     spec: dict = {"model": model_path, "temperature": round(persona.temperature, 4)}
     if persona.style is not None:
         spec["style"] = {t: round(float(w), 4) for t, w in zip(action_net.STYLE_TERMS, persona.style) if w}

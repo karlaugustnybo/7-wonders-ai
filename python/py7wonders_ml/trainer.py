@@ -2330,7 +2330,7 @@ def rollout_values(
             break
         cut = 0 < args.rollout_depth <= t
         if temperature > 0 or personas is not None:
-            networks = [model] if personas is None else [model, *(p.model for p in personas)]
+            networks = [model] if personas is None else [model, *(network for p in personas for network in p.networks())]
             slots = max(acting_hand_slots(network) for network in networks)
             rows, seat_index = observe_rows(branch, None, half=False, hand_slots=slots)
             choices = np.full(tables * players, -1, np.int32)
