@@ -1346,8 +1346,11 @@ The worker log and hub commits are in UTC.
 
 bref1-ppo-a finished at 23:49 CET (22,000 iterations): best quick strength
 54.0 against the champion, within y5's noisy 53-56 on the same arena.
-bref1-ppo-b continues from it (started 23:50 CET); judge B-ref against y5
-with the standard suite and `compare` after bref1-forks.
+Its quick strength by eval (every 2,000 iterations): 42.6, 44.7, 45.7,
+52.9, 52.0, 50.9, 48.5, 52.1, 53.6, 52.5, 54.0, a plateau from 8,000 on.
+So bref1-ppo-b (the same for 22,000 more) was stopped after 25 minutes and
+bref1-forks-a starts from ppo-a's best instead; judge B-ref against y5 with
+the standard suite and `compare` after it.
 
 **People-model learning curve** (pf2-curve-NNN): y5 fine-tuned on half A
 of base-v2 train, limited to the first N games, 30 epochs, judged on val.

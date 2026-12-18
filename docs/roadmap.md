@@ -513,11 +513,14 @@ default 3 and 7: training on all counts 3–7 lost 7.1 in wave 3.
 |---|---|---|---|---|
 | 1 | `bref1-imitate`: imitate the tuned bot (DAgger) | — | `imitate` defaults | 100 |
 | 2 | `bref1-ppo-a`: PPO, 75% of tables one learner among tuned bots | stage 1 | `--self-play-share 0.25 --eval-every 2000` | 22,000 |
-| 3 | `bref1-ppo-b`: the same, continued | stage 2 best | same | 22,000 |
-| 4 | `bref1-forks`: self-play with sibling-baseline forks | stage 3 best | `--self-play-share 1.0 --fork-groups 128 --fork-size 16 --threads 1 --eval-every 500` | 2,300 |
+| 3 | `bref1-forks-a`: self-play with sibling-baseline forks | stage 2 best | `--self-play-share 1.0 --fork-groups 128 --fork-size 16 --threads 1 --eval-every 500` | 2,300 |
 
-Stages 2 and 3 are one run, split only by molab's 12-hour session cap.
-Each continues from the previous stage's `best.pt`, as y5's stages did.
+Each stage continues from the previous stage's `best.pt`, as y5's stages
+did. A second 22,000-iteration PPO stage (bref1-ppo-b) was planned to match
+y5's compute and dropped on 2026-12-19: bref1-ppo-a's quick strength rose
+from 42.6 to 52.9 by iteration 8,000 and then stayed within 48.5-54.0, so
+the forks, the stage that gave y5 its significant gain, start from it.
+If B-ref falls short of y5, the missing PPO compute is the first suspect.
 
 What the simplification drops, each recorded in B-ref's model card
 (the one addition is random sides):
