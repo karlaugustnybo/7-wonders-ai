@@ -74,6 +74,9 @@ Hypotheses, with the check that decides each one:
    - The app's search settings may differ from the arena's (top 8 at 4p+).
    - *Check:* replay the user's games through `Advisor` and compare with
      the arena's agent on the same positions.
+   - *Result (2026-12-18): ruled out.* 47 of 48 tracker games end on
+     BGA's exact final scores, and the app's search is the arena's
+     procedure with the same defaults (4 moves x 256 worlds, z = 1).
 
 5. **The search is overconfident.** It often shows 100% or 0% for a
    move, which real games don't bear out. The search's rank estimate is

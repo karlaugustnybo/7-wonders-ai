@@ -1516,3 +1516,35 @@ Fidelity at 4p, 400 tables, as above:
   counts the anchor, so it cannot share weights with the searcher or its
   rollout personas. Queued f4-ppl4-pikl: the app's agent against this
   field at 4p, to compare with the real 39% / 57.1 / 51.
+
+## 2026-12-18: Hypotheses 3 (rating band) and 4 (app information and settings), local
+
+**Hypothesis 4, ruled out.**
+- 47 of the 48 finished tracker games end on exactly BGA's final scores
+  for every seat (the converter rebuilds BGA's own tables, which must
+  replay to BGA's scores). The last is off by 6 points summed over the
+  seats. So the app tracked the real tables.
+- The app's search (`tracker_api.search_worlds`) and the arena's
+  (`trainer.search`) are the same procedure:
+  - the policy's top 4 moves over 256 shared worlds;
+  - y5 greedy for the viewer and people-a@0.3 for the others;
+  - the top move kept unless another beats it at paired z > 1.
+
+  The app breaks exact ties by 1e-4 x points. Its defaults match the
+  arena's flags (Settings.tsx: 256 worlds, 4 moves), with no top 8 at 4p+.
+
+**Hypothesis 3, first check: real tables differ by rating band.** The
+piKL field (pf2-b-e120@1 ^0.05 big-ppo-shaping-2), 4p, 400 tables, against
+each band of base-v2 train:
+
+| real band | seats | real points | field points | mean W1/sd | points W1/sd |
+|---|---|---|---|---|---|
+| 1400-1500 | 8,476 | 49.0 | 51.3 | 0.135 | 0.176 |
+| 1500-1600 | 8,340 | 52.4 | 51.3 | **0.081** | **0.097** |
+| 1600-1700 | 4,886 | 54.3 | 51.3 | 0.115 | 0.178 |
+| all 4p | 23,716 | 51.2 | 51.35 | 0.079 | 0.094 |
+
+- The user's opponents average about 1,580, the band the field fits best,
+  so a single-strength field is not obviously too soft for the user's
+  tables on score alone. Whether it is too uniform (a mix of strong and
+  weak seats, as real tables have) is what f4 and a mixed-beta field test.
