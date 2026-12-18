@@ -1597,3 +1597,30 @@ train's seats at that count:
   move the model under-rates (see the 120-epoch fits).
 - Player-count conditioning has little room: the gap at 3p is the largest
   and is the same science/wonder bias as elsewhere.
+
+## 2026-12-18: Are people models biased against wonder stages? (local, val)
+
+Simulated fields build too few age-I wonder stages at every player count
+(above). Is that a bias in the model's moves, or in the positions the
+simulated games reach? Mean model probability on a kind of move against
+the share people played, at the 75,752 real positions of base-v2 val
+shard 00:
+
+| model | age I wonder | age I discard | age II wonder | age II discard | age III wonder | age III discard |
+|---|---|---|---|---|---|---|
+| people (real) | 0.067 | 0.021 | 0.212 | 0.036 | 0.132 | 0.043 |
+| pf2-b-e120 (T = 1) | 0.069 | 0.021 | 0.214 | 0.032 | 0.134 | 0.042 |
+| pf2-b-e120 ^0.05 big-ppo-shaping-2 | 0.055 | 0.012 | 0.219 | 0.021 | 0.118 | 0.029 |
+| y5-heavy-forks | 0.052 | 0.014 | 0.242 | 0.021 | 0.114 | 0.025 |
+
+- At real positions the people model is calibrated on kinds of move,
+  within 0.004 everywhere. Its age-I stages in simulation (0.34 a seat
+  against 0.41) fall short because simulated games reach positions where
+  stages are rarer, not because it under-rates them. Its independent
+  per-move slips compound into games people do not play.
+- The piKL anchor pulls the kinds toward the strong net's: age-I stages
+  0.055 and discards 0.012, against people's 0.067 and 0.021. This is the
+  part of the move mix that β = 0.05 gives up for the right score.
+- So the fix is not a per-kind correction but coherence across a game
+  (rating or style conditioning, tested by pf3), or an anchor that keeps
+  the mix (an anchor trained on people's kinds of move).
