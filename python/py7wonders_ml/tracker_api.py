@@ -1,0 +1,1117 @@
+"""Local API for the table-tracker app: rebuild a real game from one seat's
+log and advise that seat with a network, optionally searching.
+
+    uv run python -m py7wonders_ml.tracker_api --port 8765
+
+The app keeps the log; every request carries it whole and the server
+replays it from scratch (``py7wonders.track``), so editing history is only
+editing the log. Endpoints (JSON):
+
+    GET  /api/catalog             cards, wonder boards and leaders for the pickers
+    POST /api/state   {game}      the table, or the first step no game fits
+    POST /api/options {game, seat, card}   how a seat could play a card now
+    POST /api/leader_options {game, seat, leader}   how it could play a leader
+    GET  /api/models              checkpoints the app may advise with, and
+                                  the default model and rollout opponents
+    POST /api/advice  {game, model}   the network's probability per move
+    POST /api/search  {game, model, worlds, moves, rollouts}   JSON lines:
+                                  the moves, then running results after each
+                                  chunk of worlds for the network's top
+                                  ``moves``; ``rollouts`` is who plays the
+                                  other seats (``PATH@T`` or ``self@T``)
+    POST /api/sides   {game, model, worlds, rollouts}   JSON lines: the
+                                  viewer's board's Day and Night ids, then
+                                  running results per side, before turn one
+    POST /api/review  {game, model}   how the network rates the other seats'
+                                  plays on the log's last turn
+    POST /api/odds    {game, model, worlds}   JSON lines: the positions, then
+                                  every seat's chance of winning at each
+                                  drafting turn, as the network plays it out
+    POST /api/games   {game}      the saved games, newest first, and which
+                                  one ``game`` is
+    POST /api/games/open   {id}   a saved game's log
+    POST /api/games/delete {id}   forget a saved game
+    POST /api/bga     {link} or {table, gameserver}   a BGA table you play
+                                  at, as a game with your hands, and your
+                                  hand on the turn in progress
+                                  (``bga_table``; read through Ardia)
+
+A game is ``{players: [{name, wonder}], viewer, steps: [...], hand,
+leaders, leaderHand}``; a step is ``{type: "turn", hand, plays: [{seat,
+kind, card, left, right, olympia}], drawn}`` or ``{type: "discard_build",
+seat, card}``. A Leaders game (``leaders: true``) also has ``{type:
+"draft", hand, keep}``, ``{type: "recruit", hand, plays: [{seat, kind,
+leader, left, right}], drawn}`` and ``{type: "leader_power", plays}``;
+``drawn`` lists the leaders the viewer drew (Roma), and ``leaderHand`` the
+viewer's leaders on the leader step now being played. With
+``--web DIR`` (default ``tracker/web/dist`` when built) the server also
+serves the app itself.
+
+Every request that carries a game saves its log to ``data/tracker-games/``,
+one file per game; advice and search also save what they said for the step,
+with the model (``save_game``). The app's games tab lists, reopens and
+deletes them. ``python -m py7wonders_ml.tracker_games``
+prints a saved game with names in place of ids, for analysis.
+
+The server is single-threaded and binds to localhost: one person, one
+table, and a search already uses the process's two cores. A search runs in
+chunks, so a request that comes while one streams waits at most a chunk
+once the app has closed the stream.
+"""
+
+from __future__ import annotations
+
+from .resources import apply_limits
+
+apply_limits()
+
+import argparse  # noqa: E402
+import datetime  # noqa: E402
+import hashlib  # noqa: E402
+import itertools  # noqa: E402
+import json  # noqa: E402
+import mimetypes  # noqa: E402
+import re  # noqa: E402
+import sys  # noqa: E402
+from http import HTTPStatus  # noqa: E402
+from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+
+import py7wonders  # noqa: E402
+
+from . import action_net, bga_table, trainer  # noqa: E402
+from .personas import Persona  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+# The play-time defaults are the best setting measured against a human-like
+# field (people-b sampled at T=0.3, which scores like real BGA players; see
+# EXPERIMENTS.md, "Human-model rollouts settle ahead"): y5 searching its top 4
+# moves x 256 worlds, gated at z = 1, with the other seats in the rollouts
+# played by people-a sampled at T=0.3 (q15: 92.5 / 86.9% wins / 61.4 points
+# at 3p, +3.6 over y5's own rollouts at T=5; 4p +0.7, within noise).
+MODEL_DEFAULT = REPO / "checkpoints_hub" / "y5-heavy-forks" / "best.pt"
+ROLLOUTS_DEFAULT = "checkpoints_hub/people-a/best.pt@0.3"
+SELF = "self"  # in a rollouts spec: the advising network itself
+TEMPERATURE_MAX = 100.0  # beyond it a softmax is uniform; above it the request is broken
+GAMES_DIR = REPO / "data" / "tracker-games"  # every logged game; private (friends' names), gitignored
+BODY_BYTES_MAX = 1 << 20  # a whole game log is a few kilobytes
+PLAYERS_MIN, PLAYERS_MAX = 3, 7
+# A point is worth this much rank score in the search: enough to split moves
+# that all win (or all lose) every world, too little to trade a place for
+# points (ten points weigh as much as losing a place in 1 world of 300 at 4p).
+POINTS_TIEBREAK = 1e-4
+WORLDS_DEFAULT = 256  # the tested play-time budget; see MODEL_DEFAULT
+# Each board's share of people who pick its Night side on BGA (read off
+# newWonders, 8,985 seats of recorded tables, 2026-12): 81% overall. The
+# side comparison deals the other seats' sides from it, since everyone
+# picks at once and no one sees the others' choice.
+NIGHT_SHARE = {"Alexandria": 0.80, "Babylon": 0.80, "Ephesos": 0.91, "Gizah": 0.86, "Halikarnassos": 0.85, "Olympia": 0.74, "Rhodos": 0.70}
+SIDES = ("day", "night")
+# Worlds per side: a side is picked once a game, and 2048 worlds take 2 s at
+# four seats, 4 s at seven; there a gap of 0.01 in rank score (0 to 1) is
+# about z = 1.
+SIDES_WORLDS_DEFAULT = 2048
+WORLDS_MAX = 1 << 20  # chunks keep memory flat; this only bounds a runaway request
+MOVES_MAX = 1000  # more than any hand has; above it the request is broken, not big
+SEAT_PATTERN = re.compile(r"\bseat (\d+)")
+GAME_ID_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{10}")  # a saved game's file stem
+GAMES_LIST_MAX = 500  # each listed game is replayed; years of evenings fit
+# Only the running server saves (``main`` turns it on). A script or test that
+# imports this module and calls the advisor on a cut-down log would otherwise
+# overwrite the real game with that prefix.
+saving = False
+
+
+class BadGame(ValueError):
+    """A request no game fits: ``step`` is the log index it failed at."""
+
+    def __init__(self, step: int | None, message: str):
+        super().__init__(message)
+        self.step = step
+        self.message = message
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises (an action-scoring checkpoint)")
+    ap.add_argument("--rollouts", default=ROLLOUTS_DEFAULT, help=f"who plays the other seats in the search's rollouts: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network")
+    ap.add_argument("--web", default=str(REPO / "tracker" / "web" / "dist"), help="built app to serve, if present")
+    args = ap.parse_args(argv)
+    global saving
+    saving = True
+    model = Path(args.model).resolve()
+    assert model.is_file(), f"{model} is missing; fetch it from the hub (AGENTS.md) or pass --model"
+    Handler.advisor = Advisor(str(model.relative_to(REPO)) if model.is_relative_to(REPO) else str(model), args.rollouts)
+    rollout_path = args.rollouts.rpartition("@")[0]
+    assert rollout_path == SELF or (REPO / rollout_path).is_file(), f"{rollout_path} is missing; fetch it from the hub (AGENTS.md) or pass --rollouts"
+    web = Path(args.web)
+    Handler.web = web if (web / "index.html").is_file() else None
+    server = HTTPServer((args.host, args.port), Handler)
+    serving = f", app from {Handler.web}" if Handler.web else " (API only; run the app with bun)"
+    print(f"tracker API on http://{args.host}:{args.port}{serving}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+# ---- Requests ----------------------------------------------------------------
+
+
+def catalog() -> dict:
+    cards, wonders = py7wonders.catalog()
+    leaders, leader_wonders = py7wonders.leader_catalog()
+    return {
+        "cards": [
+            {"id": i, "name": n, "age": a, "colour": c, "effects": [{"kind": k, "n": m, "names": ns} for k, m, ns in e]}
+            for i, n, a, c, e in cards
+        ],
+        "wonders": [{"id": i, "name": n, "side": s} for i, n, s in wonders],
+        "leaders": [
+            {"id": i, "name": n, "cost": c, "effects": [{"kind": k, "n": m, "names": ns} for k, m, ns in e]}
+            for i, n, c, e in leaders
+        ],
+        "leaderWonders": [{"id": i, "name": n, "side": s} for i, n, s in leader_wonders],
+    }
+
+
+def table_state(body: dict) -> dict:
+    """The table after the log, or the first failing step with the table
+    just before it, so the app can still show where the game stood."""
+    game = body.get("game")
+    try:
+        state = track(game)
+    except BadGame as error:
+        reply: dict = {"error": {"step": error.step, "message": error.message}}
+        if error.step is not None:
+            try:
+                before = {**game, "steps": game["steps"][: error.step], "hand": None, "leaderHand": None}
+                reply["view"] = view(track(before), game)
+            except BadGame:
+                pass  # the prefix fails too, e.g. a bad player list: no table to show
+        return reply
+    return {"view": view(state, game)}
+
+
+def play_options(body: dict) -> dict:
+    game = body.get("game")
+    state = track(game)
+    seat = checked_int(body.get("seat"), "seat", 0, len(game["players"]) - 1)
+    card = body.get("card")
+    card = None if card is None else checked_int(card, "card", 0, 10_000)
+    try:
+        options = py7wonders.play_options(state, seat, card)
+    except ValueError as error:
+        raise BadGame(None, str(error)) from None
+    return {"options": [{"kind": k, "left": left, "right": right, "free": f} for k, left, right, f in options]}
+
+
+def leader_options(body: dict) -> dict:
+    game = body.get("game")
+    state = track(game)
+    seat = checked_int(body.get("seat"), "seat", 0, len(game["players"]) - 1)
+    leader = body.get("leader")
+    leader = None if leader is None else checked_int(leader, "leader", 0, 10_000)
+    try:
+        options = py7wonders.leader_play_options(state, seat, leader)
+    except ValueError as error:
+        raise BadGame(None, str(error)) from None
+    return {"options": [{"kind": k, "left": left, "right": right} for k, left, right in options]}
+
+
+def track(game, before: int | None = None) -> py7wonders.GameState:
+    """Replay ``game`` with the engine; ``BadGame`` names the step no game
+    fits. With ``before``, the table just before that step, its hidden
+    cards guessed from the whole log; the game then carries no hand."""
+    if not isinstance(game, dict):
+        raise BadGame(None, "the request carries no game")
+    players = game.get("players")
+    if not isinstance(players, list) or not PLAYERS_MIN <= len(players) <= PLAYERS_MAX:
+        raise BadGame(None, f"a table seats {PLAYERS_MIN} to {PLAYERS_MAX} players")
+    names = [str(p.get("name") or f"Seat {i + 1}") if isinstance(p, dict) else f"Seat {i + 1}" for i, p in enumerate(players)]
+    wonders = [p.get("wonder") if isinstance(p, dict) else None for p in players]
+    if not all(isinstance(w, int) and 0 <= w < 256 for w in wonders):
+        raise BadGame(None, "every player needs a wonder board")
+    viewer = checked_int(game.get("viewer"), "viewer", 0, len(players) - 1)
+    raw_steps = game.get("steps")
+    if not isinstance(raw_steps, list):
+        raise BadGame(None, "steps must be a list")
+    steps = [step_tuple(step, index) for index, step in enumerate(raw_steps)]
+    hand = game.get("hand")
+    leaders = game.get("leaders", False)
+    if not isinstance(leaders, bool):
+        raise BadGame(None, "leaders must be true or false")
+    leader_hand = game.get("leaderHand")
+    # The pile BGA shows while the viewer builds from it; it belongs to the log's end only.
+    pile = game.get("pile") if before is None else None
+    try:
+        return py7wonders.track(
+            wonders,
+            viewer,
+            steps,
+            card_list(hand, len(steps)) if hand is not None else None,
+            leaders=leaders,
+            leader_hand=leader_list(leader_hand, len(steps)) if leader_hand is not None else None,
+            before=before,
+            pile=card_list(pile, len(steps)) if pile is not None else None,
+        )
+    except ValueError as error:
+        if len(error.args) == 2 and isinstance(error.args[0], int):
+            step, message = error.args
+            raise BadGame(step, named(message, names)) from None
+        raise BadGame(None, named(str(error), names)) from None
+
+
+def step_tuple(step, index: int) -> tuple:
+    """A JSON step as the tuple ``py7wonders.track`` takes."""
+    if not isinstance(step, dict):
+        raise BadGame(index, "a step must be an object")
+    kind = step.get("type")
+    if kind == "turn":
+        plays = step.get("plays")
+        if not isinstance(plays, list):
+            raise BadGame(index, "a turn lists its plays")
+        hand = step.get("hand")
+        return (
+            "turn",
+            None if hand is None else card_list(hand, index),
+            [play_tuple(play, index) for play in plays],
+            leader_list(step.get("drawn", []), index),
+        )
+    if kind == "draft":
+        return (
+            "draft",
+            leader_list(step.get("hand"), index),
+            checked_int(step.get("keep"), "kept leader", 0, 10_000, index),
+        )
+    if kind == "recruit":
+        return (
+            "recruit",
+            leader_list(step.get("hand"), index),
+            leader_plays(step.get("plays"), index),
+            leader_list(step.get("drawn", []), index),
+        )
+    if kind == "leader_power":
+        return ("leader_power", leader_plays(step.get("plays"), index))
+    if kind == "discard_build":
+        return (
+            "discard_build",
+            checked_int(step.get("seat"), "seat", 0, PLAYERS_MAX - 1, index),
+            checked_int(step.get("card"), "card", 0, 10_000, index),
+        )
+    raise BadGame(index, f"unknown step type {kind!r}")
+
+
+def play_tuple(play, index: int) -> tuple:
+    if not isinstance(play, dict):
+        raise BadGame(index, "a play must be an object")
+    card = play.get("card")
+    return (
+        checked_int(play.get("seat"), "seat", 0, PLAYERS_MAX - 1, index),
+        str(play.get("kind")),
+        None if card is None else checked_int(card, "card", 0, 10_000, index),
+        checked_int(play.get("left", 0), "coins left", 0, 100, index),
+        checked_int(play.get("right", 0), "coins right", 0, 100, index),
+        bool(play.get("olympia", False)),
+    )
+
+
+def leader_plays(plays, index: int) -> list[tuple]:
+    if not isinstance(plays, list):
+        raise BadGame(index, "a leader step lists its plays")
+    return [leader_play_tuple(play, index) for play in plays]
+
+
+def leader_play_tuple(play, index: int) -> tuple:
+    if not isinstance(play, dict):
+        raise BadGame(index, "a play must be an object")
+    leader = play.get("leader")
+    return (
+        checked_int(play.get("seat"), "seat", 0, PLAYERS_MAX - 1, index),
+        str(play.get("kind")),
+        None if leader is None else checked_int(leader, "leader", 0, 10_000, index),
+        checked_int(play.get("left", 0), "coins left", 0, 100, index),
+        checked_int(play.get("right", 0), "coins right", 0, 100, index),
+    )
+
+
+def leader_list(leaders, index: int) -> list[int]:
+    if not isinstance(leaders, list):
+        raise BadGame(index, "leaders come as a list")
+    return [checked_int(leader, "leader", 0, 10_000, index) for leader in leaders]
+
+
+def card_list(cards, index: int) -> list[int]:
+    if not isinstance(cards, list):
+        raise BadGame(index, "a hand is a list of cards")
+    return [checked_int(card, "card", 0, 10_000, index) for card in cards]
+
+
+def checked_int(value, what: str, low: int, high: int, step: int | None = None) -> int:
+    # bool is an int in Python; a JSON true is not a seat.
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise BadGame(step, f"{what} must be a whole number from {low} to {high}")
+    return value
+
+
+def named(message: str, names: list[str]) -> str:
+    """The engine's "seat N" as the player's name."""
+
+    def name(match: re.Match) -> str:
+        seat = int(match.group(1))
+        return names[seat] if seat < len(names) else match.group(0)
+
+    return SEAT_PATTERN.sub(name, message)
+
+
+def view(state, game: dict) -> dict:
+    return py7wonders.table_view(state, game["viewer"])
+
+
+# ---- Advice ------------------------------------------------------------------
+
+
+class Advisor:
+    """The network's view of the viewer's moves, and a search over them.
+
+    The search plays the network's top moves to the end in the same
+    determinized worlds (common random numbers, so deal luck cancels in the
+    comparison): the viewer greedy, the other seats played by the rollout
+    opponents. It runs in chunks of worlds and reports the running per-move
+    win rate, mean points, mean rank score and paired z-score against the
+    network's top move after each, so memory stays flat however many worlds
+    are asked for and the app can show the search as it goes, or stop it.
+    """
+
+    def __init__(self, default: str, rollouts_default: str):
+        self.default = default
+        self.rollouts_default = rollouts_default
+        self.loaded: dict[str, torch.nn.Module] = {}  # models load on first use, so the app starts at once
+
+    def model_path(self, body: dict) -> str:
+        return body.get("model") or self.default
+
+    def network(self, body: dict):
+        return self.load(self.model_path(body))
+
+    def rollout_opponents(self, body: dict, model) -> tuple[str, Persona]:
+        """The spec of who plays the other seats in the rollouts and that
+        persona: a listed network (or ``self``, the advising one) at a
+        softmax temperature, 0 for greedy."""
+        spec = body.get("rollouts") or self.rollouts_default
+        if not isinstance(spec, str):
+            raise BadGame(None, "rollouts must be PATH@TEMPERATURE")
+        path, at, temperature_text = spec.rpartition("@")
+        try:
+            temperature = float(temperature_text)
+        except ValueError:
+            raise BadGame(None, f"rollouts {spec!r} must be PATH@TEMPERATURE") from None
+        if not at or not 0 <= temperature <= TEMPERATURE_MAX:
+            raise BadGame(None, f"rollouts {spec!r} must be PATH@TEMPERATURE, the temperature 0 to {TEMPERATURE_MAX:g}")
+        network = model if path == SELF else self.load(path)
+        if action_net.plays_canonical(network) != action_net.plays_canonical(model):
+            raise BadGame(None, f"{path} and the advising network describe payments differently")
+        if action_net.uses_pass_gain(network) and not action_net.uses_pass_gain(model):
+            raise BadGame(None, f"{path} reads pass gain, which the advising network's tables do not carry")
+        return spec, Persona(network, temperature)
+
+    def load(self, path: str):
+        if path not in (self.default, *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_default)["models"]}:
+            raise BadGame(None, f"unknown model {path}")
+        if path not in self.loaded:
+            try:
+                model = action_net.load(str(REPO / path))
+            except Exception as error:  # a legacy or broken checkpoint: tell the app, keep serving
+                raise BadGame(None, f"{path} does not load as an action-scoring network: {error}") from None
+            while len(self.loaded) >= MODELS_LOADED_MAX:
+                self.loaded.pop(next(iter(self.loaded)))
+            self.loaded[path] = model
+        return self.loaded[path]
+
+    def rollouts_paths(self) -> list[str]:
+        path = self.rollouts_default.rpartition("@")[0]
+        return [] if path == SELF else [path]
+
+    def prepare(self, body: dict):
+        """The model, the rebuilt table in a one-table VecEnv, and the
+        viewer's moves with the network's probabilities and value."""
+        game = body.get("game")
+        state = track(game)
+        if game.get("leaders"):
+            # The network's inputs describe only the base game.
+            raise BadGame(None, "advice does not cover Leaders games yet")
+        viewer = game["viewer"]
+        model = self.network(body)
+        venv, moves = network_moves(model, state, len(game["players"]), [viewer])
+        actions, value = moves[viewer]
+        return model, venv if actions else None, actions, value
+
+    def review(self, body: dict) -> dict:
+        """How the network rates every other seat's play on the log's last
+        drafting turn, replayed from the table just before it.
+
+        The others' hands there are the tracker's consistent guess, so the
+        rating is approximate. Moves are grouped by card and kind (payments
+        merged); a face-down play is rated as the best card it could have
+        been. ``rating`` is the play's probability over the best group's, so
+        1 means the network's own pick."""
+        game = body.get("game")
+        if not isinstance(game, dict):
+            raise BadGame(None, "the request carries no game")
+        game = {**game, "hand": None, "leaderHand": None}
+        track(game)  # the whole log must fit before any part of it is rated
+        if game.get("leaders"):
+            raise BadGame(None, "reviews do not cover Leaders games yet")
+        steps = game["steps"]
+        index = next((i for i in range(len(steps) - 1, -1, -1) if steps[i].get("type") == "turn"), None)
+        if index is None:
+            return {"step": None, "seats": []}
+        viewer = game["viewer"]
+        others = [p for p in steps[index]["plays"] if p["seat"] != viewer]
+        state = track(game, before=index)
+        _, moves = network_moves(self.network(body), state, len(game["players"]), [p["seat"] for p in others])
+        return {"step": index, "seats": [rate_play(play, moves[play["seat"]][0]) for play in others if moves[play["seat"]][0]]}
+
+    def advise(self, body: dict) -> dict:
+        """The network alone: a probability per move and its value."""
+        _, _, actions, value = self.prepare(body)
+        save_game(body, self.decision(body, actions, value))
+        return {"value": value, "actions": actions}
+
+    def decision(self, body: dict, actions: list[dict], value: float | None) -> dict:
+        """What the saved game keeps of the advice for this step."""
+        return {"model": self.model_path(body), "hand": body["game"].get("hand"), "value": value, "actions": actions}
+
+    def search(self, body: dict):
+        """Yield the search's progress: first the moves, then the running
+        per-move results after every chunk of worlds. The caller stops it
+        by closing the generator.
+
+        ``moves`` (null for all) searches only the network's most likely
+        moves; the rest get a null result, so time goes where it matters."""
+        model, venv, actions, value = self.prepare(body)
+        rollouts, opponents = self.rollout_opponents(body, model)
+        worlds = checked_int(body.get("worlds", WORLDS_DEFAULT), "worlds", 1, WORLDS_MAX)
+        moves_max = body.get("moves")
+        if moves_max is not None:
+            moves_max = checked_int(moves_max, "moves", 1, MOVES_MAX)
+        yield {"type": "start", "value": value, "actions": actions, "worlds": worlds, "rollouts": rollouts}
+        if not actions:
+            return
+        last: list[dict] = []  # the latest progress event, kept however the search ends
+        try:
+            yield from self.search_worlds(body, model, opponents, venv, actions, worlds, moves_max, last)
+        finally:
+            # A stopped search is saved too, with the worlds it reached.
+            search = {
+                "worlds": last[0]["worlds"] if last else 0,
+                "asked": worlds,
+                "moves": moves_max,
+                "rollouts": rollouts,
+                "results": last[0]["results"] if last else None,
+            }
+            save_game(body, {**self.decision(body, actions, value), "search": search})
+
+    def search_worlds(self, body: dict, model, opponents: Persona, venv, actions: list[dict], worlds: int, moves_max: int | None, last: list[dict]):
+        """The search's progress events; ``last`` holds the latest one.
+        Moves are compared by ``score``: the rank score plus
+        ``POINTS_TIEBREAK`` per point, so when every move wins (or loses)
+        every world, points still pick one. Each searched move's ``z`` is
+        its paired z-score of that score against the network's top move over
+        the shared worlds (0 for the top move): the search arena keeps the
+        top move unless another beats it at z > 1; ``spread`` is the score's
+        standard error."""
+        viewer = body["game"]["viewer"]
+        count = len(actions)
+        # Stable, so ties keep the network's order.
+        order = np.argsort([-a["probability"] for a in actions], kind="stable")
+        searched = np.sort(order[: moves_max or count])
+        searched_count = len(searched)
+        top = int(np.searchsorted(searched, order[0]))  # the network's top move among the searched
+        chunk = max(1, min(worlds, CHUNK_TABLES // searched_count))
+        totals = np.zeros((3, searched_count))  # wins, points, rank score per searched move
+        scores = np.zeros((2, searched_count))  # score, summed and squared, for the standard error
+        differences = np.zeros((2, searched_count))  # score minus the top move's, summed and squared
+        rng = np.random.default_rng()
+        seed = int(rng.integers(2**40))
+        done = 0
+        while done < worlds:
+            size = min(chunk, worlds - done)
+            forced = np.repeat(searched, size)
+            # World w gets the same seed under every move: common random numbers.
+            seeds = np.tile(np.arange(done, done + size), searched_count) + seed
+            branch = venv.branch([0] * len(forced), [viewer] * len(forced), seeds.tolist())
+            rank, points = rollout(model, opponents, branch, viewer, forced, count, rng)
+            rank, points = rank.reshape(searched_count, size), points.reshape(searched_count, size)
+            totals += [(rank == 1.0).sum(1), points.sum(1), rank.sum(1)]
+            score = rank + POINTS_TIEBREAK * points
+            scores += [score.sum(1), (score**2).sum(1)]
+            difference = score - score[top]
+            differences += [difference.sum(1), (difference**2).sum(1)]
+            done += size
+            mean = totals / done
+            score_mean = scores[0] / done
+            spread = np.sqrt(np.maximum(scores[1] / done - score_mean**2, 0) / done)
+            z = paired_z(differences, done)
+            results: list[dict | None] = [None] * count
+            for i, w, p, r, sc, e, zi in zip(searched, mean[0], mean[1], mean[2], score_mean, spread, z):
+                results[i] = {"win": float(w), "points": float(p), "rank": float(r), "score": float(sc), "spread": float(e), "z": float(zi)}
+            event = {"type": "progress", "worlds": done, "results": results}
+            last[:] = [event]
+            yield event
+
+
+    def sides(self, body: dict):
+        """Yield the viewer's board's two sides compared, as ``search``
+        compares moves: first the sides' wonder ids, then the running
+        per-side results after every chunk of worlds. The caller stops it by
+        closing the generator.
+
+        Both sides play the same worlds from the very start: every hand,
+        the viewer's too, dealt afresh (the side is picked before the first
+        hand is seen), and the other seats' sides drawn by ``NIGHT_SHARE``
+        whatever the log says, as no one knows them yet. The viewer plays
+        the network greedy, the other seats the rollout opponents. A side's
+        ``z`` is its paired z-score of the score against Day's."""
+        game = body.get("game")
+        if not isinstance(game, dict):
+            raise BadGame(None, "the request carries no game")
+        if game.get("leaders"):
+            raise BadGame(None, "side advice does not cover Leaders games yet")
+        if game.get("steps"):
+            raise BadGame(None, "a board's side is picked before the first turn")
+        game = {**game, "steps": [], "hand": None, "leaderHand": None}
+        track(game)  # the seats and boards must make a game
+        model = self.network(body)
+        rollouts, opponents = self.rollout_opponents(body, model)
+        worlds = checked_int(body.get("worlds", SIDES_WORLDS_DEFAULT), "worlds", 1, WORLDS_MAX)
+        _, catalog = py7wonders.catalog()
+        name_of = {index: name for index, name, _ in catalog}
+        wonder_id = {(name, side): index for index, name, side in catalog}
+        viewer = game["viewer"]
+        names = [name_of[player["wonder"]] for player in game["players"]]
+        yield {"type": "start", "board": names[viewer], "sides": [wonder_id[(names[viewer], side)] for side in SIDES], "worlds": worlds, "rollouts": rollouts}
+        yield from self.sides_worlds(model, opponents, game, names, wonder_id, worlds)
+
+    def sides_worlds(self, model, opponents: Persona, game: dict, names: list[str], wonder_id: dict, worlds: int):
+        """The side comparison's progress events (see ``sides``)."""
+        viewer, players = game["viewer"], len(names)
+        night_share = np.array([NIGHT_SHARE[name] for name in names])
+        chunk = max(1, min(worlds, CHUNK_TABLES // len(SIDES)))
+        totals = np.zeros((3, len(SIDES)))  # wins, points, rank score per side
+        scores = np.zeros((2, len(SIDES)))  # score, summed and squared
+        differences = np.zeros((2, len(SIDES)))  # score minus Day's, summed and squared
+        states: dict[tuple, object] = {}  # a start per side pattern; there are at most 2^players
+        rng = np.random.default_rng()
+        seed = int(rng.integers(2**40))
+        done = 0
+        canonical, pass_gain = action_net.plays_canonical(model), action_net.uses_pass_gain(model)
+        while done < worlds:
+            size = min(chunk, worlds - done)
+            night = rng.random((size, players)) < night_share
+            # Rows: every world under Day, then the same worlds under Night.
+            night = np.concatenate([night, night])
+            night[:, viewer] = np.repeat([False, True], size)
+            patterns, table = np.unique(night, axis=0, return_inverse=True)
+            venv = py7wonders.VecEnv(len(patterns), players=players, seed=0, canonical_payments=canonical, pass_gain=pass_gain, threads=trainer.observe_threads())
+            for index, pattern in enumerate(patterns):
+                key = tuple(pattern.tolist())
+                if key not in states:
+                    wonders = [wonder_id[(name, SIDES[at_night])] for name, at_night in zip(names, key)]
+                    states[key] = py7wonders.track(wonders, viewer, [], None)
+                venv.load(index, states[key])
+            # World w gets the same seed under both sides: common random numbers.
+            seeds = np.tile(np.arange(done, done + size), len(SIDES)) + seed
+            branch = venv.branch(table.reshape(-1).tolist(), [viewer] * len(seeds), seeds.tolist(), deal=True)
+            rank, points = rollout(model, opponents, branch, viewer, None, 0, rng)
+            rank, points = rank.reshape(len(SIDES), size), points.reshape(len(SIDES), size)
+            totals += [(rank == 1.0).sum(1), points.sum(1), rank.sum(1)]
+            score = rank + POINTS_TIEBREAK * points
+            scores += [score.sum(1), (score**2).sum(1)]
+            difference = score - score[0]
+            differences += [difference.sum(1), (difference**2).sum(1)]
+            done += size
+            mean = totals / done
+            score_mean = scores[0] / done
+            spread = np.sqrt(np.maximum(scores[1] / done - score_mean**2, 0) / done)
+            z = paired_z(differences, done)
+            results = [
+                {"win": float(w), "points": float(p), "rank": float(r), "score": float(sc), "spread": float(e), "z": float(zi)}
+                for w, p, r, sc, e, zi in zip(mean[0], mean[1], mean[2], score_mean, spread, z)
+            ]
+            yield {"type": "progress", "worlds": done, "results": results}
+
+    def odds(self, body: dict):
+        """Yield every seat's chance of winning as the network sees it, at
+        the start of each drafting turn in the log and at the table now:
+        first the positions, then one position's chances at a time.
+
+        A position's chance is the share of ``worlds`` determinized worlds
+        (the viewer's view: the others' hands and later deals resampled)
+        that a seat wins with the network greedy in every seat; a tie
+        splits the win. All positions share the world seeds, so a jump in
+        a line is the play in between, not new deal luck. A finished game
+        ends on its real result."""
+        game = body.get("game")
+        if not isinstance(game, dict):
+            raise BadGame(None, "the request carries no game")
+        game = {**game, "hand": None, "leaderHand": None}
+        state = track(game)  # the whole log must fit before any part of it is played out
+        if game.get("leaders"):
+            raise BadGame(None, "win chances do not cover Leaders games yet")
+        worlds = checked_int(body.get("worlds", ODDS_WORLDS_DEFAULT), "worlds", 1, CHUNK_TABLES)
+        model = self.network(body)
+        players, viewer, steps = len(game["players"]), game["viewer"], game["steps"]
+        table = py7wonders.table_view(state, viewer)
+        over = table["next"] == "game_over"
+        indices = [i for i, step in enumerate(steps) if step.get("type") == "turn"]
+        if table["next"] == "turn":
+            indices.append(len(steps))
+        positions = [*indices, len(steps)] if over else indices
+        yield {"type": "start", "worlds": worlds, "positions": positions}
+        seed = int(np.random.default_rng().integers(2**40))
+        canonical = action_net.plays_canonical(model)
+        for k, index in enumerate(indices):
+            venv = py7wonders.VecEnv(1, players=players, seed=0, canonical_payments=canonical, pass_gain=action_net.uses_pass_gain(model), threads=trainer.observe_threads())
+            venv.load(0, track(game, before=index) if index < len(steps) else state)
+            branch = venv.branch([0] * worlds, [viewer] * worlds, (np.arange(worlds) + seed).tolist())
+            yield {"type": "position", "index": k, "win": win_shares(play_out(model, branch)).tolist()}
+        if over:
+            keys = [(seat["points"]["total"], seat["coins"]) for seat in table["seats"]]
+            winners = [key == max(keys) for key in keys]
+            yield {"type": "position", "index": len(indices), "win": [w / sum(winners) for w in winners]}
+
+
+def play_out(model, branch) -> np.ndarray:
+    """Play every branch table to the end, the network greedy in every
+    seat; each seat's rank score, ``[tables, players]``."""
+    tables, players = branch.num_envs, branch.players
+    slots = trainer.acting_hand_slots(model)
+    rank = np.full((tables, players), np.nan, np.float32)
+    for _ in range(trainer.ROLLOUT_STEPS_MAX):
+        rows, seat_index = trainer.observe_rows(branch, None, half=False, hand_slots=slots)
+        choices = np.full(tables * players, -1, np.int32)
+        choices[seat_index] = trainer.greedy_act(model, rows)[0].numpy()
+        done, rank_score, _ = trainer.step(branch, choices)
+        finished = done & np.isnan(rank[:, 0])
+        rank[finished] = rank_score[finished]
+        if not np.isnan(rank).any():
+            return rank
+    raise AssertionError(f"play-outs did not finish in {trainer.ROLLOUT_STEPS_MAX} steps")
+
+
+def win_shares(rank: np.ndarray) -> np.ndarray:
+    """Each seat's share of the wins over ``rank`` (``[tables, players]``
+    rank scores): the best rank score wins its table, a tie splits it."""
+    best = rank == rank.max(1, keepdims=True)
+    return (best / best.sum(1, keepdims=True)).mean(0)
+
+
+MODELS_LOADED_MAX = 3  # a few MB each: the advisor, the rollout opponents and one more stay instant
+# Worlds per position for the win chances: one chunk of tables, so a 3-age
+# game's 19 positions take a few seconds, and a chance is good to about
+# +-3 points (one standard error at 50%).
+ODDS_WORLDS_DEFAULT = 256
+MODELS_LISTED_MAX = 300
+# Tables per search chunk. Measured on 512 worlds, 3 and 7 players: chunks
+# of 256 to 4096 tables take the same total time, so the smallest wins: an
+# update every 0.1-0.2 s and half the memory of one big branch.
+CHUNK_TABLES = 256
+
+
+def models(default: str, rollouts: str) -> dict:
+    """Action-scoring checkpoints the app may pick, as paths relative to
+    the repo: the bench networks, then every run's, newest first. Label
+    shards, value nets and legacy networks are left out; a checkpoint is
+    memory-mapped to read its architecture, so listing stays fast."""
+    found = sorted(REPO.glob("bench/*.pt"))
+    runs = [p for root in ("checkpoints", "checkpoints_hub") for p in (REPO / root).rglob("*.pt") if not p.name.startswith("labels-")]
+    found += sorted(runs, key=lambda p: p.stat().st_mtime, reverse=True)
+    networks = [p for p in found if is_action_network(p)]
+    return {
+        "default": default,
+        "rollouts": rollouts,
+        "models": [{"path": str(p.relative_to(REPO))} for p in networks[:MODELS_LISTED_MAX]],
+    }
+
+
+def is_action_network(path: Path) -> bool:
+    try:
+        checkpoint = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+    except Exception:  # a broken or foreign file is not offered; it never was a network
+        return False
+    return isinstance(checkpoint, dict) and checkpoint.get("architecture") in action_net.ARCHITECTURES
+
+
+def paired_z(differences: np.ndarray, worlds: int) -> np.ndarray:
+    """Per move: the z-score of its mean paired difference from the top
+    move, from the summed differences and squares [2, moves] over
+    ``worlds`` shared worlds. The top move against itself scores 0; a
+    constant nonzero difference is certain."""
+    if worlds < 2:
+        return np.zeros(differences.shape[1])
+    mean = differences[0] / worlds
+    variance = np.maximum(differences[1] / worlds - mean**2, 0) * worlds / (worlds - 1)
+    return mean / np.maximum(np.sqrt(variance / worlds), 1e-9)
+
+
+def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray | None, count: int, rng) -> tuple[np.ndarray, np.ndarray]:
+    """Play each branch table to the end, the viewer's first move forced
+    (unless ``forced`` is None) and then the network greedy for the viewer,
+    ``opponents`` in the other seats; the viewer's rank score and points.
+    ``count`` is how many moves the viewer has first, checked when forced."""
+    players = branch.players
+    tables = branch.num_envs
+    roots = np.arange(tables) * players + viewer
+    on_roots = np.zeros(tables * players, bool)
+    on_roots[roots] = True
+    slots = max(trainer.acting_hand_slots(model), trainer.acting_hand_slots(opponents.model))
+    rank = np.full(tables, np.nan, np.float32)
+    points = np.full(tables, np.nan, np.float32)
+    for t in range(trainer.ROLLOUT_STEPS_MAX):
+        rows, seat_index = trainer.observe_rows(branch, None, half=False, hand_slots=slots)
+        choices = np.full(tables * players, -1, np.int32)
+        mine = on_roots[seat_index]
+        if mine.any():
+            choices[seat_index[mine]] = trainer.greedy_act(model, rows.select(torch.from_numpy(np.nonzero(mine)[0])))[0].numpy()
+        if not mine.all():
+            theirs = np.nonzero(~mine)[0]
+            choices[seat_index[theirs]] = opponents.act(rows.select(torch.from_numpy(theirs)), rng)
+        if t == 0 and forced is not None:
+            row_of_seat = np.full(tables * players, -1)
+            row_of_seat[seat_index] = np.arange(len(seat_index))
+            assert (row_of_seat[roots] >= 0).all(), "the viewer does not act in a world"
+            assert (rows.counts.numpy()[row_of_seat[roots]] == count).all(), "a world changed the viewer's moves"
+            choices[roots] = forced
+        done, rank_score, scores = trainer.step(branch, choices)
+        finished = done & np.isnan(rank)
+        rank[finished] = rank_score[finished, viewer]
+        points[finished] = scores[finished, viewer]
+        if not np.isnan(rank).any():
+            return rank, points
+    raise AssertionError(f"rollouts did not finish in {trainer.ROLLOUT_STEPS_MAX} steps")
+
+
+def network_moves(model, state, players: int, seats: list[int]):
+    """The network's view of ``seats`` at ``state``: a one-table VecEnv
+    holding it (None when no seat acts), and per seat its moves, each with
+    the network's probability, and the network's value (None when the seat
+    has no move)."""
+    canonical = action_net.plays_canonical(model)
+    moves = {seat: (describe_actions(state, players, seat, canonical), None) for seat in seats}
+    acting = sorted(seat for seat, (actions, _) in moves.items() if actions)
+    if not acting:
+        return None, moves
+    venv = py7wonders.VecEnv(
+        1,
+        players=players,
+        seed=0,
+        canonical_payments=canonical,
+        pass_gain=action_net.uses_pass_gain(model),
+        threads=trainer.observe_threads(),
+    )
+    venv.load(0, state)
+    encode = np.zeros(players, bool)
+    encode[acting] = True
+    rows, seat_index = trainer.observe_rows(venv, encode, half=False, hand_slots=trainer.acting_hand_slots(model))
+    assert seat_index.tolist() == acting, "a seat with moves was not observed"
+    with torch.no_grad():
+        logits, value = trainer.flat_forward(model, rows)
+    ids = rows.action_ids.numpy() - 1
+    for row, seat in enumerate(acting):
+        actions = moves[seat][0]
+        first, count = int(rows.offsets[row]), int(rows.counts[row])
+        assert count == len(actions), "the network sees a different number of moves than the engine lists"
+        assert all(int(i) == a["card"] for i, a in zip(ids[first : first + count], actions)), "the network's moves are in another order"
+        probability = torch.softmax(logits[first : first + count].float(), 0).cpu().numpy()
+        for action, p in zip(actions, probability):
+            action["probability"] = float(p)
+        moves[seat] = (actions, float(value[row]))
+    return venv, moves
+
+
+def rate_play(play: dict, actions: list[dict]) -> dict:
+    """One seat's logged play against the network's moves for it (see
+    ``Advisor.review``): its rating, its place among the card-and-kind
+    groups, and the network's own pick."""
+    groups: dict[tuple[str, int], float] = {}
+    for action in actions:
+        key = (action["kind"], action["card"])
+        groups[key] = groups.get(key, 0.0) + action["probability"]
+    ranked = sorted(groups.items(), key=lambda item: -item[1])
+    best_key, best_probability = ranked[0]
+    if play.get("card") is None:
+        # Face down: the best card this seat could have played that way.
+        mine = [p for (kind, _), p in groups.items() if kind == play["kind"]]
+        probability = max(mine, default=0.0)
+    else:
+        probability = groups.get((play["kind"], play["card"]))
+        assert probability is not None, f"seat {play['seat']}'s logged play is not among its legal moves"
+    place = 1 + sum(1 for _, p in ranked if p > probability)
+    return {
+        "seat": play["seat"],
+        "kind": play["kind"],
+        "card": play.get("card"),
+        "probability": probability,
+        "rating": probability / best_probability,
+        "place": place,
+        "count": len(ranked),
+        "best": {"kind": best_key[0], "card": best_key[1]},
+    }
+
+
+def describe_actions(state, players: int, viewer: int, canonical: bool) -> list[dict]:
+    """The viewer's legal moves in the order the network scores them."""
+    env = py7wonders.SevenWondersEnv(players=players, seed=0)
+    env.reset()
+    env.restore(state)
+    actions = []
+    for action in env.legal_actions(viewer, canonical=canonical):
+        kind, card = action[0], action[1]
+        described = {"kind": kind, "card": card, "left": 0, "right": 0, "free": "paid"}
+        if kind == "build" or kind == "wonder":
+            payment = action[2] if kind == "build" else action[3]
+            described.update(left=payment[3], right=payment[4], free=payment[5])
+        if kind == "wonder":
+            described["stage"] = action[2]
+        actions.append(described)
+    return actions
+
+
+# ---- Saved games ---------------------------------------------------------------
+
+
+def save_game(body: dict, decision: dict | None = None) -> None:
+    """Keep the game ``body`` carries in ``GAMES_DIR``, one file per game,
+    so later requests about the same game overwrite it.
+
+    The file is ``{game, models, decisions}``: the log, each model the app
+    advised with and the step it started at, and per step the viewer
+    decided on (by log index) what the network and the search said. A
+    ``decision`` merges into that step's entry, so the search's results
+    join the advice. A game is known by its boards, the viewer and the
+    viewer's first hand, so renaming a seat keeps the file. A log that is
+    only the start of the saved one leaves the saved steps alone: a stale
+    tab, or undo, must not cut a game short; the next step that differs
+    replaces them. A failed write
+    is reported and never fails the request: the app works from its own
+    copy of the log. Does nothing outside the server (``saving``)."""
+    if not saving:
+        return
+    game = body.get("game")
+    digest = game_digest(game)
+    if digest is None:
+        return
+    assert isinstance(game, dict)
+    steps = game["steps"]
+    try:
+        GAMES_DIR.mkdir(parents=True, exist_ok=True)
+        found = sorted(GAMES_DIR.glob(f"*-{digest}.json"))
+        target = found[0] if found else GAMES_DIR / f"{datetime.date.today().isoformat()}-{digest}.json"
+        record = json.loads(target.read_text()) if found else {"models": [], "decisions": {}}
+        saved = record.get("game", {}).get("steps")
+        kept = saved if isinstance(saved, list) and len(saved) > len(steps) and saved[: len(steps)] == steps else steps
+        record["game"] = {**game, "steps": kept, "hand": None, "leaderHand": None}
+        if decision is not None:
+            step = str(len(steps))
+            record["decisions"][step] = {**record["decisions"].get(step, {}), **decision}
+            model = decision.get("model")
+            if model is not None and (not record["models"] or record["models"][-1]["model"] != model):
+                record["models"].append({"step": len(steps), "model": model})
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(record))
+        temporary.replace(target)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"could not save the game to {GAMES_DIR}: {error}", file=sys.stderr, flush=True)
+
+
+def game_digest(game) -> str | None:
+    """What a game is known by: its boards, the viewer and the viewer's
+    first hand. None before a hand is typed, or for no game at all."""
+    if not isinstance(game, dict):
+        return None
+    steps = game.get("steps")
+    if not isinstance(steps, list):
+        return None
+    first = steps[0].get("hand") if steps and isinstance(steps[0], dict) else game.get("hand")
+    if not first:
+        return None
+    players = game.get("players")
+    wonders = [p.get("wonder") for p in players] if isinstance(players, list) and all(isinstance(p, dict) for p in players) else None
+    identity = json.dumps([wonders, game.get("viewer"), first], sort_keys=True)
+    return hashlib.sha1(identity.encode()).hexdigest()[:10]
+
+
+def saved_games(body: dict) -> dict:
+    """The newest ``GAMES_LIST_MAX`` saved games, each replayed for where it
+    stands, and ``current``: the id of the game ``body`` carries, if saved."""
+    paths = sorted(GAMES_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    digest = game_digest(body.get("game"))
+    current = next((p.stem for p in paths if digest is not None and p.stem.endswith(f"-{digest}")), None)
+    return {"games": [game_summary(p) for p in paths[:GAMES_LIST_MAX]], "current": current, "more": len(paths) > GAMES_LIST_MAX}
+
+
+def game_summary(path: Path) -> dict:
+    """One row of the games list. A file that does not read or replay is
+    still listed, with ``error``, so it can be deleted from the app."""
+    entry: dict = {"id": path.stem, "date": path.stem[:10], "players": [], "wonders": [], "viewer": 0, "next": None, "age": 0, "turn": 0, "totals": None, "error": None}
+    try:
+        game = json.loads(path.read_text())["game"]
+        entry["players"] = [str(p["name"]) for p in game["players"]]
+        entry["wonders"] = [int(p["wonder"]) for p in game["players"]]
+        entry["viewer"] = int(game["viewer"])
+        state = track({**game, "hand": None, "leaderHand": None})
+    except BadGame as error:
+        entry["error"] = error.message
+        return entry
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        entry["error"] = f"the file does not read: {error}"
+        return entry
+    table = py7wonders.table_view(state, entry["viewer"])
+    entry.update(next=table["next"], age=table["age"], turn=table["turn"])
+    if table["next"] == "game_over":
+        entry["totals"] = [seat["points"]["total"] for seat in table["seats"]]
+    return entry
+
+
+def open_game(body: dict) -> dict:
+    path = saved_path(body)
+    try:
+        return {"game": json.loads(path.read_text())["game"]}
+    except (OSError, ValueError, KeyError) as error:
+        raise BadGame(None, f"the saved game does not read: {error}") from None
+
+
+def delete_game(body: dict) -> dict:
+    path = saved_path(body)
+    try:
+        path.unlink()
+    except OSError as error:
+        raise BadGame(None, f"could not delete the saved game: {error}") from None
+    return {"deleted": path.stem}
+
+
+def saved_path(body: dict) -> Path:
+    """The file of the saved game ``body["id"]`` names; ids are file stems,
+    checked so a request cannot reach outside ``GAMES_DIR``."""
+    game_id = body.get("id")
+    if not isinstance(game_id, str) or GAME_ID_PATTERN.fullmatch(game_id) is None:
+        raise BadGame(None, "no such saved game")
+    path = GAMES_DIR / f"{game_id}.json"
+    if not path.is_file():
+        raise BadGame(None, f"no saved game {game_id}")
+    return path
+
+
+def follow_table(body: dict) -> dict:
+    """A BGA table the viewer plays at, as the app's log (``bga_table``)."""
+    try:
+        return bga_table.follow(body)
+    except bga_table.TableError as error:
+        raise BadGame(None, str(error)) from None
+
+
+# ---- HTTP --------------------------------------------------------------------
+
+
+class Handler(BaseHTTPRequestHandler):
+    advisor: Advisor
+    web: Path | None = None
+    routes = {
+        "/api/state": table_state,
+        "/api/options": play_options,
+        "/api/leader_options": leader_options,
+        "/api/games": saved_games,
+        "/api/games/open": open_game,
+        "/api/games/delete": delete_game,
+        "/api/bga": follow_table,
+    }
+
+    def do_GET(self) -> None:
+        if self.path == "/api/catalog":
+            self.reply(HTTPStatus.OK, catalog())
+        elif self.path == "/api/models":
+            self.reply(HTTPStatus.OK, models(self.advisor.default, self.advisor.rollouts_default))
+        elif self.web is not None and not self.path.startswith("/api/"):
+            self.serve_file()
+        else:
+            self.reply(HTTPStatus.NOT_FOUND, {"error": {"step": None, "message": "no such endpoint"}})
+
+    def do_POST(self) -> None:
+        routes = {**self.routes, "/api/advice": self.advisor.advise, "/api/review": self.advisor.review}
+        handler = routes.get(self.path)
+        streams = {"/api/search": self.advisor.search, "/api/odds": self.advisor.odds, "/api/sides": self.advisor.sides}
+        if handler is None and self.path not in streams:
+            self.reply(HTTPStatus.NOT_FOUND, {"error": {"step": None, "message": "no such endpoint"}})
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        if not 0 < length <= BODY_BYTES_MAX:
+            self.reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": {"step": None, "message": "the body is empty or too large"}})
+            return
+        try:
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise BadGame(None, "the body must be a JSON object")
+            save_game(body)  # the log; advice and search add their decision
+            if handler is None:
+                self.stream(streams[self.path](body))
+            else:
+                self.reply(HTTPStatus.OK, handler(body))
+        except json.JSONDecodeError:
+            self.reply(HTTPStatus.BAD_REQUEST, {"error": {"step": None, "message": "the body is not JSON"}})
+        except BadGame as error:
+            self.reply(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": {"step": error.step, "message": error.message}})
+
+    def stream(self, events) -> None:
+        """Send ``events`` as JSON lines as they come. A bad request fails
+        before the first line, as JSON; the app closing the connection
+        stops the search after the chunk in progress."""
+        first = next(events)  # raises BadGame before anything is sent
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            for event in itertools.chain([first], events):
+                self.wfile.write(json.dumps(event).encode() + b"\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the app moved on; nobody is waiting for the rest
+        finally:
+            events.close()
+
+    def serve_file(self) -> None:
+        """A file of the built app; unknown paths get index.html (one page)."""
+        assert self.web is not None
+        relative = self.path.split("?", 1)[0].lstrip("/") or "index.html"
+        target = (self.web / relative).resolve()
+        if not target.is_relative_to(self.web.resolve()) or not target.is_file():
+            target = self.web / "index.html"
+        data = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def reply(self, status: HTTPStatus, payload: dict) -> None:
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format: str, *args) -> None:
+        pass  # one line per request would drown the console during play
+
+
+if __name__ == "__main__":
+    main()

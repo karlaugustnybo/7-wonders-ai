@@ -496,12 +496,18 @@ class ActionScoringAgent:
         """Index into the full ``env.legal_actions(player)``."""
         canonical = plays_canonical(self.model)
         features, ids = env.action_features_v3(player, canonical=canonical, pass_gain=uses_pass_gain(self.model))
-        choice = 0 if len(ids) <= 1 else self._argmax(env, player, features, ids)
+        choice = 0 if len(ids) <= 1 else int(self._logits(env, player, features, ids).argmax())
         if not canonical:
             return choice
         return env.legal_actions(player).index(env.legal_actions(player, canonical=True)[choice])
 
-    def _argmax(self, env: py7wonders.SevenWondersEnv, player: int, features: list[float], ids: list[int]) -> int:
+    def scores(self, env: py7wonders.SevenWondersEnv, player: int) -> np.ndarray:
+        """The network's logit for each of ``env.legal_actions(player, canonical=plays_canonical(model))``."""
+        canonical = plays_canonical(self.model)
+        features, ids = env.action_features_v3(player, canonical=canonical, pass_gain=uses_pass_gain(self.model))
+        return self._logits(env, player, features, ids)
+
+    def _logits(self, env: py7wonders.SevenWondersEnv, player: int, features: list[float], ids: list[int]) -> np.ndarray:
         obs = torch.tensor(env.observation_tensor_v3(player)).unsqueeze(0)
         feats = torch.tensor(np.asarray(features, np.float32).reshape(1, len(ids), self.action_size))
         card_ids = torch.tensor(np.asarray(ids, np.int64)).unsqueeze(0)
@@ -511,7 +517,7 @@ class ActionScoringAgent:
             hands = torch.tensor(env.hands_v3(player), dtype=torch.int64).reshape(1, HAND_SEATS, HAND_CARDS)
         with torch.no_grad():
             logits, _ = self.model(obs, feats, card_ids, hands)
-        return int(logits[0].argmax())
+        return logits[0].numpy()
 
 
 def plays_canonical(model: torch.nn.Module) -> bool:
