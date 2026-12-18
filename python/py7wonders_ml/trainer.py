@@ -194,7 +194,7 @@ def main(argv: list[str] | None = None) -> None:
         last = iteration == args.iterations or time.time() - t0 >= budget_s
         if last or (args.eval_every and iteration % args.eval_every == 0):
             eval_start = time.perf_counter()
-            strength = arena_strength(model)
+            strength = arena_strength(model, "quick" if args.wonder_sides == "day" else "quick-random")
             meta = {"mode": args.mode, "iteration": iteration, "quick_strength": strength, "args": vars(args)}
             action_net.save(model, out / "latest.pt", **meta)
             note = ""

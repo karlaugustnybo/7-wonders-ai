@@ -103,6 +103,12 @@ SUITES: dict[str, list[Suite]] = {
         Suite("7p-vs-champion", 7, CHAMPION, 20, True),
         Suite("7p-vs-random", 7, "random", 10, False),
     ],
+    # The trainer's quick check for a run that trains on random sides: it
+    # keeps the best.pt that plays the boards it trained on, not Day alone.
+    "quick-random": [
+        Suite("3p-vs-champion-random", 3, CHAMPION, 40, True, "random"),
+        Suite("7p-vs-champion-random", 7, CHAMPION, 20, True, "random"),
+    ],
     # Training only deals 3 and 7 players; this checks the counts in between.
     # The champion saw the same counts, so tuned (count-agnostic rules) is the
     # reference that shows whether an edge carries over or merely tracks the champion.
