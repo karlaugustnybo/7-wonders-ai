@@ -1479,3 +1479,40 @@ against the arena's for the same agent on the people-b@0.3 field (q18, 4p,
 - Next: log the arena agent's green builds per game in `search_arena`, so
   the two can be compared directly, and run the candidate fields
   (f1-f3, queued) to see which one cuts the arena's science to the real level.
+
+## 2026-12-18: People fits at 120 epochs, and a piKL anchor (local fidelity)
+
+pf2-a-e120 and pf2-b-e120 (molab): all of base-v2 train half A / half B,
+120 epochs from y5-heavy-forks. Both peak near epoch 85 and overfit after:
+pf2-a val 0.9914 / 58.9% top-1 (epoch 82), pf2-b val 0.9898 / 59.2%
+(epoch 85; held-out half 0.9951). The 30-epoch fit was 1.0033 / 58.3%.
+
+Fidelity at 4p, 400 tables, as above:
+
+| field | points | age-I discards | age-I stages | mean W1/sd | points W1/sd |
+|---|---|---|---|---|---|
+| pf2-a-e120@0.3 | 50.3 | 0.03 | 0.21 | 0.137 | 0.170 |
+| pf2-a-e120@0.7 | 49.3 | | | 0.104 | 0.136 |
+| pf2-a-e120@1 | 47.8 | 0.16 | 0.35 | 0.095 | 0.145 |
+| pf2-b-e120@1 | 47.9 | 0.15 | 0.34 | 0.088 | 0.132 |
+| pf2-b-e120@1 ^0.02 big-ppo-shaping-2 | 49.2 | 0.13 | 0.30 | **0.065** | 0.103 |
+| **pf2-b-e120@1 ^0.05 big-ppo-shaping-2** | **51.35** | 0.11 | 0.27 | 0.079 | **0.094** |
+| pf2-b-e120@1 ^0.1 big-ppo-shaping-2 | 52.8 | | | 0.111 | 0.121 |
+| pf2-b-e120@0.7 ^0.05 big-ppo-shaping-2 | 52.7 | | | 0.111 | |
+| pf2-b-e120@1 ^0.25-2 big-ppo-shaping-2 | ~54.6 | | | | |
+
+(real: 51.2 points, 0.13 discards and 0.41 stages per seat in age I.)
+
+- Longer fits do not close the strength gap: at T = 1 they still score
+  3.3 points below people, with the same move mix.
+- piKL (Cicero's anchored sampling: the people model's logits plus beta x
+  a strong net's logits, sampled at T = 1) does. At beta = 0.05 the field
+  scores the real mean and keeps most of the move mix. Its distance from
+  real tables is half the current arena field's (0.079 vs 0.144 mean, 0.094
+  vs 0.158 on points). Small anchors move the score fast and the mix
+  slowly: 0.05 x a policy's logits is a nudge among moves the people model
+  already likes, not a switch to the strong net's choices.
+- Now a field option: `PATH@T^WEIGHT:ANCHOR` (e1eb040). The held-out check
+  counts the anchor, so it cannot share weights with the searcher or its
+  rollout personas. Queued f4-ppl4-pikl: the app's agent against this
+  field at 4p, to compare with the real 39% / 57.1 / 51.
