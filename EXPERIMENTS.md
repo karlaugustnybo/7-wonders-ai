@@ -1883,3 +1883,20 @@ Is human play a better PPO start than the tuned-bot clone? p2-init-people
 starts from pf4-a-scratch128 (people only, half A, never saw y5's weights),
 p2-init-tuned from bref1-imitate. Both run B-ref's PPO settings for 25
 minutes. Judged by quick strength and against the half-B people field.
+
+## 2026-12-18: Does sabotage pay the saboteur? (h1-h3, queued)
+
+k1/k7/k8 showed one hostile searching seat sinks the AI (77% -> 10-25%
+wins at 3p), but the arena reported only the AI's side, so whether the
+saboteur loses too was unknown. The arena now prints each opponent's own
+strength, wins and points (ce30280).
+
+h1-h3 are f4 at 4p (the app's search, the half-B piKL people field) with
+the seat after the AI replaced by the strong net searching 4 x 64: for
+itself (h1, spoil@0, the control), half for itself and half against the AI
+(h2, spoil@0.5), or to finish above the AI (h3, rival). Same deals, so the
+hostile seat's strength against h1's is spite's cost to itself, and the
+AI's results against the real 4p ones (39% wins, 57.1 points, opponents
+50.8) say whether a spiteful seat makes the field more realistic. The f7
+planning runs were moved to ce30280 so they report the planners' own
+results too.
