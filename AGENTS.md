@@ -31,6 +31,15 @@ uvx --from huggingface_hub hf download Hourglass4566/7-wonders-checkpoints \
     --include '<run>/*' --local-dir checkpoints_hub
 ```
 
+**`checkpoints_hub/` is a disposable cache, not an archive.** Hugging Face
+holds every run, so the laptop keeps only what the code loads by local path:
+y5-heavy-forks, people-a, people-b, ppo-v1, r1-a-control, s1b-td and
+big-ppo-shaping-2. Once a newly fetched model has been judged (strength,
+compare), delete its folder locally unless it is the new best model or is
+worth keeping for another stated reason, such as a script that now loads it.
+Label shards (`labels-*.pt`, ~280 MB each) never stay after the run that
+used them. Before deleting, check that the files are on the hub.
+
 ## Resource budget (hard limit)
 
 Every command an agent runs here, whether build, test, benchmark or training, may use
@@ -197,6 +206,54 @@ The older positional-head scripts (`train.py`, `selfplay_train.py`,
 `curriculum.py`, `search.py`) remain only because the notebook uses them.
 Retired networks live in `legacy.py` so their checkpoints still load; their
 trainers are archived in `.retired/`.
+
+## Reviewing a real game
+
+The table-tracker app (`tracker/web`, served with `tracker_api`) logs games
+played against people. It advises with y5 and searches its top 4 moves x 256
+worlds, gated at z = 1, with people-a at T=0.3 playing the other seats in
+the rollouts: the best setting measured against a human-like field. It lists
+every action network under `checkpoints_hub/`; fetch any other run you want
+to advise with first, and remove it again afterwards. The server saves every game it sees to
+`data/tracker-games/` (gitignored: it holds friends' names): the log after
+each step, each model the app advised with and the step it started at, and
+per decision the network's probabilities and the search's results (a
+stopped search keeps the worlds it reached). To read one with names in
+place of ids:
+
+```sh
+cd python && uv run python -m py7wonders_ml.tracker_games          # newest game, JSON
+cd python && uv run python -m py7wonders_ml.tracker_games --list   # all saved games
+```
+
+The app's games tab lists, reopens and deletes them. Analyse from that; `Advisor` in `tracker_api` reruns the network or the
+search on any prefix of the log.
+
+A game played on BGA can follow its table instead of being typed in: paste the
+table's link on the new-game tab. `bga_table` reads the table through the
+user's logged-in browser (`ardia browse`, session `bga-tracker`): seating and
+boards from the game page, the user's hands and every seat's plays from the
+history with their private channel. It works only at tables the user sits at,
+and the app reads the table again every 3 s while the game runs. BGA's West
+and East Trading Posts are swapped against the engine's (see
+`bga_games.BGA_CARD_TYPES`). The log keeps the engine's cards, and the app
+shows a followed game's posts under BGA's names (`bgaCatalog`).
+Other seats' discards are face down in BGA's log, but while the user builds
+from the pile BGA's state 36 lists all of it: the app passes it as the game's
+`pile`, and the tracker pins the face-down discards to it (`Log.pile`).
+
+While a followed table's seats pick their sides, the app advises Day or
+Night (`/api/sides`): both sides played out in the same 2048 worlds dealt
+afresh (`VecEnv.branch(deal=True)`; BGA deals the first hand after the pick),
+the other seats' sides drawn from how often people pick Night on BGA
+(`NIGHT_SHARE`, 81% overall).
+
+The user's own BGA games stay out of every dataset built from BGA: their
+moves there follow the app's advice. Following a table records the user's
+player id and the table in `data/bga-own/own.json` (`bga_own`, gitignored),
+and every reader of `bga_watch` records (`people_label`, `bga_live`,
+`bga_games`) skips a listed table or one the user sits at. A new reader must
+do the same.
 
 ## Workspace Layout
 

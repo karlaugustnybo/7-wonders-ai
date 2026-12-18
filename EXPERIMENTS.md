@@ -1,0 +1,1299 @@
+# Experiment backlog (temporary)
+
+Scratch list for waves 4+. Wave 4 screens run 25 minutes from
+`hf:soup-w2/best.pt` (the new best, 75.9) with `--eval-every 0`, judged by
+`benchmark strength --log` and `compare NAME soup-w2`. Delete this file once
+the ideas are resolved.
+
+Status: `todo` → `code` (written, smoke-tested locally) → `queued` → result.
+
+| #  | Experiment | How | Status |
+|----|------------|-----|--------|
+| 11 | Model soup of the wave-2 runs from r2-d | `soup.py` | **done: 75.9, +1.9 ± 1.6 over s1b-league-aux** |
+| 1  | Card memory: the hands this seat held this age, as card embeddings | `--memory` | **s4b: 73.7; -2.2 vs soup, -3.7 vs control (both B stronger)** |
+| 4  | Oracle critic (PerfectDou): value head sees all hidden hands in training | `--oracle` | **s4b: 75.7; -0.2 vs soup, -1.6 vs control (n.s.); field +1.9 (A stronger)** |
+| 14 | Belief head: predict every hidden hand (aux task; step 1 of learned belief) | `--belief-coef` | **s4b: 74.3; -1.6 vs soup (n.s.), -3.1 vs control; field +2.3 (A stronger)** |
+| 2  | Pass gain: what the card would give the next holder | `--pass-gain` | **s4b: 74.7; -1.2 vs soup (n.s.), -2.7 vs control (B stronger)** |
+| 7  | Potential-based shaping on running point margin | `--shaping` | **s4b: 77.2; +1.3 vs soup, -0.2 vs control (n.s.); field +2.3 (A stronger)** |
+| 9  | R-NaD reward regularisation toward a moving reference | `--rnad` | **s4b: 75.1; -0.8 vs soup (n.s.), -2.3 vs control; field +3.6 (A stronger)** |
+| 8  | Go-Exploit restarts from archived mid-game positions | `--restart-share` | **s4b: 72.4; -3.5 vs soup, -5.0 vs control; field -1.8 (n.s.)** |
+| 6  | Exploiter: best response to the frozen soup | flags only (stage 2 later) | **s4b: 72.9; -3.0 vs soup, -4.5 vs control (B stronger); field +0.4 (n.s.): found nothing to exploit** |
+| 10 | Distil the soup into EntityNet | `imitate --teacher-ckpt --arch entity` | **s4b: 75.2; -0.7 vs soup (n.s.), -2.1 vs control; field +0.6 (n.s.): copies the teacher, no gain** |
+| 12 | Distil into a bigger MLP | `imitate --teacher-ckpt --hidden 256 --depth 3` | **s4b: 75.7; -0.2 vs soup, -1.6 vs control, field -0.1 (all n.s.): copies the teacher** |
+| 15 | Sequential halving at the Gumbel root | `exit --gumbel --halving` | **s4b-halving (64 rows): 74.6 (3p 70.2% / 57.5 pts, 7p 27.7% / 53.5); -1.3 vs soup (n.s.), -2.8 vs control (B stronger); field -0.1 (n.s.)** |
+| 17 | Sampled (not greedy) rollouts | `--rollout-sample` | **s4b: 74.6 (3p 68.5% / 56.5 pts, 7p 28.3% / 53.3); -1.3 vs soup (n.s.), -2.7 vs control; field -1.9 (n.s.)** |
+| 13 | Search agent strength vs the champion | `trainer search-arena` | **done: rollouts 3p 81.9 (70.0%, 57.7 pts), 7p 71.8 (33.5%, 54.4); MCTS 32 3p 84.2, 7p 71.7; no search 77.4 / 69.8** |
+| 5  | Gumbel ExIt | `exit --gumbel` | **wave 3: 70.9, -5.0 vs soup (10 iterations only)** |
+| 18 | All player counts 3–7 | `--players 3,4,5,6,7` | **wave 3: 68.8, -7.1 vs soup** |
+| 3  | (merged into 1) | — | — |
+| —  | Control: plain PPO from soup-w2, 1,346 iterations | BASE flags | **s4b: 77.4; +1.4 ± 1.8 vs soup (n.s.); field +1.1 (n.s.)** |
+| 16 | IS-MCTS: one tree over own moves, fresh world per simulation, value-head leaves | `--mcts SIMS --mcts-c` (exit, search-arena) | **arena, 32 sims: 3p 84.2 (win 73%, 59.3 pts) vs 77.4 without search; 7p 71.7 vs 69.8**; **s4b-exit-mcts (64 sims, 128 rows): 72.8 (3p 65.8% / 57.0 pts, 7p 28.9% / 52.9); -3.1 vs soup, -4.6 vs control (B stronger); search_agree 0.79, gain 0.016: the trained policy did not absorb the search gain in 25 min.** `--mcts-opponents tuned` (Rust agent plays simulated opponents, 2.4x faster at 7p): 3p 84.5, 7p 71.3, same as sampled. **Batch 5: 128 sims barely beat 32 (3p 85.2, 75.4% / 59.0 pts; 7p 71.3, 31.7% / 54.7); c=0.3: 3p 84.9, 7p 72.5 (33.8% / 55.1). s4b-exit-mcts-tuned (64 sims, 512 rows): 73.6 (3p 66.2% / 56.7, 7p 28.1% / 53.3); -2.3 vs soup, -3.8 vs control (B stronger). Verdict: MCTS helps as the playing agent (32 sims is enough), not as a 25-minute ExIt teacher.** |
+| 19 | Arena opponents beyond the champion | `strength --suite field` (rival = soup-w2; mixed 7p tables) | **done; soup-w2 = 50, 74.4 on 7p-mixed** |
+| 20 | 7p strategy analysis (what the net builds vs tuned) | `python -m py7wonders_ml.strategy` | **done: soup-w2 cedes science to tuned (see below)** |
+| 21 | Science niche: does a science specialist beat a table of soup-w2s? | green-logit bias probe (not kept) | **no: +0.0 to -0.4 points** |
+
+Wave 4 (s4-*) is void: molab reports 20 CPUs but has 4, so the worker ran
+all 15 entries at once and each iteration took ~14 s instead of ~1 s. It is
+rerun as s4b-* in four batches of four (local scheduler); the worker now
+defaults to `--slots 4`. Before the rerun, `VecEnv.observe` got 27% faster
+(each seat is encoded once per table, not once per viewer) and the root
+heads are vectorised.
+
+#20, soup-w2 vs tuned, 7p, 280 games (per game; candidate vs opponents):
+science points 0.6 vs 12.1, green cards 0.2 vs 3.4, commercial+guild
+points 19.9 vs 6.7, military 9.3 vs 4.5, wonder 9.0 vs 3.5, total 60.5 vs
+47.0. It builds three browns in Age I, pays neighbours half as much, and
+almost never chains. At 3p the science gap is 2.1 vs 16.3. The nets did
+learn science and then dropped it: the tuned-imitation net (s1b-entity-
+imitate) scores 10.9 science points, the champion 1.4, soup-w2 0.6 against
+tuned. But against copies of itself soup-w2 scores 10 science points a game
+(7p), so it is not blind to science: it leaves greens to a table that
+competes for them. #21 confirmed there is no niche: soup-w2 with +1/+2/+4
+added to green-build logits, against six soup-w2s, scored 52.9/52.9/52.6 vs
+52.9 (280 games each), win 15/14/13% vs 14%.
+
+Field vs standard: the field headline is head-to-head against soup-w2, so
+a run fine-tuned from soup-w2 can gain there by exploiting it while losing
+against the champion (R-NaD: +3.6 field, -2.3 vs control on standard).
+Accept only what holds on both. 4 of 8 batch 1–2 runs are "A stronger" on
+field at ~2σ, so expect some to be noise.
+
+Caveats: `--shaping` makes the value head learn rank minus potential, so do
+not search with a shaped checkpoint's value. `--oracle` models act with the
+plain value; `exit` refuses `--oracle`.
+
+## Large run: big-ppo-shaping (2026-12-07)
+
+Plain PPO from soup-w2 with `--shaping 0.5`. Planned for 8 hours; the molab server stopped about 100 minutes in (last sync 06:25 CET), so it ran for about 10,400 iterations. Its best.pt scored **80.3 on the standard suite (3p 75.7% / 59.0 pts, 7p 35.0% / 55.5) and 57.6 on the field suite**. It is significantly stronger than soup-w2 (+4.4 standard, +7.6 field), s4b-control (+3.0 / +6.5) and s4b-shaping (+3.1 / +5.3). Its quick-arena strength was still rising at the last check (74.9 → 83.2), so longer PPO keeps paying off.
+
+## Search and hidden information (2026-12-08, big-ppo-shaping-2 vs champion)
+
+Search arena, one searching seat per table, deals 950M+ (comparable to each other only).
+
+| Agent | 3p | 7p |
+|---|---|---|
+| greedy (no search) | 53.4 | 52.2 |
+| MCTS 128, tuned opponents (x2b) | 56.5 | 51.3 |
+| MCTS 128 + oracle (x5a) | 56.6 (38.4% / 56.0 pts) | 53.1 (15.1% / 55.8) |
+| MCTS 128, shaped value corrected (x6e) | 56.9 (39.0% / 56.4) | 52.6 (15.7% / 55.8) |
+| rollouts 4 x 16, network (x5b) | **62.1** (45.4% / 55.1 pts) | 53.0 (16.4% / 55.1) |
+| rollouts + oracle (x5c) | 60.4 (44.0% / 55.1) | 55.0 (18.0% / 55.6) |
+| rollouts 4 x 16, z-gated at 2 (x9a) | **67.8** (51.8% / 57.2) | **58.6** (20.7% / 57.1) |
+| rollouts 2 x 32, ungated (x9c) | 66.0 (49.2% / 57.1) | 57.8 (18.2% / 56.9) |
+| rollouts 4 x 16, z-gated at 1 (x9d) | **68.0** (50.9% / 57.0) | **60.3** (22.1% / 57.3) |
+| x8a network, rollouts 4 x 16, z-gated at 1 (y2) | **69.8** (54.2% / 57.3) | **60.4** (22.2% / 57.3) |
+| x8a network, rollouts 4 x 32, z-gated at 1 (y6) | **71.2** (55.9% / 57.4) | **61.8** (24.2% / 57.7) |
+| y5 network, rollouts 4 x 16, z-gated at 1 (y7) | 69.2 (54.0% / 57.3) | 59.7 (21.4% / 57.2) |
+| y5 network, rollouts 4 x 32, z-gated at 1, 7p only (y8) | - | **62.1** (23.6% / 57.9) |
+| y5 network, rollouts 4 x 16, adaptive up to 128 worlds on close calls (y11) | 69.7 (54.4% / 57.3) | **63.0** (23.9% / 58.2) |
+| y5 network, rollouts 4 x 256, reference, 320 tables (y10) | **74.7** (60.9% / 57.7) | **64.0** (24.7% / 58.3) |
+| y5 picks, 64-wide distillation (y13) plays the rollouts, 4 x 16 (y15) | 68.7 (52.3% / 56.9) | 60.0 (20.5% / 57.1) |
+| y5 picks, 32-wide distillation (y14) plays the rollouts, 4 x 16 (y16) | 70.5 (54.8% / 57.3) | 57.9 (18.8% / 56.6) |
+
+Oracle minus normal rollouts, paired on the same deals: 3p -1.7 ± 2.2, 7p +2.1 ± 1.7. Seeing every hidden hand is worth about 2 rank points at 7p and nothing at 3p, so hidden information is not what limits play. Rollout search beats MCTS by 5.6 at 3p. One suspect: the shaped value head (it predicts rank - 0.5 x margin; fixed in bc65a48, rerun as x6e).
+
+- x9a contradicts the gate simulation: z = 2 lifted 3p rollout search from 62.1 to 67.8 (+14.4 over greedy). The simulation compared only the top two moves; with four candidates, plain argmax over 16 worlds picks low-prior moves that were lucky (winner's curse), and the gate removes those. Sweep queued: z = 1 (x9d), z = 3 (x9e), and ungated 2 x 32 (x9c).
+- Paired on the same 1920 deals, gated minus ungated rollouts (x9a - x5b): 3p **+5.8 ± 2.1**, 7p **+5.7 ± 1.6** (about +2 points per game). Over greedy that is +14.4 / +6.4. This is the strongest agent so far; it should replace MCTS as the play-time search.
+- Same budget, two candidates and 32 worlds (x9c) nearly matches the gate: x9c - x5b +4.0 ± 2.1 (3p) / +4.9 ± 1.6 (7p); x9a - x9c +1.8 ± 2.0 / +0.8 ± 1.5, not significant. Both fixes work by cutting how often a noisy estimate overturns the policy, so the problem was winner's curse among noisy candidates, not missing candidates.
+- Gate sweep (paired, same deals): z = 1 minus z = 2 is +0.2 ± 1.7 (3p) / **+1.7 ± 1.3 (7p)**; z = 1 minus ungated is +6.0 ± 2.0 / +7.4 ± 1.6. z = 1 is the best setting so far: +14.6 (3p) / +8.1 (7p) over greedy.
+- A better network under the same search (y2 = x8a, x9d = bps2), paired: +1.7 ± 2.0 (3p) / +0.1 ± 1.5 (7p). x8a's +2.2 standard gain mostly washes out once the search corrects the moves it would have fixed.
+- Doubling worlds to 32 (y6 - y2, paired): +1.5 ± 1.9 (3p) / **+1.5 ± 1.4 (7p)**, about +0.1 / +0.4 points per game for twice the compute. Search is near its returns plateau at 16 worlds; 32 is worth it only where time allows.
+- The best network under the same search (y7 = y5, y2 = x8a, x9d = bps2), paired: y7 - y2 -0.5 ± 2.0 / -0.6 ± 1.5; y7 - x9d +1.2 ± 2.1 / -0.6 ± 1.5. Network gains of +2.7 standard points (bps2 to y5) vanish under search: rollouts dominate the decision, so better play now has to come from the search itself (more worlds, better-sampled worlds).
+- 32 worlds on y5 (y8 - y7, paired, 7p): **+2.4 ± 1.4**, +0.6 points per game; y8 - y6 (x8a, 32 worlds) +0.3 ± 1.4. At 7p worlds buy strength, so search speed is strength.
+- 256 worlds at 3p (y10 - y7, paired, first 320 tables): **+6.5 ± 4.7**, +0.6 points per game. Rollout noise still limits search at 16 worlds, so cheaper rollouts (more worlds per second) are the lever.
+- Adaptive worlds (y11, 16 up to 128 on rows within |z| < 2): y11 - y7 +1.9 ± 3.1 (n.s.), y10 - y11 +3.8 ± 4.1 (n.s.). It spends its extra worlds on rows that stay undecided and misses most of what uniform 256 worlds gain: the calls that matter are not only the ones that look close after 16 worlds.
+- At 7p adaptive pays: y11 - y7 **+5.9 ± 2.4**, +1.7 points per game; y11 - y8 (32 fixed) +2.2 ± 2.2. It is not cheap: per table (molab, shared) y7 0.56 s, y8 1.19 s, y11 3.3 s at 7p; at 3p y7 0.20 s, y11 1.14 s, y10 3.7 s. Not compute-matched against fixed worlds yet.
+- 256 worlds at 7p (y10 - y7, first 320 tables): **+5.0 ± 3.4**, +1.2 points per game; y10 - y11 at 7p +0.0 ± 3.1. At 7p adaptive search matches 256 fixed worlds at about a third of the time (3.3 s vs 9.5 s per table); at 3p it does not.
+- Small rollout networks: y5 distilled for 25 min into 64-wide/1-layer (44k params, agrees with y5 on 88.7% of moves, quick 50.4) and 32-wide/1-layer (21k params, 85.0%, quick 51.2; y5 quick 56.1). As rollout players under y5's search they lose nothing: y15 - y7 +0.9 ± 3.6 / +2.9 ± 2.6, y16 - y7 +2.7 ± 3.4 / +0.9 ± 2.6 (3p / 7p). A weaker greedy player still gives good rollout values. On molab's GPU this saves little time (the forward is ~10%); it matters for CPU or in-engine rollouts.
+- Speed: y17 replays y12 (same tables, same 61.9) in 111 s instead of 152 s (1.37x) after the zero-copy observe, greedy argmax and allocation-free canonical payments. observe still takes 85 of 111 s, about 3.6 us per row on shared molab against 0.52 locally.
+- With `--threads 4` and molab otherwise idle (y18, same games, same 61.9): **50 s, 3.0x y12**. observe 24 s, step 11.3 s (no faster than with 1 thread: 10.7 s; locally 2 threads give 1.4x, so suspect glibc allocator contention, unmeasured), tensor `.to` 6.1 s over 14k calls, the rest ~9 s. Fixing step and batching the transfers would make about 4x; 10x needs observe itself much cheaper (a cheaper feature set for rollouts, or fewer rollout steps).
+
+### PPO's signal (local measurements, big-ppo-shaping-2, 64 tables x 8 forks)
+
+- bps2 trained with `--self-play-share 0.25` and no `--opponent`, so 75% of tables seated one learner among tuned bots. From the deal it beats them 499 of 512 times at 3p: those games carry almost no signal.
+- Its value head cannot tell those tables from self-play: at the deal it predicts 0.74 (3p) / 0.67 (7p) where self-play averages 0.51 / 0.47, worse than a constant baseline. It calibrates after Age I (0.50 vs 0.57).
+- Forking a self-play position 8 ways (real hands, shared future decks) and subtracting the siblings' mean leaves residual variance 0.136 / 0.072 / 0.027 at the start of Age I / II / III (3p), against 0.221 / 0.139 / 0.085 for rank - V. At 7p: 0.081 / 0.053 / 0.015 vs 0.133 / 0.084 / 0.060. A same-position group baseline would cut PPO's noise 2-4x for later-age decisions.
+- Test queued: x7a self-play only, x7b half self-play and half vs the champion, x7c control (bps2's flags), 100 min each from bps2.
+
+### Are close calls ties? (tie probe, x6a / x6b, big-ppo-shaping-2 self-play)
+
+Each probed decision plays the policy's top two moves on in the same 256 worlds (network greedy after), 1000 decisions per row. "Close" = top-2 logit gap < 1.0, which is about 10% of decisions. "Decided" = the paired difference has |z| > 2 (4.6% by chance). Differences in rank points.
+
+| | true gap rms | decided | top better | second better |
+|---|---|---|---|---|
+| 3p close | 14.2 | 39.4% | 20.0% | 19.4% |
+| 3p any | 19.1 | 52.5% | 39.0% | 13.5% |
+| 7p close | 5.1 | 39.3% | 20.3% | 19.0% |
+| 7p any | 9.1 | 61.3% | 49.9% | 11.4% |
+| 3p close, oracle worlds | 16.3 | 41.9% | 21.9% | 20.0% |
+| 7p close, oracle worlds | 9.6 | 41.9% | 20.6% | 21.3% |
+
+- Close calls are not ties: 4 in 10 have a clear winner, and the policy picks it half the time. It is coin-flipping real decisions.
+- The larger loss is outside close calls: on 11-14% of all decisions the second move is clearly better than the one the policy is sure of.
+- Seeing the real hands barely changes this, so the gap is in the policy's judgment, not in hidden information.
+- The signal exists but needs many shared worlds to resolve: per-decision se about 1.5 rank points at 256 worlds, so about 6 at 16. PPO's single noisy return per move cannot resolve it. Next: z-gated search (`--search-z`, 256871d) in the arena (x9a vs x5b, same deals) and as ExIt labels (x9b vs x6c); sibling-baseline PPO (`--fork-groups`, b0a5588, x8a vs x7a).
+- MCTS's correction for the shaped value (x6e) moved it +0.4 / +1.3, within noise. Shaping is not why MCTS trails rollouts by 5 at 3p.
+- Gate calibration (simulated from x6a's means and se, top two moves only, /tmp-script `gate_sim.py`): at 16 worlds plain argmax switches 26% of decisions and is right on 67% of switches (3p; 7p 29% / 61%). z = 2 switches 6% and is right on 97% (7p 3% / 94%). Expected gain per searched decision is highest without the gate (3p +2.3 rank points vs +1.8 at z = 2; 7p +0.5 vs +0.3), so at play time the gate should cost a little: expect x9a slightly below x5b. The gate's case is ExIt's labels, where plain search changes the move on ~40% of searched decisions (x6c search_agree 0.59-0.63) and x6c's first eval fell to 47.8 quick. More worlds help: 64 worlds make plain argmax right on 83% of switches (3p).
+
+### PPO opponents (x7, 100 min each from big-ppo-shaping-2, best.pt by quick arena)
+
+| Run | Standard | Field | vs bps2 standard / field |
+|---|---|---|---|
+| x7a self-play only (`--self-play-share 1.0`) | 54.2 (3p 36.2% / 56.3 pts, 7p 15.1% / 56.8) | **61.8** (3p 46.3% / 57.0, 7p 19.8% / 56.2) | +0.5 ± 2.1 / **+2.9 ± 2.2** |
+| x7b half self-play, half vs champion (stopped at 90 of 100 min) | 53.8 (3p 37.7% / 56.2 pts, 7p 16.7% / 56.4) | 59.1 (3p 42.0% / 56.2, 7p 20.2% / 56.0) | +0.1 ± 2.2 / +0.2 ± 2.2 (x7b - x7c: +0.3 ± 2.2 / +0.3 ± 2.4) |
+| x7c control (bps2's flags, 25% self-play) | 53.5 (3p 38.3% / 56.1, 7p 16.3% / 56.1) | 58.7 (3p 43.7% / 56.4, 7p 17.9% / 55.8) | -0.2 ± 2.2 / -0.2 ± 2.4 |
+
+x7a vs x7c: standard +0.7 ± 2.1, field **+3.1 ± 2.3 (A stronger)**. Dropping the tables of one learner among tuned bots helps on field and costs nothing on standard. x7a never met the field rival (soup-w2), so the gain is not exploitation. It runs about half as many iterations per minute (all seats learn, 49k rows vs 20k). Not accepted (standard is a tie), but self-play only should be the default for later PPO.
+
+Playing the champion on half the tables (x7b) gives nothing over the control; self-play only (x7a) is the better use of tables.
+
+### ExIt and oracle distillation (x6c / x6d, 2 h from big-ppo-shaping-2, ungated 4 x 16 labels)
+
+| Run | Standard | Field | vs bps2 (standard) |
+|---|---|---|---|
+| x6c ExIt | 52.0 (3p 33.3% / 55.0 pts, 7p 16.3% / 56.5) | 59.8 | -1.8 ± 2.2 |
+| x6d ExIt, oracle search | 50.4 (3p 31.5% / 54.5, 7p 14.7% / 55.6) | 58.7 | **-3.3 ± 2.3 (bps2 stronger)** |
+| x9b ExIt, labels z-gated at 2 (stopped at 89 of 120 min) | 53.5 (3p 37.3% / 55.7, 7p 15.1% / 56.4) | 59.3 | -0.3 ± 2.0 (field +0.4 ± 1.9) |
+
+Oracle vs plain: -1.6 ± 2.1. Distilling an oracle search does not help: the oracle sees hands the student cannot, so its labels are partly unlearnable. Both ExIt runs changed the move on ~37% of searched decisions (search_agree 0.62-0.63), mostly noise per the gate results. x9b runs ExIt with z-gated labels.
+
+Gated labels stop ExIt from hurting (x9b - x6c +1.5 ± 2.2) but it still does not improve on its start: search_agree 0.91, so only 9% of searched decisions get a new label, and those carry ~+0.03 rank each. ExIt at this budget is not worth GPU time; the search's strength stays at play time.
+
+### Sibling-baseline PPO (x8a, `--fork-groups 64 --fork-size 8`, self-play only, 100 min from bps2)
+
+| Run | Standard | Field | vs bps2 standard / field | vs x7a standard / field |
+|---|---|---|---|---|
+| x8a | **56.0** (3p 37.2% / 56.7 pts, 7p 16.0% / 56.9) | **62.1** (3p 46.5% / 57.0, 7p 21.0% / 56.8) | +2.2 ± 2.2 / **+3.2 ± 2.4** | +1.7 ± 2.1 / +0.3 ± 2.1 |
+| y5 from x8a, `--fork-groups 128 --fork-size 16`, 110 min | **56.5** (3p 39.7% / 56.6 pts, 7p 17.3% / 56.9) | **62.5** (3p 46.7% / 57.2, 7p 20.7% / 56.5) | **+2.8 ± 2.2 / +3.6 ± 2.2** | y5 - x8a: +0.6 ± 2.0 / +0.4 ± 2.2 |
+| y9 from y5, `--fork-size 32`, 45 min | 55.9 (3p 39.2% / 56.7 pts, 7p 16.3% / 56.9) | 61.8 (3p 47.2% / 57.1, 7p 21.4% / 56.4) | - | y9 - y5: -0.7 ± 1.9 / -0.7 ± 1.8 (n.s.) |
+| y1b from x8a, x8a's flags, 125 min | 56.2 (3p 40.2% / 56.8 pts, 7p 17.0% / 56.7) | 59.9 (3p 44.2% / 56.7, 7p 21.0% / 56.3) | **+2.4 ± 2.2** / +1.0 ± 2.4 | y1b - y5: -0.3 ± 2.0 / **-2.6 ± 2.2 (y5 stronger)** |
+
+The best network so far on both suites, though only field is significant against bps2. Forked rows are half of each batch and iterations take 2.2 s against x7a's 1.4 s, so it got about 60% of x7a's updates in the same time. Continued as y1 (from x8a). y4 tests whether the fork baseline lets PPO improve the 512-wide distillation, which plain PPO degraded (x3).
+
+y5 (four times the forked rows, 82% of each batch) is the first network significantly stronger than bps2 on both suites, so it clears the acceptance bar against the previous best. Its gain over x8a is within noise: forks help, more forks help little. Continuing x8a with its own flags (y1b) did no better than x8a, and y5 beats it on field, so the extra forks are what kept improving. y4 (forks on the 512-wide distillation x1) drifted down on quick evals, 53.3 to 49.7, like plain PPO on that network (x3), so width is not the bottleneck PPO can use.
+
+### Offline 256-world labels (ExIt paid once) — planned 2026-12-08
+
+Why: online ExIt (x6c, x9b) failed with 4 x 16 one-hot labels used once. At 16
+worlds one decision's estimate has a standard error of ~6 rank points, and
+network gains vanish under search, so better play has to come from a network
+that has absorbed a *strong* search. ZeusAI used ~60x more search per label,
+soft targets and ~420k games. y10 showed 256 worlds resolve calls 16 cannot
+(+6.5 at 3p).
+
+How (`trainer label` / `trainer fit`, `offline_exit.py`):
+
+1. **Label** (3p first): y5 plays greedy self-play; every open decision (or
+   `--label-share`) is searched with 4 candidates x 256 worlds. Each shard
+   stores the position, each candidate's mean rank score, its paired z
+   against the top move, the game's outcome and a game id. One shard per
+   15 min, mirrored to HF.
+2. **Fit** from y5 on all shards, several epochs (the dataset is reused, not
+   thrown away after one step). Policy target: y5's own distribution with
+   the candidates' mass reweighted by `prior x exp(1.7 z)`, so undecided calls
+   leave the policy alone and only resolved ones move it. Value target: the
+   top move's mean over 256 worlds. Every 10th game is held out; the log
+   reports held-out loss, agreement with the search's pick and value error.
+   best.pt by held-out search gain (the search's mean for the network's move
+   minus the prior top move's), since a quick arena swings ~3 between epochs.
+
+Cost sketch: y10 ran 3.7 s per 3p table on shared molab, ~0.2 s per searched
+decision; with `--threads 4` alone, ~0.07 s. 90 min gives ~50-80k labels.
+
+Accept if the fitted network beats y5 on standard and field (`compare`), and
+check that it still gains under search (y7-style 4 x 16 arena). If labels at
+3p help, extend to 7p (where adaptive worlds match 256 at a third the cost).
+
+| Run | What | Result |
+|---|---|---|
+| z1-label-3p-256 | 4 x 256 labels, 3p, 95 min, `--threads 4` | ~15.8 labels/s; shard 0 (15 min): 14.2k labels, 256 games. Search changes y5's top move on 11.3% of rows, mean \|z\| 3.4 |
+| local fit, shard 0 only | 12k train / 1.4k held out, from y5 | Learns the search's corrections but over-generalises: held-out rows the search changed 0% -> 11% (lr 1e-4, 4 ep) / 20% (lr 1e-3, 12 ep; train 49%, memorising); rows it kept 100% -> 97% / 91%. Held-out gain +0.0018 of a 0.021 ceiling; quick 55-59 vs y5 56.1 (noise). Data-bound: wait for all shards |
+| z1 final | all 7 shards | 82,304 labels, 1,472 games, 95 min (shard 3 slowed by z4 sharing the CPUs). Search changes y5's move on 11.5% of rows; those changes are confident (86% z > 2, median z 5.5) and large (median +0.13 rank score), spread over the game (Age I/II/III: 11/16/6% of rows changed, 26/39/35% of the gain) |
+| z2a-fit-3p | 71k train / 7.9k held out, z-scale 1.7, lr 3e-4, 20 epochs | **No gain.** Held-out gain peaks +0.0005 (ceiling 0.022), agreement 0.881 -> 0.86, quick 53-58. Value MSE 0.047 -> 0.043 |
+| z2b-fit-3p-z4 | same, z-scale 4 | **Worse.** Held-out gain -0.0002 to -0.0015, agreement 0.81 -> 0.77 |
+| z8-fit-3p-z1z3 | z1 + z3: 354k train / 39k held out (5x z2a), from y5 | **No gain; data is not the bottleneck.** Held-out gain peaks +0.0007 (ceiling 0.0204) vs z2a +0.0005. Agreement 0.908 -> 0.888, value MSE 0.048 -> 0.044. Standard 55.8 (3p 56.8: 38.5% / 56.4 pts; 7p 54.8: 15.6% / 56.7), field 62.1 (3p 46.0% / 57.1; 4p 36.7% / 55.8; 7p 21.0% / 56.5); compare vs y5 -0.7 ± 1.4 / -0.4 ± 1.6, n.s. |
+
+Suites (vs y5: standard 56.5, field 62.5): z2a standard 56.5 (3p 39.3% wins,
+56.3 pts; 7p 16.7%, 56.7), compare -0.1 ± 1.7 n.s.; field 59.7, compare
+-2.8 ± 1.7, y5 stronger. z2b standard 54.4, -2.1 ± 1.7 y5 stronger; field
+60.5, -2.0 ± 1.9 y5 stronger. Not accepted.
+
+Verdict so far: with ~80k labels the policy memorises the search's
+corrections without generalising them (train loss falls, held-out flat).
+ZeusAI used ~100x more games. z3-label-3p-64 collects ~4x more (cheaper)
+labels for one more fit; z5a-d test whether the better value head helps a
+value-cut search instead.
+
+Value-cut rollouts (z5a-d, y5 + search vs 2 champions, 3p, 640 tables, 4 x 16,
+`--search-z 1`, run concurrently):
+
+| Run | Rollouts | Strength | Wins / points | Seconds |
+|---|---|---|---|---|
+| z5a | full games | 67.8 ± 2.8 | 50.6% / 57.0 | 109 |
+| z5b | cut at 6 steps, y5's value | 68.9 ± 2.9 | 53.3% / 57.2 | 73 |
+| z5c | cut at 12 steps, y5's value | 71.9 ± 2.8 | 56.7% / 57.6 | 104 |
+| z5d | cut at 6 steps, z2a's value (fit on search means) | 68.8 ± 2.9 | 53.8% / 56.9 | 65 |
+
+± is each run's 95% half-width; a difference between two runs has about
+±4.0 (unpaired). Depth 12 minus full is +4.1, at the edge; 12 minus 6 is
++3.0, n.s. A cut can plausibly *help*: at 16 worlds the noisy tail of each
+rollout is replaced by the value estimate, with a sweet spot between too
+much trust in the value head (6) and too much tail noise (full). Depth 12
+saves little time (104 vs 109 s), depth 6 ~1.5x (times rough: runs shared
+the machine). Unresolved; needs ~4x the tables. z2a's better value MSE does
+not show up as stronger search.
+
+Settled with 2,560 tables (z6a-c, same deals; difference ±2.0):
+
+| Run | Rollouts | Strength | Wins / points | Seconds |
+|---|---|---|---|---|
+| z6a | full games | 69.6 ± 1.4 | 54.1% / 57.3 | 407 |
+| z6b | cut at 6 | 69.2 ± 1.4 | 53.5% / 57.4 | 253 |
+| z6c | cut at 12 | 70.4 ± 1.4 | 54.9% / 57.4 | 378 |
+
+Depth 12 minus full +0.8, minus depth 6 +1.2: all n.s. z5c's +4.1 was
+noise. A depth-6 cut plays as well as full rollouts at 1.6x the speed, so
+it is the cheap setting for labels and play-time search.
+
+Shorter cuts (z7, same setup, 2,560 tables): the value head cannot stand in
+for more than the last few steps.
+
+| Cut at | 6 (z6b) | 5 | 4 | 3 | 2 | 1 |
+|---|---|---|---|---|---|---|
+| Strength | 69.2 | 67.4 | 64.1 | 60.9 | 56.1 | 45.4 |
+| Wins / points | 53.5% / 57.4 | 51.4% / 57.3 | 47.3% / 56.8 | 43.0% / 56.5 | 38.7% / 56.3 | 29.0% / 55.0 |
+| Seconds | 253 | 220 | 205 | 159 | 129 | 91 |
+
+Depth 6 is the knee. Depth 1 (the value head right after each candidate
+move) plays far *worse* than y5 without search (~57 here): the value head
+cannot rank moves, the policy can. So search's edge comes from playing the
+position out, and a value head trained on outcomes is the weak part of the
+network.
+
+### Science and style checks (2026-12-08, 3p)
+
+Self-play, 1,000 deals each, `env.result()` breakdowns (guilds count as
+commercial). Winners: average points; share of science-led winners (>= 20%
+of points from science) and their science share.
+
+| Agent | All seats avg | Winners avg | Science median / Q3 / mean | Science-led winners |
+|---|---|---|---|---|
+| y5 | 56.3 | 61.7 | 0 / 28 / 13.5 | 43%, 67% of points |
+| champion | 55.5 | 60.8 | 0 / 28 / 12.9 | 37%, 70% |
+| tuned | 51.4 | 58.6 | 16 / 25 / 15.1 | 64%, 46% |
+| top BGA humans (Bettker 2021, 1st ed.) | 53.8 | ~59 | 1 / 21 / 11.9 | 28%, ~42% |
+
+The network is not missing science: it has the humans' two winning styles,
+with more and deeper science (self-play tables contest greens less).
+
+Style under search (searching y5 vs greedy y5 against 2 champions, paired
+on the same deals, `search_arena` breakdowns):
+- 4 x 16, 1,000 deals: rank +12.4, points +0.58 ± 0.45; science +0.2 ± 0.9,
+  wonder +0.3 ± 0.25, every other category within ± 0.1. Same style.
+- 4 x 64, 300 deals: rank +16.6, points +1.2 ± 0.8; science -2.0 ± 1.6,
+  military +1.0 ± 0.9, wonder +0.7 ± 0.4. If anything, more search leaves
+  science slightly *less* often (science-led games 46% to 42%).
+
+So search finds better moves within the same style, not a different
+strategy. Training without search against search opponents would face the
+same styles, only played better; low priority.
+
+### Overfitting checks: opponents outside the lineage, denial (2026-12-08, local)
+
+Worry: y5 learned tactics that only work against copies of itself. Scratch
+scripts in `/tmp/q4/robust` (`robust.py`, `adapt.py`); same deals for every
+candidate, seats rotated. "Sampled champion" plays the champion's softmax
+(T = 1) instead of its argmax: varied, mistake-prone, human-ish.
+
+Rank / win % / avg points:
+
+| Opponents | tuned | ppo-v1 | champion | rival | y5 |
+|---|---|---|---|---|---|
+| 3p, 2 sampled champions (500 deals) | 8.8 / 3.3% / 43.4 | 16.2 / 7.3% / 47.1 | 52.1 / 35.3% / 55.9 | 43.1 / 26.9% / 54.2 | **57.0 / 40.7% / 56.8** |
+| 3p, 2 tuned | 50.0 / 33.5% / 51.1 | 88.0 / 79.5% / 60.7 | 98.2 / 96.4% / 63.5 | 96.8 / 94.2% / 63.1 | **98.4 / 97.0% / 64.6** |
+| 3p, 2 heuristic | 85.3 / 76.7% / 62.7 | 95.6 / 91.9% / 66.3 | 99.3 / 98.5% / 68.0 | 98.6 / 97.3% / 67.8 | **99.3 / 98.6% / 69.6** |
+| 3p, 2 greedy | 99.3 / 98.8% / 52.6 | 99.7 / 99.3% / 56.8 | 99.9 / 99.7% / 59.3 | 99.8 / 99.7% / 56.7 | **100 / 99.9% / 61.4** |
+| 5p, tuned + heuristic + sampled champ + greedy (200) | 58.8 / 6.2% / 51.1 | 70.4 / 14.8% / 55.1 | 78.1 / 29.7% / 59.6 | 75.4 / 23.2% / 57.7 | **80.3 / 36.7% / 61.5** |
+
+y5 is best against every field, by the most points too.
+
+Denial: 3p against two champions that build every card of one kind they
+legally can (+20 on those logits; +3 barely changed their play). 300 deals.
+y5's points by category (civilian / military / treasury / science /
+commercial / wonder), rank:
+
+| Opponents hoard | y5 mix | y5 rank, pts | champion rank, pts |
+|---|---|---|---|
+| nothing (plain champion) | 14.9 / 5.3 / 3.5 / 15.2 / 10.0 / 7.8 | 56.4, 56.8 | 50.0, 55.9 |
+| science (green) | 19.2 / 9.6 / 4.1 / **5.1** / 12.2 / 8.6 | 77.3, 58.7 | 72.8, 57.9 |
+| military (red) | 15.7 / **-0.1** / 4.1 / 19.6 / 10.1 / 7.5 | 71.6, 57.0 | 63.4, 55.3 |
+| coins (yellow) | 15.4 / 7.6 / 3.2 / 15.5 / **9.3** / 6.8 | 75.3, 57.8 | 71.0, 56.7 |
+| resources (brown, grey) | **13.1** / 7.4 / 3.0 / 17.5 / 11.0 / 7.8 | 80.8, 59.8 | 74.1, 58.2 |
+
+y5 switches: science denied -> civilian +4.3, military +4.3; military denied
+-> concedes the arms race, science +4.4. Its points hold or rise in every
+case, and its edge over the champion *grows* (+4.3 to +8.2 rank) against
+off-style tables, the opposite of a self-play specialist. Limits: every
+opponent is a bot; no human games to test against.
+
+Exploitability, z4-exploit-y5: 25 min PPO from y5 against tables of frozen
+y5 only (lr 3e-4, kl-max 0.05, 2,207 iterations). Its training rank against
+y5 fell from 0.48 to 0.44 and never rose. Greedy, against y5 tables: 3p rank
+43.9 ± 0.9, 29.0% wins, 55.4 pts (mirror y5: 33.3%, 56.1); 7p 46.7 ± 1.0,
+13.0% wins, 55.3 pts (mirror 14.3%, 56.5). PPO found nothing to exploit, as
+with soup-w2 (s4b). A weak exploiter, but no cheap hole either.
+
+### Training signal from y5 (w0-w3, 25 min each, queued 14:11 CET)
+
+Question: can a better PPO signal teach the network the moves search finds?
+Judged against y5 and against w0, the same-length continuation of y5's
+recipe (a 25-min screen cannot be judged against a 10-hour model).
+
+| Run | Change vs w0 | Result |
+|---|---|---|
+| w0-ctrl-y5-25 | y5's recipe, 128 x 16 forks | standard 55.6 (3p 37.7% / 56.3 pts, 7p 16.4% / 57.0); field 61.5. vs y5 -1.0 ± 1.7 / -1.0 ± 1.9 n.s. |
+| w1-greedy-forks (bold) | `--fork-greedy`, 512 x 16 forks: copies sample one move, play on greedily; only that move trains | standard 55.3 (3p 38.8% / 56.7, 7p 14.4% / 56.8); field 62.2. vs y5 -1.3 / -0.3, vs w0 -0.3 / +0.7, all n.s. Half the iterations (198 vs 341) |
+| w2-margin-reward (bold) | `--margin-reward 0.5`: reward = rank + 0.5 x final margin / 50 | standard 55.5 (3p 38.3% / 56.4, 7p 15.7% / 56.9); field 63.0. vs y5 -1.1 / +0.5, vs w0 -0.1 / +1.5, all n.s. |
+| w3-big-batch | `--games 4096 --fork-groups 512`: 4x the data per update | standard 55.6 (3p 37.2% / 56.3, 7p 15.3% / 56.9); field 62.5. vs y5 -0.9 / -0.0, vs w0 +0.1 / +1.0, all n.s. 98 iterations |
+
+The arena cannot tell 25-min runs apart. A finer probe (`/tmp/q4/probe/search_gain.py`,
+not committed): on z1's 79k labelled positions, the 256-world search mean of
+each network's move minus that of y5's move (x1000; ceiling ~+22; z2a's
+fit on these labels reached +0.5 on held-out rows):
+
+| Network | Gain | Moves changed vs y5 | Picks the search's move where it confidently differs |
+|---|---|---|---|
+| w0 control | -0.06 ± 0.37 | 12.0% | 9.4% |
+| w1 greedy forks | -0.78 ± 0.37 | 12.8% | 10.0% |
+| w2 margin reward | -0.06 ± 0.36 | 12.7% | 10.0% |
+| y9 (45 min, forks 32) | -0.22 ± 0.38 | 13.6% | 10.9% |
+| w3 big batch | +0.01 ± 0.33 | 9.2% | 8.0% |
+
+PPO from y5 churns ~12% of moves in 25-45 min with zero net search gain:
+the changes are as often worse as better. 4x the data per update (w3)
+churns less (9%) but gains no more. That is the noisy-signal
+diagnosis measured directly. Greedy forks are slightly worse (their
+continuations are off-policy and deterministic, so one world decides).
+
+### Night wonder sides (2026-12-08)
+
+Until c2ea980 every training table and benchmark suite dealt Day boards
+only. The v3 features describe each Wonder stage by its effects (no board
+id), so a network can play Night boards zero-shot. New `sides` suite
+(champion opponents, also never trained on Night) and `--wonder-sides`.
+
+| y5 | 3p vs champion | 7p vs champion | 7p vs tuned |
+|---|---|---|---|
+| Day (standard) | 57.4 (39.7% / 56.6 pts) | 55.6 (17.3% / 56.9) | 91.1 (66.7%) |
+| Random sides | 56.9 (40.5% / 57.3) | 52.9 (16.9% / 56.7) | 90.5 (64.3% / 61.5) |
+| Night only | 55.3 (36.7% / 57.8) | - | - |
+
+sides strength 54.9 vs standard 56.5. y5 transfers to Night boards with at
+most a small loss (7p -2.7, within noise); against tuned, whose rules do not
+care about sides, it loses nothing. w4-sides-random (25 min from y5 on
+random sides; control w0) tests whether training on them adds anything.
+
+w4 result (vs equal-length control w0): sides 54.9 vs 54.7 (+0.1 ± 1.9
+n.s.); Night 3p 57.8 (40.0% / 58.4 pts) vs 51.7 (33.3% / 57.4), each
+±3.6-3.9, borderline; standard 54.5 vs w0 55.6 (-1.1 ± 2.1 n.s.). Training
+on random sides adds nothing measurable in 25 min. Keep `--wonder-sides
+random` in label/fit runs for coverage; no dedicated run.
+
+Other distribution gaps (checked 15:35 CET): `trainer label` takes one
+player count, so all search labels (z1, z3, z9) are 3p while fits are
+scored at 7p too. y5 trains on 3p and 7p only, but 4p vs rival matches 3p
+(rank 0.641 vs 0.639); 5p/6p are never measured. VecEnv deals base game
+only and v3 features cannot describe expansions (fine for a base-game
+target).
+a4bd4a0: `trainer label --players 3,7` plays one table group per count and
+mixes them in each shard (local 1-min smoke: 3p 1/3, 7p 2/3 of rows; game
+ids disjoint; fit runs).
+
+### Next: search as the training signal (2026-12-08, 15:26 CET)
+
+PPO's signal is exhausted from y5 (w0-w3, probe above). Plan: label with
+search at scale, fit, relabel with the fitted network (offline ExIt rounds).
+z8 (fit on z1 + z3, ~400k rows) tests whether held-out gain grows with data.
+New label recipe (70fd803): adaptive worlds 16 -> 128 (`--search-worlds-max`),
+rollouts cut at 6 steps, random sides; each row stores the worlds it played.
+z9-label-3p-adaptive (95 min, `--threads 4`) measures its labels per hour
+and mean worlds per row against z3 (fixed 64, 318k in 95 min). Also to try:
+value targets from many depth-6 rollouts (reanalyse), since the value head
+cannot rank moves (z7 depth 1: 45.4).
+
+### Value head: targets or inputs? (2026-12-08, 15:45 CET, local probe on z1)
+
+z1's 79k rows (3p, 256 worlds), held-out MSE against the search mean of
+the top move. A single rollout varies 0.070 around that mean, so the
+target's own noise is ~0.0003: a value function of the information state
+could reach ~0.
+
+| value estimate | MSE | Age I | Age II | Age III |
+|---|---|---|---|---|
+| constant | 0.096 | 0.043 | 0.089 | 0.155 |
+| y5 head (shaped, as is) | 0.047 | 0.023 | 0.043 | 0.078 |
+| fresh head on y5 state, search target | 0.047 | 0.021 | 0.040 | 0.079 |
+| fresh head on y5 state, outcome target | 0.050 | 0.025 | 0.046 | 0.080 |
+| wide MLP on raw obs (71k rows only) | 0.064 | 0.022 | 0.053 | 0.120 |
+
+Cleaner targets buy 0.003; the error is ~170x the target noise and sits
+in what the network computes from its inputs (R^2 only ~0.5 in Age III,
+though each seat's running score is in the observation). So "better value
+targets" alone will not fix depth-1 search. Next: does it fall with data
+and width (value_scale.py: 1.5M outcome rows from y5 self-play), and is
+the missing piece the hands seen this age (the search's determinizer
+keeps them; y5's observation does not)? Queued z10a/b: search-arena at
+depth 1 / 2 with z8's value head (fit on search means) vs z7's y5 value
+(45.4 / 56.1).
+
+Follow-ups (local, 15:45-16:00 CET):
+
+| value estimate (same yardstick) | MSE |
+|---|---|
+| MLP 256 on obs, 100k outcome rows (y5 greedy 3p) | 0.066 |
+| same, 400k rows | 0.054 |
+| same, 1.5M rows | 0.043 |
+| MLP 1024, 1.5M rows | 0.044 |
+| `trainer value` 2 CPU min, 3p Day, minibatch 1024 (10M streamed rows) | **0.040**, still falling |
+| `trainer value` 2 CPU min, 3p+7p random sides, minibatch 4096 | 0.046 (flat) |
+
+Outcome MSE on held-out self-play, obs only 0.1152, + remembered hands
+0.1156, + every hand 0.1147: the hands add nothing (as #1 `--memory`, #4
+`--oracle` and x5 oracle search already suggested). The value head is
+starved of data, not of inputs or target quality: PPO trains it through a
+shared 128-wide state on shaped returns. 81795d8: `trainer value` (separate
+MLP on fresh greedy self-play, best.pt by held-out search-mean MSE) and
+`--value-model` for every rollout search. z11a-value-3p-day queued 15:57
+(60 min, hidden 512, `--threads 2`; z9's later shards share the CPUs, so
+read z9's throughput from its first shards).
+
+
+Value nets in search (3p vs champion, 2560 tables, 4 candidates x 16
+worlds, `--search-z 1`; rating with win share / avg points):
+
+| leaf value | depth 1 | depth 2 | depth 3 |
+|---|---|---|---|
+| y5 head (z7) | 45.4 | 56.1 | 60.9 |
+| z8 head, fit on search means (z10a/b) | 45.4 | 55.3 | |
+| `trainer value` 2 min, greedy data (eval 0.040) | 41.9 ± 1.6 (25.9% / 54.3 pts) | | 59.8 ± 1.5 (43.0% / 56.0 pts) |
+| same with `--explore 0.1` (eval 0.042) | 41.7 ± 1.5 (24.8% / 54.0 pts) | | |
+
+A lower state-value MSE does not rank depth-1 candidates better: the
+candidates' value gaps (~0.01-0.13) sit far below the per-state error
+(std ~0.2), and what matters is whether the error is shared across
+siblings, which an MSE on on-path states does not measure. Exploring
+toward the candidates' successor positions did not help either.
+At depth 3 the gap closes to noise (59.8 vs 60.9): the deeper the cut,
+the less the leaf value matters, and this net is no better there either.
+z11a (60 GPU min, hidden 512) gets the same depth 1 / 3 arenas.
+
+### Sibling probe: does any value head rank a position's moves?
+
+`/tmp/q4/probe/sibling_probe.py` (local, 16:15-16:27 CET): 28.6k roots
+from y5 greedy 3p self-play, each of the top 4 moves played in 16 shared
+worlds to the end. A head picks by its mean over worlds 0-7 of V(after the
+move); the pick is scored by worlds 8-15's outcomes against the policy's
+top move (rank score x100; true move values within a root spread std 10.5).
+
+| pick by | gain over top move | moves changed |
+|---|---|---|
+| full rollouts, 8 worlds | **+2.92 ± 0.19** | 36% |
+| y5 head | -0.70 ± 0.15 | 29% |
+| `trainer value` 2 min, greedy / explore | -0.85 / -0.72 | 31% / 29% |
+| fit here (23k roots), MSE only | -1.29 ± 0.18 | 35% |
+| fit here, + 10 x sibling-difference loss | -0.74 to -0.81 | 30% |
+| fit here, + 100 x sibling-difference loss | -0.59 ± 0.15 | 29% |
+| same, 25% / 50% of the roots (beta 10) | -0.75 / -0.57 | |
+| 2-min net fine-tuned, beta 10 / beta 0 | -0.88 / -1.05 | |
+
+The yardstick matches the arena (depth 1 45.4 < no search ~57 < full
+69.6) at a fraction of the cost. No value head beats the policy's own
+ranking; fitting the differences helps (+0.5 over MSE) but only to y5's
+level on 23k roots, with no clear slope over data. 449229b adds this as
+`trainer value --siblings` (best.pt by the pick gain); z12a (beta 10, 8
+worlds) and z12c (beta 100, 16 worlds) queued 16:28 for 60 min each, 30x
+the local data.
+z11a finished 16:58: best eval MSE ~0.036 (60 GPU min, 180M+ rows). z12a/c
+after 20 min (pick gain, rollout ceiling in brackets): z12a beta 10
+-0.79 -> -0.49 ± 0.07 (+2.1), z12c beta 100 flat ~-0.7 (+2.7). z12b
+queued 16:59: z11a fine-tuned with beta 10, lr 3e-4, 45 min.
+
+### Is memory the gap between search and the network?
+
+Fits on search labels memorise the corrections without generalising (z2a,
+z8: 5x data, held-out gain +0.0007 of 0.020), and value nets cannot rank
+siblings. Both point at an information gap rather than capacity or data:
+the search's worlds keep every hand the seat saw this age
+(`agents::rollout::determinize`), and in 3p every hand returns to its seat,
+so from turn 4 the search knows all hands; the network's observation has
+none. #1 `--memory` failed under PPO's noisy signal, and hands did not lower
+outcome MSE, but neither tested move ranking against search. 02d7bd7: label
+shards keep remembered hands; `fit --memory`. z13-label-3p-memory queued
+17:05 (z9 recipe, 75 min, `--threads 2`); then fit with and without
+`--memory` on the same rows.
+
+z12 at 17:10 CET (pick gain ± 0.07-0.09; rollout ceiling +2.0 at 8 worlds):
+z11a itself (z12b chunk 0) **-0.26**, far better than y5's head (-0.70) or
+the 2-min nets (-0.85): state-value training at scale (180M rows) does
+help ranking, though the 1.5M-row MSE probe saw no width/data effect on
+ranking. z12b (z11a + sibling loss) reaches -0.07 / +0.03 / -0.08 / -0.10
+in chunks 1-5: level with the policy's own pick, not past it yet. Fresh
+sibling nets lag: z12a -0.49 at 19 min, z12c (beta 100) -0.64 at 38 min.
+z12 final (17:53): z12b (z11a + sibling loss, 45 min) levels at the
+policy's pick from chunk 1 on: last 5 chunks mean +0.02, best +0.09
+(± 0.07 each): parity, not past it. Fresh sibling nets stay behind: z12a
+-0.59, z12c -0.48 (last 5). z14 queued 17:54: depth-1/2 search arenas
+with z12b's value and depth 1 with z11a's (z7: 45.4 / 56.1 with y5's head).
+
+z14 search arenas (3p vs champion, 2560 tables, 4 x 16, z 1), leaf value:
+
+| leaf value | pick gain | depth 1 | depth 2 |
+|---|---|---|---|
+| y5 head (z7) | -0.70 | 45.4 | 56.1 |
+| 2-min greedy net | -0.85 | 41.9 | |
+| z11a (MSE, 60 GPU min) | -0.26 | 53.5 ± 1.5 (35.5% / 56.1 pts) | |
+| z12b (z11a + sibling loss) | +0.02 | **55.9 ± 1.6 (38.6% / 56.5 pts)** | **63.4 ± 1.5 (46.5% / 57.0 pts)** |
+
+The pick-gain yardstick orders the arena exactly. z12b at depth 2 (129 s)
+beats y5's head at depth 3 (60.9); depth 1 now matches no search (~57)
+instead of falling 12 below it. First value head that makes short search
+work. Depth 3 / 6 with z12b queued 18:00.
+z12b deeper (18:06): depth 3 **68.4 ± 1.4** (52.2% / 57.2 pts, 162 s) vs
+y5's head 60.9; depth 6 **70.1 ± 1.4** (53.8% / 57.3 pts, 244 s) vs 69.2;
+full games 69.6. With z12b, depth 3 matches full-game search: the value
+net replaces the last ~15 steps of every rollout. It does not raise the
+ceiling (the greedy rollouts set it), it makes reaching it cheap.
+
+## z15: PPO with z12b as a frozen critic (queued 18:20 CET)
+
+`selfplay --critic` (31eff7b) replaces the value head's baseline with z12b, so a
+low `--gae-lambda` credits each move by the value change it caused. All runs are
+3p Day (z12b only knows 3p), 25 min from y5, `--eval-every 0`.
+
+| run | critic | λ |
+|---|---|---|
+| z15-control-3p | value head | 0.95 |
+| z15a-critic-l95 | z12b | 0.95 |
+| z15b-critic-l50 | z12b | 0.5 |
+| z15c-critic-l0 | z12b | 0 (bold: pure one-step value change) |
+
+Judge on 3p first (the runs never see 7p), then standard/field and compare vs y5.
+
+molab reclaimed the sandbox at 18:43, 20 min into z15; `--eval-every 0` had saved
+nothing, so the wave was lost. 044c4f0 writes latest.pt every 5 min. Rerun as
+z15r-* from 19:13 (same flags), ahead of z16 and z17 in the queue.
+
+### z15r results (19:43, standard suite, --log)
+
+| run | λ | standard | 3p | 7p vs champion | vs y5 |
+|---|---|---|---|---|---|
+| z15r-control-3p | 0.95 | 54.8 ± 1.7 | 56.0 (39.7% / 56.6 pts) | 53.6 (14.7% / 56.6) | -1.7 ± 2.0 n.s. |
+| z15ra-critic-l95 | 0.95 | 54.9 ± 1.7 | 57.2 (39.8% / 56.3) | 52.5 (15.1% / 56.1) | -1.6 ± 1.9 n.s.; vs control +0.0 ± 1.9 (3p +1.2 ± 3.2) |
+| z15rb-critic-l50 | 0.5 | 52.9 ± 1.8 | 54.9 (37.5% / 56.8) | 51.0 (14.7% / 55.7) | -3.6 ± 2.3, y5 stronger |
+| z15rc-critic-l0 | 0 | 48.9 ± 1.9 | 48.3 (32.3% / 56.1) | 49.5 (11.9% / 55.1) | (clearly worse) |
+
+The lower λ, the worse: leaning on z12b's value changes hurts. A value head at
+parity with the policy is not good enough to bootstrap from; its errors cost more
+than the return's noise. The critic needs a clearly positive pick gain first
+(z17, then a sibling fine-tune), or PPO is not the place it pays.
+
+### z16: fit with and without memory on z13's labels (19:38-19:40)
+
+310k train / 34k held-out rows, ceiling 0.0191. Both reach held-out gain
+**0.0010** (plain and `--memory` identical; z8 +0.0007). Agreement with search's
+pick falls 0.881 -> 0.866 in both. **Memory is not why the policy can't learn
+search's picks**: the policy simply doesn't absorb them from offline labels.
+
+### Next wave (queued 20:20 CET)
+
+The capacity idea is already answered: distilling into 256x3 (#12) and
+512-wide (x1) copied the teacher, and PPO on the 512-wide net degraded (x3,
+y4). The "fit move differences" idea is mostly what `fit` already does: its
+target is prior x exp(1.7 z) over paired worlds, which is relative by
+construction. What the value net had and the policy fits lack is scale: 180M
+rows against 71k-354k. Depth-3 search with z12b labels at about 1M decisions
+per hour per slot (z14: 46k decisions in 162 s) against z13's 280k, at about
+the same strength.
+
+- z18a/b: depth 3 with z12b at full-game search's time, as 8 x 16 or 4 x 40.
+- z19a/b: depth-3 z12b labels, 3p Day, 2 x 120 min (seeds 20/21), then a fit
+  on ~10x z8's rows. If held-out gain still sits near +0.001, the policy
+  cannot absorb search at any practical scale and search stays at play time.
+- After z17: a 3+7p sibling fine-tune, then depth-3 search at 7p.
+- z19a/b failed at start: label seeds stop at 19 (700M + 10M per seed must
+  stay below the arena deals at 900M). Rerun as z19c/d with seeds 5/6.
+- z20 (asked for): depth 6 with z12b at 8 x 16
+  and 4 x 40, next to z18's depth-3 widths (depth 7-9 dropped: full games bound them).
+
+z18/z20 (3p vs champion, 2560 tables, z 1, z12b leaf value):
+
+| cut | 4 x 16 | 8 x 16 | 4 x 40 |
+|---|---|---|---|
+| depth 3 | 68.4 (52.2% / 57.2, 162 s) | 65.3 (48.7% / 56.4, 292 s) | 67.8 (51.8% / 57.1, 372 s) |
+| depth 6 | 70.1 (53.8% / 57.3) | 69.2 (54.0% / 56.9, 483 s) | **71.2** (55.3% / 57.5, 645 s) |
+| full games | 69.6 (54.1% / 57.3, 407 s) | | |
+
+Width does not pay: 8 candidates lose 1-3 (the extra moves are ones the
+policy rarely plays, and 16 worlds let one look best by luck); 40 worlds
+are level with 16 (± 1.4 each). Depth 3 at 4 x 16 stays the cheap choice.
+z19c/d label ~480k rows/hour each (mean 46 worlds, 32% past 16), half
+what the arena timing suggested: ~2M rows by 22:25, ~6x z8.
+z17 finished 21:40 CET: eval MSE 0.0331 on z1's 3p rows (z11a ~0.036),
+1.15B rows. z21 queued 21:42: z17 + sibling loss (z12b recipe) at 3+7p, 60 min.
+z19c/d done 22:25: 1.93M rows (16 shards). z21 done 22:45: pick gain from
+z17's -0.16 to about +0.03 over the last 5 chunks (best +0.09, ± 0.05),
+parity at 3+7p like z12b at 3p. Queued 22:56: z22 fit on all z19 shards
+(120 min); z23 depth-3 arenas with z21 at 3p and 7p, and 7p full-game
+search on the same tables (y7 at 7p: 59.7, 21.4% / 57.2).
+
+z22 (fit on 1.93M depth-3 z12b labels, 20 epochs, done in 3 min): held-out
+gain 0.0019 of a 0.0160 ceiling (12%), still creeping up at epoch 20;
+z16 0.0010 / 0.0191 (5%), z8 0.0007 / 0.0204 (3%). Agreement 0.809 ->
+0.813. Standard 57.0 ± 1.7 (3p 40.3% / 56.9 pts, 7p 16.4% / 56.9); compare
+vs y5 +0.4 ± 1.8, n.s. More data helps the fit a little, roughly doubling
+the gain per 5x rows, far too slowly to close a search gap of ~13.
+z23b (3p, depth 3, z21 leaf): 68.3 ± 1.4 (52.0% / 57.2, 197 s), level with
+z12b's 68.4: the 3+7p net loses nothing at 3p.
+z23a/c (7p vs champion, 2560 tables, 4 x 16, z 1): depth 3 with z21 62.1 ±
+1.2 (23.6% / 57.9 pts, 430 s); full games 60.2 ± 1.2 (21.5% / 57.3, 1029
+s). Paired: depth 3 - full **+1.9 ± 1.2**, +0.6 points per game. At 7p
+the cut search is stronger as well as 2.4x cheaper (y7 full at 7p: 59.7).
+Local CPU per decision (one game, 2 threads): full 4 x 16 ~18 ms (3p) /
+~31 ms (7p); depth 3 ~8 / ~13 ms; depth 6 with 4 x 1024 ~0.4 s / ~1.0 s.
+Queued 23:18-23:21: z24 (3p) / z25 (7p) depth 3 with z21 at 4 x 256,
+paired with z23b / z23a; z26 z21 + 90 min of sibling loss at 16 worlds
+per root, lr 1e-4, 3+7p.
+z27 queued 23:33: z20e (6 steps, 4 x 40) with z21 as leaf value.
+
+Dead ReLUs in y5 (greedy self-play, 3p + 7p, 22k states / 212k actions):
+encoders 0-9% dead; value head 17%; the scorer's hidden layer (state x
+action -> logit) 34% dead and 60% firing on under 1% of actions, median
+unit silent. The ranking layer runs on ~50 of its 128 units. Likely not
+the plateau: the 512-wide distillation (4x the scorer units) was no
+better (x1, x3, y4).
+
+z24 (3p, depth 3, z21 leaf, 4 x 256): 67.4 ± 1.4 (51.0% / 57.1 pts, 2318 s).
+Paired vs z23b (4 x 16, 68.3): -0.9 ± 1.0, points -0.15. 16x the worlds
+buys nothing at 3p (12x the time).
+z27 (3p, depth 6, z21 leaf, 4 x 40): 70.1 ± 1.4 (54.8% / 57.6 pts, 647 s).
+Paired vs z20e (same, z12b leaf, 71.2): -1.2 ± 1.4, points +0.09: level;
+the 3+7p z21 leaf matches the 3p-only z12b at depth 6 too.
+z25 (7p, depth 3, z21 leaf, 4 x 256): 62.8 ± 1.2 (23.1% / 58.0 pts, 6304 s).
+Paired vs z23a (4 x 16, 62.1): +0.7 ± 1.0, points +0.17 ± 0.22. n.s.;
+16x the worlds buys nothing at 7p either (~15x the time).
+z26 (z21 + 90 min sibling loss, 16 worlds, lr 1e-4, 3+7p, 28.7M rows):
+pick gain last-5 mean +0.048 (z21 +0.035), best +0.19, all 29 chunks
++0.062; each chunk ± ~0.056, so a small, noisy edge over z21.
+Queued 01:20 CET: z28 (z26 continued, 331 min) and z29 (1024-wide step-1
+net from scratch, 3+7p, 331 min), both ending ~06:52 before the 12 h cap.
+z28/z29 at 06:48 CET (both due to exit ~06:50): z28 (z26 continued, 98
+chunks, 99.7M rows) pick gain last-5 +0.079, last-20 +0.061, all +0.064,
+best +0.21 (z26 last-5 +0.048, z21 +0.035); no upward trend. z29
+(1024 wide, from scratch, 3.0B rows) eval MSE 0.0329, flat at the end
+(z17 at 512 wide: 0.0331): width buys ~0.0002.
+z28/z29 final (exited 06:51 CET): z28 102 chunks, 103.8M rows, pick gain
+last-5 +0.073, last-20 +0.075, all +0.064, best +0.214; z29 eval MSE 0.0329.
+Old server hit its 12 h cap; fresh server up 07:21 CET (044c4f0). Queued
+z28b (z28 latest.pt, sibling loss) and z29b (z29 latest.pt, 1024 wide), 95
+min each, started 07:22-07:23 CET, ending ~08:58 before the 09:01 arenas.
+z28b/z29b at 07:48 CET (HF mirror ~07:41): z28b 6 chunks, pick gain
++0.213, +0.165, +0.221, +0.137, +0.178, +0.134 (mean +0.175, each ± ~0.058;
+z28 last-5 +0.073). z29b loaded z29 (chunk 0 eval MSE 0.0329) but drifted
+to 0.0351-0.0360 within 2 chunks and stays there after 102 chunks: the
+restart (fresh optimizer/lr) costs ~0.0025 of eval MSE so far.
+z28b/z29b final: z29b exited 08:58 CET, 483 chunks, 964M rows, eval MSE
+0.0328 (recovered from the restart drift; z29 0.0329, z17 0.0331). z28b
+exited 09:01 CET, 34 chunks, 33.9M rows, pick gain last-5 +0.122, all
++0.139, best +0.277 (z28 last-5 +0.073, z26 +0.048, z21 +0.035).
+z30a (3p, depth 3, z28b leaf, 4 x 16): 67.1 ± 1.5 (51.1% / 57.0 pts, 160 s).
+Paired vs z23b (z21 leaf, 68.3): -1.2 ± 1.4, points -0.22 ± 0.21.
+z30b (7p, depth 3, z28b leaf, 4 x 16): 62.3 ± 1.2 (23.2% / 57.9 pts, 373 s).
+Paired vs z23a (z21 leaf, 62.1): +0.2 ± 0.8, points +0.07 ± 0.19.
+The sibling loss raised pick gain 3.5x over z21 (+0.035 -> +0.122) but the
+search plays no better: 3p slightly worse (points just under -0.2, at the
+edge of significance), 7p level. Pick gain does not transfer to arena
+strength at depth 3.
+
+### Perfect-information ceiling (fdeaf67, local, 2026-12-09 ~00:30 CET)
+
+`search-arena --clairvoyant --candidates 64 --worlds 1`: every move is played
+to the end in the real game (every hand, every later deal) with champion
+greedy in the other seats and y5 greedy for the searcher afterwards. The
+forecast matched the real game on 64/64 (3p) and 32/32 (7p) tables, so this
+is a one-step lookahead with an exact model: a lower bound on clairvoyant
+play. y5 vs champion, deals 950M+ (first 1024 / 512 tables of the z-arenas).
+
+| agent | 3p (1024 tables) | 7p (512 tables) |
+|---|---|---|
+| y5 greedy | 57.1 (39.8% / 56.7 pts) | 53.3 (15.4% / 56.1) |
+| honest search, best so far (y10 4x256, 320 tables) | 74.7 (60.9% / 57.7) | 64.0 (24.7% / 58.3) |
+| clairvoyant: cards + opponents' policy | **99.3** (98.6% / 60.1) | **93.6** (75.2% / 62.6) |
+| cards only (opponents modelled as y5, one line) | 59.0 (43.4% / 55.0) | 45.5 (14.6% / 52.9) |
+
+- Luck is not the ceiling: with full knowledge a one-step search wins 99% of 3p and 75% of 7p games.
+- Knowing the cards alone is worth little and a single exact-cards line with the wrong opponent model is worse than greedy at 7p: the search overfits one forecast.
+- The clairvoyant gain is knowing what the opponents will do. Earlier oracle runs (hands only) gave +0-2.
+
+Opponent model split (local, 4 x 16, z 1, same tables; paired vs y5-modelled honest search):
+
+| search knows | 3p (1024) | 7p (512) |
+|---|---|---|
+| sampled cards, opponents as y5 (honest) | 69.2 (54.5% / 57.2) | 61.3 (23.4% / 57.3) |
+| sampled cards, opponents as champion (`--model-opponents`, diagnostic) | 88.1 (79.2% / 59.4): **+18.9 ± 2.4**, +2.2 pts | 63.5 (25.0% / 57.7): +2.2 ± 2.7, +0.5 pts |
+| everything (`--clairvoyant`) | 99.3: +30.1 ± 2.3, +2.9 pts | 93.6: +32.3 ± 2.5, +5.4 pts |
+
+- 3p: predicting the opponents is the larger gap (+19), the cards the smaller (+11). Part of the +19 is exploiting champion specifically.
+- 7p: the opponent model barely matters (+2, n.s.); the gap is the cards (+30), mostly the later deals (hidden hands alone were +2 in x5c). Honest 7p search is close to what sampling the cards allows.
+
+Honest stand-ins for the opponents (3p, 1024 tables, `--rollout-opponent`, paired vs y5-modelled 69.2):
+rival 68.2 (53.0% / 57.0) **-1.0 ± 2.9**; x8a 70.7 (55.2% / 57.0) **+1.4 ± 2.6**; champion itself +18.9 ± 2.4.
+Move agreement with champion's greedy move (3p / 7p): y5 74.0 / 75.6%, rival 71.5 / 73.1%, x8a 75.0 / 76.4%;
+~82-86% where champion is sure (p > 0.9, 77% of moves), ~45% where it is not.
+The +19 is exploiting champion specifically: no stand-in helps. Search with sampled cards and a general
+opponent model is at its ceiling at both counts (3p ~70-75, 7p ~62-64 with more worlds).
+
+## Best agent for real play (2026-12-09, molab, search_arena at 6c526da)
+
+Research closed; question: the strongest agent at any cost per move. Searcher y5, z-gate 1,
+paired on the same deals (950M+). Ladder vs champion on y10's 320 tables (y10 = 4 x 256):
+
+| setting | 3p | 7p |
+|---|---|---|
+| y5 greedy | 55.8 (39.4% / 56.5) | 54.4 (16.6% / 56.4) |
+| 4 x 256 (y10) | **74.7** (60.9% / 57.7) | 64.0 (24.7% / 58.3) |
+| 4 x 1024 | 75.3 (62.5% / 57.7): +0.6 ± 3.4 | - |
+| 4 x 256 -> 1024 on close calls | - | 67.2 (30.3% / 58.8): +3.2 ± 2.8 |
+| 8 x 256 | 72.3 (58.4% / 57.3): -2.3 ± 4.6 | **68.8** (28.7% / 59.3): **+4.8 ± 3.2**, +1.0 pts |
+| every legal move x 256 | 73.4 (59.1% / 57.4): -1.2 ± 4.5 | 67.3 (25.9% / 59.0): +3.3 ± 3.2 |
+| 8 x 256 -> 1024 | - | 68.3 (29.1% / 59.3): -0.5 ± 2.7 vs 8 x 256 |
+| x8a 4 x 256 (vs y5 4 x 256) | 72.3 (57.5% / 57.6): -2.3 ± 5.0 | 65.9 (27.2% / 59.2): +1.9 ± 3.2 |
+
+- 3p saturates at 4 x 256; 7p wants 8 candidates (at 256 worlds the winner's curse that made
+  wider search hurt at 16 worlds is gone) and saturates there. Correction to the section above:
+  honest 7p search reaches ~68, not 62-64.
+- x8a and y5 search equally; y5 stays.
+
+Field, the chosen setting (3p 4 x 256, 4p+ 8 x 256) vs greedy y5 on the same tables:
+
+| field | tables | greedy | search | paired |
+|---|---|---|---|---|
+| 3p vs rival | 320 | 61.6 (44.7% / 56.9) | 71.6 (56.2% / 56.9) | +9.9 ± 4.6, +0.0 pts |
+| 4p vs rival | 160 | 57.5 (30.6% / 55.0) | 70.8 (46.9% / 56.3) | +13.3 ± 6.1, +1.3 pts |
+| 7p vs rival | 160 | 57.9 (16.9% / 56.1) | 70.1 (28.1% / 59.2) | +12.2 ± 4.1, +3.1 pts |
+| 7p mixed (rival, champion, tuned, heuristic, rival, greedy) | 320 | 80.1 (38.4% / 62.3) | 84.4 (46.6% / 63.9) | +4.3 ± 2.2, +1.6 pts |
+| 5p vs champion | 160 | 56.5 (26.9% / 56.6) | 75.5 (48.8% / 59.0) | +19.1 ± 5.4, +2.4 pts |
+| 6p vs champion | 160 | 53.0 (18.8% / 55.7) | 67.9 (31.9% / 58.5) | +14.9 ± 5.3, +2.9 pts |
+| 3p random sides vs champion | 160 | 54.4 (38.1% / 56.9) | 68.4 (51.2% / 57.7) | +14.1 ± 7.2, +0.8 pts |
+| 7p random sides vs champion | 160 | 53.2 (10.6% / 55.8) | 66.8 (27.5% / 59.7) | +13.6 ± 4.8, +3.9 pts |
+| 3p night sides vs champion | 160 | 56.2 (38.1% / 57.0) | 76.9 (60.6% / 59.6) | +20.6 ± 6.4, +2.5 pts |
+| 3p vs tuned | 160 | 96.9 (94.4% / 65.4) | 98.1 (96.2% / 64.3) | +1.2 ± 2.6, -1.0 pts |
+| 7p vs tuned | 160 | 92.6 (71.2% / 62.2) | 93.4 (74.4% / 62.6) | +0.8 ± 2.5, +0.4 pts |
+| 7p vs random | 64 | 100 (100% / 64.9) | 100 (100% / 65.4) | +0.0, +0.5 pts |
+
+- Search gains +10 to +21 everywhere there is room, including other networks, mixed tables and
+  boards training never dealt; the further from training (night sides), the larger the gain.
+- Against the bots greedy is already at the ceiling; search costs nothing there.
+- Rollouts model every opponent as y5 and still gain against bots and mixed tables.
+- Local cost (CPU, 2 threads, two games batched): 4 x 256 ~0.2 s per move at 3p, 8 x 256 ~0.7 s at 7p.
+
+Recommendation: y5, top 4 moves x 256 worlds at 3p, top 8 x 256 at 4-7p, keep the policy's
+move unless the search beats it at z > 1. More worlds or candidates buy nothing measurable.
+
+## Varied opponents, leagues and people (2026-12-09)
+
+### Rollout opponents that sample (round h, search_arena, y5 4 x 256, 3p, 320 tables)
+
+The search's rollouts play the other seats with the network itself. Letting those seats sample
+at temperature T (`--rollout-opponent-temperature`), the root greedy:
+
+| opponents at the table | greedy rollouts | T=0.5 | T=1 | T=5 | T=10 |
+|---|---|---|---|---|---|
+| champion@1 (sampled) | h1 71.4 (56.2% / 57.5) | h5 73.8 (58.4% / 57.7) | h2 74.6 (59.1% / 58.3) | **h11 79.1 (67.5% / 58.3): +7.7 ± 4.4** | h13 76.7 (61.9% / 58.2): +5.3 ± 4.6 |
+| champion (greedy) | b1a 72.3 (8x256), b2a 75.3 (4x1024) | - | h6 78.0 (63.4% / 57.8) | **h12 81.9 (68.8% / 58.6): +9.5 ± 4.1 vs b1a** | - |
+| 7p champion@1 | h3 66.7 (23.1% / 58.4) | - | h4 69.2 (28.1% / 59.0): +2.5 ± 4.3 | - | - |
+
+- Noisy rollout opponents help even when the real opponents are greedy (h12), so it is not about
+  modelling noisy opponents: varied continuations make a better estimate of a move's value.
+  T=5 is the best tried; T=10 starts to lose it.
+
+### Persona archive (a1b 3p, a2 7p; 20 min MAP-Elites over the champion, ceca23b)
+
+- 3p: 13 elites kept of 89 at 256 tables each; strength 30-54 (plain 49.0). Science 7.4-14.7,
+  military 0.6-7.1, civilian 10-25 points: the variety is mostly civilian against military.
+  The search's best (79.7) was selection noise; the final pass is the honest number.
+- 7p: 11 elites of 71; strength 34.6-54.2 (plain 48.6).
+- Match to BGA top players (mean W1/sd over eight measures): 3p plain 0.138 -> field of 6 0.125
+  (the champion already plays like them); 7p plain 0.219 -> field 0.148 (civilian, stages,
+  discards closer).
+- Live BGA tables (bga_live, 11 finished 3p base games so far): weaker players than the top-player
+  CSV, science 7.4 against 11.9, wonder 9.2 against 6.9. Plain 0.266 -> field 0.247.
+
+### Queued (c45b021 and earlier)
+
+- p1/p2: persona rollouts, a mix of champion@5, +red, +green and greedy; p2 scores a move by the
+  soft minimum over the four (`--rollout-robust 10`). p3: four archive personas. Pair with h11.
+- L0/L1/L2 (25 min, 3p, from y5): control; league of past selves + y5 + champion by PFSP
+  ((1 - x)^2, 35% self-play); L2 adds three archive personas.
+- e1/e2 (50 min): exploiters of y5, from y5 and from the champion.
+- s2-styles-bga (50 min, pairs s1-styles): style weights drawn from BGA seats' leanings.
+
+Denial-bot opponents (3p, y5 4×256, 320 paired tables):
+
+| opponents | rollouts | strength / win / points | paired |
+|---|---|---|---|
+| champion+red | greedy (h7) | 81.2 / 70.0% / 57.5 | — |
+| champion+red | T=1 (h8) | 80.5 / 67.8% / 57.4 | −0.8 ± 3.7 |
+| champion+green | greedy (h9) | 86.2 / 77.2% / 59.6 | — |
+| champion+green | T=1 (h10) | 88.0 / 79.4% / 59.5 | +1.7 ± 3.0 |
+
+T=1 rollouts neither help nor hurt against denial bots. Against green, y5's science falls to 4.2 (19.4 against red) and it shifts to civilian and military.
+
+s1-styles (50 min, random styles on 75% of seats, pure self-play): plain quick strength 55.2 at its first eval, then drifting to 51.5 (y5 56.1); no plain gain. As a style dial it works (one s1 seat with one style term at 1.5 vs two y5, 64 tables 3p, strength / that category's points / total points): plain 49.2 / — / 56.7; civilian 38.7 / civ 24.2 (13.7 plain) / 55.5; military 53.1 / mil 10.3 (5.6) / 55.4; science 21.1 / sci 36.2 (14.8) / 51.4; commercial 48.4 / comm 12.7 (10.8) / 56.7; wonder 51.6 / wonder 8.4 (8.2) / 54.5. Wonder barely moves; pure science overcommits and loses. Queued a3-archive-styles3: MAP-Elites over s1's styles against y5.
+
+Spoilers (682ce72): `spoil:PATH` seats a player that runs the searcher's rollout search but scores moves by the searcher's rank, negated. Local 3p check, greedy y5 (no search) vs spoil:y5 (4x32) + y5, 24 tables: 10.4 strength / 0% wins / 48.7 points (vs 47.9 / 37.5% / 55.5 without the spoiler). Baseline on the arena deals, greedy y5 vs two y5, 320 tables: 49.5 / 31.2% / 56.3 (k3, local). Queued k0 (search vs y5 field), k1 (search vs spoiler), k2 (no search vs spoiler) at 3p; k4/k5/k6 at 7p with the spoiler next to the searcher or three seats away.
+
+p1-mix4 (persona rollouts: champion@5 | champion+red | champion+green | champion, vs champion@1): 85.5 / 74.7% / 59.2; vs h11 (y5 rollouts at T=5) +6.4 ± 3.8, points +0.8 ± 0.7; vs h1 (greedy) +14.1 ± 4.2. Caveat: every persona is champion.pt, the arena opponents' own network, so part of this is a leak. Queued p1b (same mix on y5) and p1c (champion@5 alone).
+
+Kinds of hostility (fa70aed): `rival:` (finish ahead of the AI, ignore the rest), `spoil@W:` ((1-W) own rank - W AI's rank; @0 = searching opponent, no hostility). Local 3p smoke, greedy y5 vs kind (4x32) + y5, 24 tables (noisy, ±7-14): spoil 10.4 / 0% / 48.7; spoil@0.5 6.2 / 0% / 48.8; rival 16.7 / 4.2% / 49.4; spoil@0 (control) 29.2 / 12.5% / 52.3; no searcher 47.9 / 37.5% / 55.5. A searching opponent alone takes ~19 strength; hostility another ~13-23. Queued k7 (spoil@0.5), k8 (rival), k9 (spoil@0) with the AI searching 4x256, 320 tables.
+
+Lean search_arena (3a68af7): play-time agent only, `compare A.npz B.npz` for paired results, and an assert that no rollout persona is an opponent's own network (the p1/p1c/p2 leak). molab reclaimed the sandbox at ~19:18 CET and took e1, e2, p2 and L0 with it; re-queued as e1r, e2r, p2r, L0r. L0 had never synced, so the worker restarted it too and L0r was stopped as a duplicate. Queue entries need the full commit SHA: `git fetch origin SHORT` fails.
+
+p3-archive4 (four a1b archive personas, vs champion@1, 4x256, 320 tables): **87.2 / 77.5% / 59.2**; vs h11 +8.1 ± 4.0, points +0.9 ± 0.7; vs p1 +1.7 ± 3.2, points +0.0 ± 0.6. **Leaky after all**: a1b's model.pt has exactly the champion's weights (max abs diff 0), so p3's personas are the opponents' network with style biases, the same leak as p1. The 3a68af7 guard compared objects and missed it; a08f556 compares weight digests.
+
+p4-archive-styles4 (clean: four a3 corners from s1-styles, science6-military0 | science0-military5 | science2-military3-stages4 | science4-military2-stages3): **77.5 / 64.4% / 57.4**; vs h11 -1.6 ± 4.4, points -0.9 ± 0.8 (n.s.); vs p3 -9.7 ± 3.9, points -1.8 ± 0.8. The clean persona test finds no gain over T=5 rollouts: p1/p3's +6-8 was the leak, modelling the real opponents. Extreme styles may also mismodel opponents who play to win.
+
+L0/L1/L2 (25 min PPO from y5, 3p): greedy screens on 3000 paired deals (lean arena, `--candidates 1`). League runs do ~40% fewer updates in the same time (L0 1409, L1 878, L2 788).
+
+| model | vs champion@1 | paired vs y5 | vs y5@1 / champion+red / champion+green | paired vs y5 |
+|---|---|---|---|---|
+| y5 (init) | 58.5 / 41.0% / 57.2 | — | 64.5 / 46.9% / 57.2 | — |
+| L0 control | 59.0 / 41.3% / 56.9 | +0.5 ± 1.6, pts -0.3 ± 0.2 | 64.2 / 47.1% / 57.0 | -0.2 ± 1.4, pts -0.2 ± 0.2 |
+| L1 league (PFSP, past selves + y5 + champion) | 57.8 / 40.1% / 57.0 | -0.7 ± 1.5, pts -0.2 ± 0.2 | 62.9 / 45.1% / 56.9 | -1.5 ± 1.4, pts -0.2 ± 0.2 |
+| L2 league + 3 archive personas | 58.2 / 40.4% / 57.2 | -0.3 ± 1.5, pts +0.0 ± 0.2 | 64.3 / 47.0% / 57.2 | -0.1 ± 1.4, pts +0.1 ± 0.2 |
+
+All level, on both fields. 25 minutes of PPO does not move y5, with or without a league; the league neither helps nor buys robustness to unfamiliar opponents at this length. L1 trails L0 by ~1.3 on the mixed field (n.s.).
+
+a3-archive-styles3 (MAP-Elites over s1-styles vs y5, 20 min): 27 elites (a1b: 14), far wider than a1b. Science points range 0.5-34 (a1b 7-15) and military -2.4 to 10.9 (a1b 0.6-7.1). Strength 31-50; none beats its plain network (48.6 / 56.1 pts); the best is science2-military3-stages4 at 49.9 / 55.4 pts. Queued p4-archive-styles4: p3's search with four a3 corners (science6-military0, science0-military5, science2-military3-stages4, science4-military2-stages3).
+
+k0-y5field3 (y5 search 4x256 vs two greedy y5, 320 tables): **86.7 / 76.9% / 60.1**; vs k3 (no search, same deals) +37.2 ± 4.5, points +3.8 ± 0.8. An upper bound: the rollouts play y5, the real opponents are y5. k2-spoil3-nosearch (greedy y5 vs spoil:y5 + y5): **6.6 / 0.9% / 49.1**; vs k3 -43.0 ± 4.4, points -7.2 ± 0.8. One searching spoiler takes almost every win and 7 points.
+
+k1-spoil3 (y5 search 4x256 vs spoil:y5 + y5, same deals, finished 22:23 CET): **34.7 / 10.0% / 51.5** (opponents 55.3). Paired: vs k0 -52.0 ± 4.2, points -8.6 ± 0.8; vs k2 (no search) +28.1 ± 3.8, points +2.4 ± 0.8. Search earns back about half of what the spoiler takes, but a searching spoiler still sinks a searching player from 77% to 10% wins. Both k0 and k1 seat y5, which the rollouts model exactly (leak), so read the absolute levels as upper bounds; the spoiler's cost is the robust part.
+
+k4-y5field7 (7p, y5 search 4x256 vs six greedy y5, 160 tables, finished 22:28 CET): **65.3 ± 4.7 / 25.6% / 59.5** (opponents 55.8). The 7p baseline for k5/k6 (a spoiler next to / across from the searcher); leaky like k0 (the field is y5), so an upper bound.
+
+k5-spoil7-next / k6-spoil7-across (7p, same deals as k4, one spoil:y5 seat next to / three seats from the searcher): k5 **28.9 / 1.9% / 49.7**, vs k4 -36.5 ± 4.7, points -9.7 ± 1.3; k6 **48.3 / 6.2% / 56.6**, vs k4 -17.0 ± 4.8, points -2.8 ± 1.1. A hostile neighbour costs over three times the points one across the table does: it controls your trades and wars. Across, the spoiler mostly takes the win (25.6% -> 6.2%) while your points barely move.
+
+s1/s2 plain play (greedy, no style input, vs champion@1, 3000 paired deals, pairs g0r y5 58.5 / 41.0% / 57.2): s1 best 57.1 / 39.6% / 56.8 (-1.3 ± 1.6, pts -0.4 ± 0.2); s2 best 54.3 / 37.6% / 56.6 (-4.2 ± 1.6, pts -0.5 ± 0.3). Style training costs plain strength. s2 style dial (64 tables, weight 1.5, best / latest; strength / own category / points): civilian 30.1 / 29.3 / 53.5 and 15.6 / 33.0 / 50.6; military 47.7 / 11.2 / 55.3 and 38.3 / 12.7 / 54.1; science 27.3 / 36.0 / 51.6 and 23.8 / 36.3 / 51.7; commercial 45.3 / 13.9 / 55.8 and 39.1 / 20.8 / 53.7; wonder 52.7 / 9.2 / 54.9 and 41.4 / 7.9 / 53.6. Steers like s1, harder on civilian and commercial, and more extreme with training.
+
+e1r/e2r (50 min exploiters of y5, 3p+7p): learner rank vs y5 flat, e1r 0.482 -> 0.477, e2r 0.429 -> 0.435. Greedy vs two greedy y5, 3000 paired deals: y5 49.2 / 32.3% / 56.3, e1r 47.8 / 30.7% / 56.0 (-1.5 ± 1.6); champion 41.8 / 26.4% / 54.8, e2r 42.5 / 26.9% / 54.9 (+0.7 ± 1.7). No exploit found. s2 latest vs champion@1: 55.5 / 38.6% / 56.5 (-3.0 ± 1.7 vs y5).
+
+p1c and p2r dropped from the queue (same leak); p2c-robust4-y5 replaces p2r with p1b's y5 personas and --rollout-robust 10 (a08f556).
+
+**Rule for the search arena (2026-12-09).** Opponents must be held out from the search: never `--model` itself (rollouts play it without personas) and never a rollout persona's network, compared by weights. k0 (86.7 against y5 seats it predicts perfectly) and p1/p3 (+6-8 that the clean p4 lost) show how far a shared network inflates the score. Use the champion, style personas from other networks, spoilers and BGA-like opponents; read an own-network field as an upper bound.
+
+## People models (2026-12-09, 2306f77)
+
+`people.py`: fit y5 to BGA moves (`people_label` rebuilds each position with the table tracker; one row per human decision, loss = -log P(played set), since wonder stages and discards hide the card). Halves by table-id hash: people-a on half 0, people-b on half 1, each holding out every 10th game; the other half is the clean test. v1: 268 tables, 21,320 decisions.
+
+| model | log-loss / top-1 on the other half |
+|---|---|
+| uniform | 2.04 / 17% |
+| y5 raw | 10.6 / 50% (overconfident) |
+| y5, one temperature fitted (T = 15.2) | 1.51 / 50% |
+| people-a (best epoch 83 of 300) | 1.14 / 53.3% |
+| people-b (best epoch 55) | 1.14 / 53.6% |
+| people-a-anchor (KL to y5, 0.3) | held out 1.137 (people-a 1.119): no help |
+
+How strong is a people field? Real BGA finished base games average 51.2 points at 4p (winner 59.9; 3p 51.3, 5p 51.6, 6p 51.2, 7p 52.4). Local 4p, people-b greedy in the tested seat against three people-b seats sampled at T (600 tables): opponents average 45.9 at T=1, 48.4 at 0.7, 49.5 at 0.5, 50.5 at 0.3, 51.0 at 0.15. So T=1 is weaker than people; **T≈0.3 matches human scores**, and the people-field tests (q0-q2, pp1) were switched to @0.3 before they started. Greedy y5 against people-b@1 at 4p: 86.5 / 70.5% / 58.7 (people-b itself 74.8 / 51.2% / 53.6).
+
+v2 (2026-12-09 22:50 CET): the converter replays 313 of 412 finished base tables (bga_games: wonder-stage purchases orient the ring, unlabelled base games, unscored-stage boards, a final-score check); seats BGA skipped a turn for (timeouts, quits) are dropped. 24,427 decisions. Queued people-a2 / people-b2. Of 1,934 watched tables, 1,508 are unfinished or use expansions (Edifice, Leaders, extra wonders), which the engine cannot replay.
+
+**Real tables play Night.** Of 313 converted BGA tables, 220 mix sides, 88 are all Night and 5 all Day: 961 of 1,348 seats (71%) play Night. The arena and training default to Day, the rarest real table. y5 plays Night zero-shot with a small loss (see Night wonder sides), but people tests should deal random sides: the people-b@0.3 field averages 50.9 there (Day 50.5; BGA 51.2), so T=0.3 holds. q0-q2 and pp0/pp1 now pass `--wonder-sides random`.
+
+k9-search-opp3 (3p, one opponent runs the same 4x256 search for its own rank, no hostility; same deals as k0/k1): **64.8 / 45.9% / 55.8** (opponents 54.4). vs k0 (no searching opponent) -21.9 ± 4.5, points -4.3 ± 0.9; vs k1 (spoiler) +30.2 ± 4.8, points +4.3 ± 0.9. Half of the spoiler's cost is just a strong searching opponent; the hostility costs the other half.
+
+people-a2 (v2, 313 tables): other half 1.139 / 53.0% top-1, the same as people-a on v1 (1.139 / 53.3%). 15% more tables does not visibly move the fit. people-b2: 1.129 / 53.9% (people-b 1.142 / 53.6%).
+
+Tracker fix (crates/agents/src/tracker.rs, uncommitted with the rest of the tracker): when Halikarnassos (Night) built from the pile after an age's sixth turn and Babylon (Night) then took its extra turn, the six-turn solve treated Babylon's kept card as discarded and could hand it to the discard build; a seventh-turn wonder stage (card unseen) also left its card marked discarded. The solve now includes a logged extra turn from the start, and only unplayed seventh cards count as discarded. New test `rebuilds_spectator_logs_with_babylon_and_halikarnassos` (spectator logs, failed on the old tracker at seed 25). BGA conversion: 323 of 412 finished base tables (was 313); the one "no game fits" left is a discard build BGA skipped because nothing was buildable, which the log format cannot say.
+
+q0-ppl3-nosearch (3p, greedy y5 vs two people-b@0.3 seats, random sides, 320 tables): **71.7 ± 3.9 / 56.2% / 57.6** (opponents 51.7; real 3p BGA 51.3, winners 59.0). The no-search baseline for q1 (h11 search) and q2 (people-a rollouts). The people-b field is held out from y5's weights, so this level is clean.
+
+p2c-robust4-y5 (3p vs champion@1, p1b's y5 personas plus --rollout-robust 10, 320 tables): **77.7 / 62.8% / 57.6**. vs h11 -1.4 ± 4.1, points -0.7 ± 0.7; vs p1b -0.9 ± 3.5, points -0.2 ± 0.6. Robust rollouts are a tie: no gain from planning against a worst-case persona.
+
+**ELO in the BGA data.** BGA ratings track results (1,399 seats, correlation 0.34 between rating and score): 1300-1400 46.0 points / 23% wins, 1400-1500 48.6 / 17%, 1500-1600 52.0 / 26%, 1600-1700 54.9 / 32%, 1700+ 56.9 / 35%. Median rating 1538, 90th percentile 1655. Shards v3 (`people/bga-v3.pt`, 25,371 decisions from 323 tables) carry each row's rating; `people.py --elo-min` fits and tests on strong rows only (6,529 rows at 1600+). y5's top-1 is 54.8% on 1600+ rows against 49.6% overall: strong players play more like the AI. Queued (bfe8bd2): people-a3/b3 (v3, all rows), people-a-1600ft / people-b-1600ft (fine-tune people-a2/b2 on 1600+ rows of their half), people-a-1600y (y5 straight to 1600+ rows). Next: calibrate a strong field to the 1600+ mean (about 55) and test the searcher against it.
+
+k7-spoil-half3 (3p, one spoil@0.5:y5 seat, i.e. half own rank, half the searcher's loss; same deals as k0/k1/k9): **37.9 / 18.4% / 52.4** (opponents 55.3). vs k1 (full spoiler) -3.2 ± 4.2, points -0.9 ± 0.7: a half-hostile searcher hurts as much as a fully hostile one. vs k9 (searching, no hostility) -27.0 ± 4.8, points -3.4 ± 0.8.
+k8-rival3 (one rival:y5 seat, plays to finish above the searcher): **45.5 / 25.0% / 53.3**. vs k1 +10.9 ± 4.5, points +1.8 ± 0.8; vs k9 -19.3 ± 4.8, points -2.5 ± 0.8. Any hostility toward the searcher costs it most of a searching opponent's damage again; a little spite is as bad as full spite.
+
+people-a3 / people-b3 (v3: 323 tables, timed-out seats dropped, best epochs 56 / 70): other half 1.136 / 52.7% and 1.123 / 54.0% (v2: 1.139 / 53.0%, 1.129 / 53.9%). Small gain; people-b3 is the best people model. (The test sets differ slightly between v2 and v3.)
+
+**Search against a human-like field (3p, random sides, two people-b@0.3 seats, 320 tables, same deals):**
+
+| run | rollouts | strength | win | points | opponents | paired vs q0 |
+|---|---|---|---|---|---|---|
+| q0-ppl3-nosearch | greedy, no search | 71.7 | 56.2% | 57.6 | 51.7 | - |
+| q1-ppl3-h11 | y5@5 (h11) | 88.9 | 81.2% | 60.2 | 51.0 | +17.2 ± 4.3, +2.6 ± 0.9 pts |
+| q2-ppl3-roll-pplA | people-a@0.3 | **91.2** | **85.0%** | **61.0** | 49.8 | +19.5 ± 4.3, +3.4 ± 1.0 pts |
+
+q2 vs q1: +2.3 ± 3.5, points +0.8 ± 0.8 (not significant). Search wins 81-85% of 3p games against opponents who score like real BGA players, and the field is held out from y5 (people-a and people-b are fitted on different tables). Rollouts that play like people lean harder into science (25.6 against 21.4): the people model rarely fights over science, and the search exploits it.
+
+q0-ppl4-nosearch (4p, same field): **71.8 ± 3.4 / 45.6% / 57.2** (opponents 50.8).
+
+**Strong-player fits (1600+) do not help.** Clean test is other-strong (1600+ rows of the other half). people-a-1600ft: init (people-a2) 1.034 / 57.6% -> best 1.031 / 57.7%; people-b-1600ft: 1.045 / 57.5% -> 1.050 / 58.4% at its best held-out epoch; people-a-1600y (y5 straight to 1600+ rows): 1.111 / 57.1%, worse than the all-rows models. Their held-out numbers are not clean: --heldout-every 5 puts rows people-a2/b2 trained on into the held-out set. 6.5k rows are too few, and the all-rows model already predicts strong players better (1.03 against 1.14 overall): they are more predictable, not different. A strong field needs another lever (an ELO input, or a stronger base) rather than a separate fit.
+
+Rating as temperature (local probe, people-b3 on half 0, which it never trained on; best temperature per rating band, log-loss at T=1 -> best, top-1): below 1450, 2,677 rows: T 1.30, 1.240 -> 1.214, 50.0%; 1450-1550: T 1.19, 1.146 -> 1.137, 52.5%; 1550-1650: T 1.09, 1.067 -> 1.066, 56.6%; 1650+, 1,552 rows: T 1.00, 1.017, 57.4%. Stronger players pick the model's top move more often, but they are barely sharper (T 1.3 -> 1.0), and sharpening the field cannot reach their scores (T=0.15 averages 51.0 at 4p against 55 for 1600+). What separates strong players is which moves they choose, which 6.5k rows cannot teach. No strong field for now; the average field (people-b@0.3) stays the test.
+
+q3-ppl3-roll-pplA-t1 (rollouts people-a@1, the calibrated prediction): **89.2 / 81.2% / 60.2** (opponents 50.1). vs q0 +17.5 ± 4.2, points +2.6 ± 0.9; vs q1 +0.3 ± 3.4; vs q2 -2.0 ± 3.2. The three rollout models (y5@5, people-a@0.3, people-a@1) tie against the people field; the search gain (+17 to +20) does not depend on modelling people.
+
+q4-ppl3-roll-pplA-y5 (rollout personas people-a@1 | y5@5): **88.7 / 81.2% / 60.5**; vs q0 +17.0 ± 4.3, points +2.9 ± 0.9; vs q1 -0.2 ± 3.4; vs q2 -2.6 ± 3.0. Fourth tie: against the people field the rollout model does not matter. Settled; keep h11 (y5@5) at play time.
+q2-ppl4-roll-pplA (4p, same field): **85.8 / 68.8% / 60.3** (opponents 49.7); vs q0-ppl4 +14.0 ± 3.6, points +3.1 ± 0.9.
+
+q6-ppl3-z0 (as q1 but no gate: always the search's best): **87.8 / 80.6% / 58.7**; vs q1 (z 1) -1.1 ± 3.2, points -1.5 ± 0.8. The gate still earns its keep at 256 worlds; keep z 1.
+
+pp1-ppo-vs-pplA / pp0-ppo-vs-y5 (50 min PPO from y5, 3p+4p, random sides, opponents people-a persona@0.3 / y5): quick arena vs champion falls from the first eval (pp0 53.5 -> 50-52 at the end; pp1 45-49). Queued greedy tests against the people field (q9-pp1-3p/4p with pp1 latest, q9-pp0-3p), paired with q0.
+
+Tracker: the saved 2026-12-09 16:00 game (3p, lost 51 to 53) had been cut to its first 2 steps at 23:20 by the running server, which predates the prefix guard in save_game (server started 21:17, fix 21:23); restored from /tmp/7w-review/last.json. Old (greedy rollouts) and new (T=5) search differ on 3 of its 18 decisions (1 with the corrected seating), each worth about +0.1 rank score; building Haven on the last turn instead of discarding it gives 52, still second.
+
+**PPO against the people model transfers to the held-out field.** Greedy, no search, people-b@0.3 field, random sides, paired with greedy y5 (q0) on the same deals:
+
+| network | 3p | 4p |
+|---|---|---|
+| y5 (q0) | 71.7 / 56.2% / 57.6 | 71.8 / 45.6% / 57.2 |
+| pp1 latest (PPO vs people-a persona@0.3, 50 min) | **78.4 / 65.0% / 59.4**: +6.7 ± 4.9, pts +1.8 ± 1.0 | **76.9 / 56.9% / 59.2**: +5.1 ± 3.9, pts +2.0 ± 1.1 |
+| pp0 best (PPO vs y5, 50 min; control) | 73.9 / 59.7% / 57.8: +2.2 ± 4.6, pts +0.2 ± 0.9 | - |
+
+Pooled over 3p and 4p: about +5.9 ± 3.1 strength, +1.9 ± 0.7 points. pp1 loses to the champion in the quick arena (45-49 against y5's ~53) but gains against people, and the control trained the same way against y5 does not, so it learns something about the people model's play. people-a and people-b are fitted on disjoint tables, but both start from y5 and share its quirks, so part of this may exploit the models rather than people. Queued: q10-pp1-search3 (does the gain survive search? pair with q1) and pp2-ppo-vs-pplA-long (150 min).
+
+**Old search vs new search on the human-like field** (people-b@0.3, random sides, 320 tables, paired on the same deals):
+
+| run | setting | result | paired |
+|---|---|---|---|
+| q8-ppl3-y5plain | y5, 4×256, z1, greedy rollouts (the old app search) | 80.7 / 69.4% / 59.1 | vs q0 (no search) +9.0 ± 4.6, pts +1.5 ± 0.9; vs q1 (T=5 rollouts) **−8.2 ± 3.5**, pts −1.1 ± 0.8 |
+| q1-ppl4-h11 | y5, 4×256, z1, T=5 rollouts, 4p | 83.8 / 65.9% / 60.2 | vs q0-ppl4 +12.0 ± 3.6, pts +3.0 ± 0.9 |
+| q5-ppl4-h11-8c | same, 8 candidates | 87.7 / 72.5% / 60.6 | vs q1-ppl4 +4.0 ± 2.9, pts +0.3 ± 0.8 (1.7× the time) |
+
+So the T=5 rollouts (h11) are a real gain against people over the old greedy-rollout search, about +8 at 3p.
+Eight candidates instead of four may add a little at 4p; it isn't significant yet.
+
+**Search gate on the human-like field (3p).** q7-ppl3-z2 (z=2): 87.2 / 75.9% / 59.8. Paired: vs z1 (q1) −1.7 ± 3.0, pts −0.4 ± 0.7; vs z0 (q6) −0.6 ± 3.2, pts +1.1 ± 0.8.
+z0, z1 and z2 are all within noise of each other. z1 is the nominal best, so it stays the default.
+
+**PPO-vs-people under search.** q10-pp1-search3 (pp1 latest, 4×256, z1, T=5, 3p): 87.7 / 77.8% / 59.8. Paired: vs y5 with the same search (q1) −1.2 ± 3.7, pts −0.4 ± 0.9; vs pp1 greedy (q9) +9.2 ± 3.8.
+pp1's greedy edge (+6.7) is gone once search sits on top: search already covers what PPO against the people model learned.
+
+**Human-model rollout opponents, pooled.** People-a@0.3 rollouts (q2) vs y5@5 rollouts (q1): 3p +2.3 ± 3.5, pts +0.8 ± 0.8; 4p +2.0 ± 3.3, pts +0.1 ± 0.9.
+Pooled that is about +2 ± 2.4, not significant. Queued q2/q1 again at 960 tables (3p) to settle it.
+A concrete case from a real game (2026-12-09): simulated by y5, one opponent takes Town Hall 100%, while people-b3 gives that opponent's wonder stage 67%.
+The real opponent built the wonder stage, Town Hall went round to the next seat, and that decided the game.
+The same game, replayed with each search's real rule (4×256, z1, three seeds each; later moves as logged where legal):
+- y5 greedy rollouts play Senate, the real game, lost 51–53.
+- T=5 rollouts play Arena, then Lodge: lost 49–51.
+- people-a@0.3 rollouts (q2) play Arena, then Palace: won 55–53. Lodge comes back round at turn 6.
+- people-b3@0.3 rollouts play Senate: lost.
+q2's Palace was y5's own pick, made because every move tied near 100% in its worlds. It won by luck, not foresight; one game is no evidence.
+
+**Rollout temperature on the human-like field (3p, 4×256, z1).**
+
+| T | result | vs T=5 (q1) | vs greedy (q8) |
+|---|---|---|---|
+| 2 (q11) | 86.3 / 78.1% / 59.5 | −2.6 ± 3.7, pts −0.7 | +5.6 ± 3.9 |
+| 5 (q1) | 88.9 / 81.2% / 60.2 | — | +8.2 ± 3.5 |
+| 10 (q12) | 86.8 / 78.4% / 59.6 | −2.1 ± 3.5, pts −0.6 | +6.1 ± 4.0 |
+
+The curve is flat from 2 to 10. Any sampling beats greedy rollouts, and T=5 stays the default.
+
+**512 worlds (q13-ppl3-w512, 3p, T=5):** 90.5 / 83.1% / 60.0. Paired vs 256 worlds (q1): +1.6 ± 2.9, pts −0.2 ± 0.8, at twice the time. Not worth it.
+Queued q16-ppl3-8c, 8 candidates at 3p, to pool with the 4p result (+4.0 ± 2.9).
+
+**Human-model rollouts settle ahead (3p, 960 tables, people-b@0.3 field).**
+
+| run | rollout opponents | result |
+|---|---|---|
+| q14-ppl3-h11-960 | y5 at T=5 | 88.9 / 80.2% / 60.4 |
+| q15-ppl3-pplA-960 | people-a at 0.3 | **92.5 / 86.9% / 61.4** |
+
+Paired, q15 minus q14 is **+3.6 ± 1.8, pts +1.0 ± 0.5**. With the 4p 320-table result (+2.0 ± 3.3) that pools to about +3.3 ± 1.6.
+Caveat: people-a and the people-b field are fitted to the same BGA population, so they agree with each other more than either agrees with a given friend.
+
+**8 candidates at 3p (q16):** 87.4 / 78.1% / 59.4. Paired vs 4 candidates (q1): −1.5 ± 3.4, pts −0.8. With 4p (+4.0 ± 2.9) that pools to about +1.7 ± 2.2. Not worth the time; 4 stays.
+**4p confirmation (960 tables, people-b@0.3 field):** y5 T=5 rollouts (q17) 85.3 / 68.4% / 60.3; people-a@0.3 rollouts (q18) 86.0 / 70.1% / 60.6. Paired q18 − q17: **+0.7 ± 1.8, pts +0.4 ± 0.5**, at 30% more time (8449 s vs 6494 s).
+Pooling 3p (+3.6 ± 1.8), 4p (+0.7 ± 1.8) and the earlier 4p 320-table run (+2.0 ± 3.3) gives about **+2.1 ± 1.2**. The gain is real but small, and at 4p it is within noise.
+
+**pp2 (PPO vs people-a, long) without search, people-b@0.3 field, 320 tables.**
+
+| players | y5 greedy (q0) | pp2 greedy (q19) | paired pp2 − y5 |
+|---|---|---|---|
+| 3 | 71.7 / 56.2% / 57.6 | 79.7 / 69.1% / 60.7 | +8.0 ± 4.8, pts +3.1 ± 1.1 |
+| 4 | 71.8 / 45.6% / 57.2 | 76.4 / 60.0% / 59.6 | +4.6 ± 4.4, pts +2.4 ± 1.0 |
+
+At 3p pp2 ties pp1 (+1.2 ± 4.4, pts +1.3 ± 0.9), so the longer run bought little. The search is still ahead: y5 search with people-a rollouts is 92.5 at 3p. pp1's gain vanished under search (q10), so pp2 is only worth keeping as a no-search fallback.
+
+## 2026-12-10: fresh BGA games as a test set
+
+The watcher doubled the finished base games: 426 at the v3 snapshot, 882 now. The 456 new tables (327 games that replay, 24,554 decisions, 5,529 at 1600+) were seen by no model, so they test both halves.
+Scores below are log-loss on the played moves (lower is better) and top-1. "best T" refits a temperature on the test rows themselves, an upper bound.
+
+| model | all rows | 1600+ rows | best T (all) |
+|---|---|---|---|
+| uniform | 2.046 / 16.6% | 2.055 / 16.4% | |
+| y5 | 10.72 / 48.4% | 9.37 / 53.9% | 15 → 1.545 |
+| people-a (v1) | 1.168 / 52.5% | 1.077 / 56.2% | 1.19 → 1.152 |
+| people-b (v1) | 1.169 / 51.9% | 1.085 / 56.0% | 1.19 → 1.158 |
+| people-a-anchor | 1.180 / 52.5% | 1.088 / 56.8% | 0.97 → 1.180 |
+| people-a2 | 1.160 / 52.5% | 1.075 / 56.3% | 1.19 → 1.146 |
+| people-b2 | 1.154 / 52.5% | 1.069 / 56.5% | 1.19 → 1.144 |
+| people-a3 | 1.158 / 52.4% | 1.079 / 56.3% | 1.19 → 1.148 |
+| **people-b3** | **1.152 / 52.6%** | **1.064 / 56.4%** | 1.19 → 1.143 |
+| people-a-1600ft | 1.166 / 52.6% | 1.074 / 56.8% | 1.27 → 1.146 |
+| people-b-1600ft | 1.182 / 52.6% | 1.073 / 57.1% | 1.19 → 1.060 (1600+) |
+| people-a-1600y | 1.267 / 51.5% | 1.147 / 56.3% | 1.36 → 1.214 |
+
+- Every people model generalises to games played after it was fitted: the scores match the old held-out numbers. people-b3 stays the best.
+- More data helped only a little: from v1 (268 games) to v3 the loss fell 0.015 nats.
+- All people models are about 19% too sure on new games (best T 1.19). Sampling at T=0.3 for the field is unaffected, but a calibrated rollout model would use ~1.2× softer logits.
+- The 1600+ fits help only on 1600+ rows, and only by a hair (b-1600ft 1.073 vs b3 1.064 raw).
+- The field still matches real scores. Real new games average 52.7 points at 3p and 51.2 at 4p; the people-b@0.3 field averages 51.7 and 50.8. Players rated 1600+ average 55–56.
+
+Next, the refit on all 882 tables (people/bga-v4.pt, 650 games, 49,925 decisions): people-a4 and people-b4 from y5, and people-b4-from3. Compare a4 vs a3 on the new games' half-1 rows and b4 vs b3 on their half-0 rows, which neither has seen.
+
+## 2026-12-10: simple models for human moves (local)
+
+Trained on bga-v3 (old tables), tested on the 456 new tables (24,554 decisions). Log-loss on the played moves / top-1 (ties split evenly). Scripts were in /tmp (simple_models.py, lgbm_model.py, net_mix.py); `people_baselines.py` now does this.
+
+| model | train rows | all | 1600+ |
+|---|---|---|---|
+| uniform | | 2.046 / 16.6% | 2.055 / 16.4% |
+| kind only (build/wonder/discard) | half 1 | 1.492 / 26.9% | 1.513 / 26.1% |
+| card popularity (card × kind) | half 1 | 1.387 / 38.4% | 1.375 / 39.3% |
+| conditional logit (action features + card) | half 1 | 1.295 / 45.1% | 1.284 / 46.8% |
+| factorization machine (features × observation, rank 16) | half 1 | 1.201 / 49.7% | 1.147 / 52.4% |
+| MLP from scratch | half 1 | 1.214 / 49.6% | 1.148 / 52.9% |
+| gradient-boosted trees (pointwise, softmax per decision) | half 1 | 1.149 / 51.5% | 1.094 / 55.1% |
+| people-b3 (y5 fine-tuned) | half 1 | 1.152 / 52.6% | 1.064 / 56.4% |
+| factorization machine | both | 1.177 / 50.8% | 1.118 / 53.9% |
+| MLP from scratch | both | 1.172 / 50.6% | 1.124 / 53.7% |
+| **gradient-boosted trees** | both | **1.122 / 52.8%** | **1.060 / 56.6%** |
+| mix: b3 + trees (half 1) | | 1.110 / 53.1% | 1.044 / 57.0% |
+| **mix: b3 + trees (both)** | | **1.099 / 53.7%** | **1.029 / 57.3%** |
+| mix: b3 + a3 | | 1.144 | 1.061 |
+| mix: b3 + a3 + b2 + a2 | | 1.143 | 1.060 |
+
+- On the same rows, plain gradient-boosted trees tie people-b3 overall and trail it on 1600+ players. On both halves they beat every network.
+- The trees and the network are complementary. Averaging their probabilities gains 0.04–0.05 nats, against 0.008 from averaging networks, which is more than doubling the data gave the networks. The y5 init seems to keep the network near good play, and the trees catch human habits it misses.
+- Networks from scratch (MLP, factorization machine) trail both: the y5 init is worth ~0.05 nats.
+- Trap: the labeller lists the card a player built first among the builds (the guessed hand puts known cards first). Argmax ties then leak the answer: a kind-only model scored 83% top-1. Networks never tie, so their numbers stand, but any tie-breaking metric must split ties.
+- Now committed as `people_baselines` (69c6ee1, scikit-learn in the ml group). With its own validation set the half-1 trees reach 1.142 / 52.3% (1600+ 1.084), and mixed with b3 1.105 / 53.4% (1600+ 1.037). Both halves: unchanged at 1.122.
+
+## 2026-12-10: exploratory analysis of human play (BGA)
+
+650 finished base games that replay (2,747 seats, 1,391 distinct players). Split: train 290 games / val 33 (every tenth older table by hash) / test 327 (finished after the v3 snapshot). Found on train, checked on test. Scripts: /tmp/q5/scripts/eda_build.py, eda.py, y5_agree.py.
+"rel" is a seat's score minus its table's mean; "excess win" is the win rate minus 1/players.
+
+- Players: median 1 game each; 106 players have 5+ games. Ratings: quartiles 1454 / 1532 / 1596, 24% of seats 1600+. Only 0.5% of seats timed out.
+- Rating predicts results, consistently on test: 1300–1400 −3.6 rel / −15% excess win; 1600–1700 +2.2 / +9%; 1700+ +3.3 / +17%.
+- People play y5's top move more as their rating rises (test): 41% (<1400), 45%, 50%, 54% (1600–1700), 55% (1700+). Train agrees. Independent evidence that y5's choices are what strong people do.
+- Points (test, all): civilian 13.6, commercial+guild 10.3 (the engine folds guilds into commercial), science 10.7, wonder 7.4, military 5.5, treasury 4.1. Winners gain most from military (+3.4 over the rest) and science (+3.6), then commercial (+2.2).
+- Our AI scores very differently. q17 (search, 4p): science 23.2, military 3.8. q15 (3p): science 26.1. Humans at 4p, 1600+: science 11–12, military 6–6.4, commercial 11–12. The AI is a science specialist.
+- Science competition is real (test): seats with 5+ greens score 37.3 science when their neighbours built 0–2 greens, 30.5 with 3–5, and 27.7 with 6+, where the excess win turns negative (−5%). Train shows the same.
+- Boards (relative score correlates 0.78 between train and test): Halikarnassos Night (+3.4 / +1.6) and Rhodos Night (+1.8 / +2.5) are strong; Olympia Night (−2.7 / −2.4) and Babylon Day (−2.4 / −3.7) are weak. Day sides are played less (BGA tables mostly pick Night).
+- Playstyle clusters are weak. k-means on what a seat spent its turns on gives a validation silhouette of only 0.16 at k=2, falling with k. At k=4: commerce+military (yellow/red), resources+guilds, science, civilian (blue). Commerce+military does best (test +1.2 rel, +6% excess win) and is more common among 1600+ players (29% vs 15% below 1400); civilian-heavy is most common below 1400 (36%).
+- Players barely keep a style: among 166 players with 4+ games, their usual cluster covers 54% of their games against 49% by chance. Styles follow the deal, so per-player personas are not worth building yet.
+- Timing (unchanged train to test): wonder stages take 7% of age-1 turns, 19% of age 2, 16% of age 3; discards 2% / 3% / 5%.
+
+## 2026-12-10: the tracker app plays the best human-field search
+
+The app's search was the old one (greedy rollouts, every move, 512 worlds, no gate; q8 scored 80.7 on the people-b@0.3 field). Its defaults now match q15, the best measured there (92.5 / 86.9% / 61.4 at 3p): y5, top 4 moves x 256 worlds, z = 1 gate, people-a@0.3 playing the other seats in the rollouts. The rollout opponents (any listed network, or the advising one, at T 0 / 0.3 / 1 / 5) and the model are pickable in settings; every action network from the hub is listed.
+
+## 2026-12-10: people-a4 / people-b4 refit on twice the data, clean test
+
+v4 = the v3 tables plus the new tables (bga-new4). Each refit trains only on its seat half of v4, so the other half of the new tables is a clean test: people-a* is scored on half 1, people-b* on half 0. Script: /tmp/q5/scripts/people_test_half.py. Log-loss / top-1; "best T" refits a temperature on the test rows (an upper bound).
+
+| model | rows | all | 1600+ | best T (all) |
+|---|---|---|---|---|
+| uniform | half 1 | 2.047 / 16.5% | 2.061 / 16.3% | |
+| people-a3 | half 1 | 1.150 / 52.8% | 1.083 / 56.6% | 1.19 → 1.141 |
+| **people-a4** | half 1 | **1.121 / 53.3%** | **1.044 / 56.8%** | 1.11 → 1.114 |
+| people-b3 | half 0 | 1.161 / 52.2% | 1.065 / 56.3% | 1.19 → 1.150 |
+| **people-b4** (from y5) | half 0 | **1.138 / 52.7%** | **1.040 / 57.7%** | 1.11 → 1.130 |
+| people-b4-from3 (from b3) | half 0 | 1.138 / 52.7% | 1.041 / 57.4% | 1.19 → 1.130 |
+
+- Doubling the data gains 0.023–0.029 nats overall and 0.025–0.039 on 1600+ players. Top-1 moves less (+0.5 pt).
+- Starting from b3 instead of y5 changes nothing. The 1.077 seen in training was its validation split, which overlaps the old tables b3 had seen.
+- The v3 models were slightly underconfident on new tables (best T 1.19). The v4 ones are better calibrated (1.11).
+- The refits are not yet compared with the trees, which gained 0.05 when mixed with b3. The grouped-CV baseline runs (pb-cv-boost, pb-cv-leaves) are on molab.
+
+## 2026-12-10: baselines tuned by grouped 5-fold CV (molab: pb-cv-boost, pb-cv-leaves)
+
+Train/CV: all 323 v3 games (25,371 decisions), 5 folds grouped by game; each family keeps its lowest-CV setting (8 tries for tree families). Test: the new tables, once (24,554 decisions, 5,529 rated 1600+). Log-loss / top-1, ties split.
+
+| model | best setting | CV loss | test all | test 1600+ |
+|---|---|---|---|---|
+| uniform | | | 2.046 / 16.6% | 2.055 / 16.4% |
+| popularity | any weight decay | 1.374 ± 0.003 | 1.384 / 38.5% | 1.374 / 38.8% |
+| CART | depth 8, leaf 100 | 1.290 ± 0.006 | 1.284 / 44.4% | 1.264 / 47.5% |
+| logit | weight decay 0.1 | 1.277 ± 0.004 | 1.290 / 45.6% | 1.282 / 46.8% |
+| random forest (100 trees) | sqrt features, leaf 20, unbounded depth | 1.219 ± 0.007 | 1.234 / 48.8% | 1.202 / 52.2% |
+| **gradient-boosted trees** | 63 leaves, leaf 400, L2 10, all features | **1.111 ± 0.006** | **1.106 / 54.1%** | **1.041 / 57.6%** |
+| people-b3 (earlier, same test) | | | 1.152 / 52.6% | 1.064 / 56.4% |
+
+- Boosting beats everything, including the networks. The forest trails it by 0.13 nats, about as far as the logit trails the forest. A single CART tree is no better than the logit.
+- The tuned trees, as an average of 5 fold models, gain 0.016 over the single-split trees (1.122). They prefer big leaves (400 rows) and strong L2: the data is small and noisy.
+- The trees + b3/a3 mixture step first crashed: the queue resolves only whole `hf:` arguments. It was fixed in 4f2ed2d and rerun as pb-cv-mix:
+
+| mixture (even, of probabilities) | test all | test 1600+ |
+|---|---|---|
+| people-b3 + tuned trees | **1.091 / 54.2%** | **1.019 / 58.2%** |
+| people-a3 + tuned trees | 1.094 / 53.9% | 1.025 / 57.9% |
+| (earlier) people-b3 + single-split trees | 1.099 / 53.7% | 1.029 / 57.3% |
+
+- The best predictor of people so far is the mix of tuned trees and b3. It gains 0.015 over the trees alone and 0.061 over b3 alone. Tuning shrank the network's share of the gain: the trees now do most of the work.
+- Next lead: tune trees on v4 and mix them with b4 or a4, scored on the half of the new tables that the network never saw.
+
+## 2026-12-10: app rollout opponents, people-a3 vs people-a4 (molab r-ppla*)
+
+The app's search (y5, top 4 x 256 worlds, z = 1 gate) on the same 960 deals per player count, against the held-out people-b4@0.3 field. Only the rollout opponent differs (T 0.3). Paired differences, 95% interval.
+
+| players | rollout opponent | strength | win | points | field points |
+|---|---|---|---|---|---|
+| 3 | people-a3 | 91.7 | 85.5% | 62.5 | 50.4 |
+| 3 | people-a4 | 92.8 | 87.3% | 62.6 | 50.5 |
+| 3 | a4 − a3 | +1.1 ± 1.6 | | +0.1 ± 0.5 | |
+| 4 | people-a3 | 87.8 | 72.1% | 61.3 | 49.8 |
+| 4 | people-a4 | 87.2 | 72.3% | 61.3 | 49.8 |
+| 4 | a4 − a3 | −0.7 ± 1.6 | | −0.0 ± 0.5 | |
+
+- No difference. a4 predicts people 0.03–0.04 nats better, but the search scores the same. The app keeps people-a3.
+- Within this range, a better prediction of people doesn't change which move the search picks. So the trees mix or its distillation (another 0.03 nats) is unlikely to pay off as a rollout opponent either.
+
+## 2026-12-10: does the search judge real human moves correctly? (local, real_regret)
+
+All 456 fresh BGA tables (finished after v3, so unseen by people-a); 327 replay, 1,343 seats, 24,549 decisions. At every human decision the app's search (y5, people-a@0.3 rollouts, 64 worlds) scores the network's top 4 moves plus the move played. Regret = the advice's mean points minus the human move's. The advice is picked on half the worlds and measured on the other half. Scripts: py7wonders_ml.real_regret, py7wonders_ml.real_regret_analysis; the results file was in /tmp and is gone (no names or table ids).
+
+- People agree with the advice 49.6% of the time (with the network's top move 50.7%). They lose 0.80 search-points per decision, 14.6 per game.
+- **The judgement transfers in direction, at about 0.4 of its size.** A seat's real score relative to its table against its regret relative to the table: slope −0.37 [−0.42, −0.31] (rank score −0.50). A seat's regret is reliable (split-half 0.93), so noise explains little: the corrected top-move slope is −0.44. Slopes run from −0.18 at 3p to −0.5 at 6–7p.
+- By quintile of regret relative to the table: real relative points +4.7 / +1.6 / +0.3 / −1.8 / −4.7, wins 45% / 36% / 26% / 13% / 11%.
+- So following the advice is worth roughly 0.4 × 14.6 ≈ 6 real points per game to an average BGA player (an extrapolation). For scale, winners average about +9 over their table.
+- Regret falls with rating: 20.5 per game below 1400, 16.8, 13.1, 10.6 at 1600–1700, 12.0 at 1700+ (811 decisions). It is flat across the turns of an age.
+- Calibration against real rank score: the network's value has r 0.45, about right on average (0.526 vs 0.519) and overconfident at the top (0.81 → 0.76). The search's estimate for the move played predicts better (r 0.59) but is optimistic by 0.07 overall (0.94 → 0.83 at the top). It assumes the seat plays y5 from then on.
+- Why only 0.4: the rollouts continue the seat as y5 and the others as people-a. A point the search sees after a move needs y5's follow-up to collect, and real people do not supply it. So the search overstates the size of differences on human tables, but ranks moves in the right direction.
+
+## 2026-12-10: is y5 the right continuation for the judged seat? (local, real_regret --continuation people)
+
+The same search, but after the forced first move the judged seat plays as people-a@0.3 instead of y5 greedy. 57 games (243 seats) were run in both modes; the people run was cut at the 2h limit, so this is the shared subset.
+
+| continuation | advice slope | top-move slope | search's rank estimate for the move played (real 0.522) |
+|---|---|---|---|
+| y5 (app) | −0.26 | −0.34 | 0.594 |
+| people-a@0.3 | −0.22 | −0.34 | 0.494 |
+
+- The continuation fixes the level (y5 is optimistic, people slightly pessimistic) but not the slope. So the bullet above is wrong about the cause: the 0.4 gap is not y5's follow-up. More likely the opponent model, or people adapting after a mistake (a lost card leads elsewhere, not to a lost point).
+- For advising the user, y5 is the right continuation: the advice assumes they then play well, and it ranks moves the same.
+
+## 2026-12-10: mistake catalogue, what people lose points on (local, mistakes.py)
+
+From the same 24,549 decisions: each disagreement with the advice is grouped by what the person did against what the search advised. A move's type is its card colour, a wonder stage or a discard. Regret is in search points (cross-fitted as above). Scripts: py7wonders_ml.real_regret_mistakes, real_regret_transfer.
+
+Costliest pairs, all players (19,619 regret points; age 1 30%, age 2 37%, age 3 33%):
+
+| did → advised | share of regret | points each |
+|---|---|---|
+| brown → grey | 5.3% | 3.9 |
+| brown → wonder stage | 4.2% | 2.1 |
+| red → wonder stage | 4.2% | 2.2 |
+| brown → green | 4.1% | 3.2 |
+| brown → red | 3.1% | |
+| brown → yellow | 2.4% | |
+| red → purple | 2.1% | 3.7 |
+| blue → wonder stage | 1.8% | 0.9 |
+
+- 1600+ players (5,530 decisions, 0.60 per decision) make the same mistakes in a slightly different order: brown → green 6.2%, brown → grey 5.7%, red → wonder 4.8%, brown → wonder 3.7%.
+- Advised cards people skip most costly: Press, Apothecary, Stables, Workshop, Scriptorium, Archery Range, Loom, Library, Glassworks. Played instead: Sawmill, Clay Pool, Quarry, Stone Pit, Ore Vein, Castrum.
+- In short: too many brown resources, built instead of grey goods, early science and wonder stages; and red built instead of a wonder stage or a guild.
+
+Does each kind of mistake cost real points? Seat-level regression of real relative points on the seat's regret per group (relative to its table), bootstrapped by game; −1 means a search point is a real point:
+
+| group | real points per search point |
+|---|---|
+| brown played instead | −0.34 [−0.43, −0.24] |
+| advised green | −0.20 [−0.32, −0.09] |
+| advised wonder stage | −0.20 [−0.34, −0.07] |
+| advised grey | −0.32 [−0.51, −0.13] |
+| red played instead | −0.63 [−0.81, −0.46] |
+| other | −0.52 [−0.59, −0.44] |
+
+- All groups are real, but the search overrates the advised green and wonder-stage moves most: only 0.2 of their search value shows up at the table. Red-instead mistakes transfer best (0.6).
+- In real points, the leaks rank: brown over-building (≈0.34 × its regret), then red instead of stages and guilds. The "build science early" advice is the least trustworthy part of the search's judgement on human tables.
+
+## 2026-12-18: which BGA games the converter drops, and the ring's direction (local)
+
+Of the 12,776 finished base games that reach the converter (`bga_games`),
+10,401 replay. 2,375 (18.6%) are skipped as "no trading-post purchase
+orients the ring": war pairs give the ring but not its direction, and only
+a seat holding exactly one trading post that buys raw goods at 1 coin says
+which way it runs. 2,116 of them are games where one seat holds **both**
+posts (buys at 1 coin from both sides: no signal); 163 have no post at all.
+
+**Bias.** Games where someone takes both posts are 19% of finished base
+games but 3.1% of the kept set (326 of 10,401): 87% of them are dropped,
+91% at 3-4 players. The kept set nearly never shows a seat taking the
+second post. Keep rate by players: 3p 74%, 4p 79%, 5p 82%, 6p 81%, 7p 92%.
+Elo barely moves (kept mean 1531, dropped 1522). The other 416 drops
+(war ring, boards, discard builds, < 18 turns) are 48% tables with a
+timeout or quitter, against 1.5% of kept ones. Before the converter,
+turn-based base tables are complete 60% of the time against 99% for
+real-time, so the set is 6% turn-based.
+
+**Rules cannot orient those games.** Without a one-sided post, the rules
+are mirror-symmetric: trade costs 2 from either side, Marketplace and guilds
+count both neighbours. Every move and the final scores fit both directions;
+only the hand passing differs, and spectators never see hands. Purchases at
+2 coins from the side a single post does not cover add only 74 games.
+
+**People-model likelihood** (`/tmp/bga_direction.py`). The tracker rebuilds
+every hand from the cards later played out of it, so the two directions
+give each seat different hands. Sum log P(played move) under people-a in
+each direction. Validated on 296 recent kept games, mirrored with the two
+posts swapped (same rules, only the passing differs):
+
+| margin (log-likelihood) | games decided | right |
+|---|---|---|
+| any | 100% | 73% |
+| > 3 | 61% | 83% |
+| > 5 | 43% | 84% |
+
+3p 59% right, 7p 8/8. A real signal but too weak to label by: wrong in one
+of six even when sure. At most a soft orientation with a confidence.
+
+**Fix going forward.** A running game's page (`gameui.completesetup`) gives
+spectators `playerorder` and each player's `no` and board (no `neighbours`;
+that field is the viewer's). An ended table has no game page. `bga_watch`
+now reads it once per listed table into `record["seating"]` (at most
+`SEATING_TRIES_MAX` tries). To check: that `playerorder` always runs the
+same way as the posts' ring, then let `seat_ring` use it.
+
+**Ideas not done.**
+- Weight the kept games where one seat holds both posts up (~7x, 3.1% →
+  19%) so the training mix matches the field. Cheap, high variance (326
+  games stand for 2,442). Could weight per stratum (players x posts) the
+  same way.
+- Keep the 2,375 games with an arbitrary direction and a flag
+  `orientation_known: false` (or the likelihood's guess and its margin),
+  for uses where direction does not matter.
+
+**Found: BGA's note order orients every game** (`/tmp/bga_note_order.py`).
+Within a packet, BGA emits the per-player notes (`coinDelta`,
+`setPlayerCounter`) seat by seat, going left round the ring. Each packet
+that holds one such note for every player votes for a direction (about 30
+packets per game). On all 10,416 kept games the majority agrees with the
+trading posts, by at least 22 votes (median 31). A few packets per game
+disagree or fit neither (likely packets spanning two resolutions), so take
+the majority, not any one packet. It orients all 2,378 dropped games, by at
+least 12 votes. Now in `bga_games.ring_direction` with the posts and
+the watcher's seating; the filter then replays 12,803 tables (was
+10,401), and no table has sources that disagree.
+
+**`playerorder` checked** (`/tmp/bga_seating_check.py`, 17:15 CET): on the
+29 finished games since the watcher change that the posts orient,
+`playerorder` runs left round the ring in all 29. 230 tables read their
+seating; 27 tables updated since then have none (first seen after they
+ended), with no seating errors.

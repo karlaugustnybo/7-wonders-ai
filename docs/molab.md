@@ -158,6 +158,10 @@ uv run python -m py7wonders_ml.benchmark strength --agent ckpt:../checkpoints_hu
 uv run python -m py7wonders_ml.benchmark compare NAME action-ppo-v1   # or the current best
 ```
 
+Then remove the run locally (`rm -r checkpoints_hub/RUN`) unless it is the new
+best model or worth keeping for another reason; it stays on Hugging Face.
+See "checkpoints_hub/ is a disposable cache" in AGENTS.md.
+
 The trainer's own "quick arena strength" comes from the `benchmark.py` of the
 commit it ran, so it is only comparable to local numbers under the same
 `SCHEMA`.
