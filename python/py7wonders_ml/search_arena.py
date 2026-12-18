@@ -30,8 +30,8 @@ is its distance from the searcher.
 ``pikl@LAMBDA:SPEC`` seats a people model that plans one move ahead
 (piKL, Jacob et al. 2022): ``SPEC`` is a sampled network name as above
 (``PATH@T...``, ``&DRAWS`` included). Its top ``--pikl-candidates`` moves
-are each played to the end in ``--pikl-worlds`` worlds by its own network,
-greedy in every seat, and it draws a move with probability proportional to
+are each played to the end in ``--pikl-worlds`` worlds by its own network
+(or ``--pikl-rollout``), greedy in every seat, and it draws a move with probability proportional to
 exp(logit / T + value / LAMBDA): the people policy tilted toward moves that
 pay off. A large LAMBDA plays ``SPEC``; a small one, its search's best move.
 
@@ -110,6 +110,10 @@ def main(argv: list[str] | None = None) -> None:
     models: dict[str, object] = {}
     model = personas.network(args.model, args.device, models)
     field = load_field(args.opponent, args.device, models)
+    if args.pikl_rollout:
+        for style in field.styles:
+            if isinstance(style, Planner):
+                style.rollout = personas.network(args.pikl_rollout, args.device, models)
     args.personas = rollout_personas(args.rollout_personas, model, args.device, models) if args.rollout_personas else None
     if args.personas:
         # By weights, not by object: a persona archive saves its own copy of
@@ -180,6 +184,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--spoiler-worlds", type=int, default=256, help="a hostile seat's worlds per candidate")
     ap.add_argument("--pikl-candidates", type=int, default=4, help="a pikl@ seat's candidate moves")
     ap.add_argument("--pikl-worlds", type=int, default=64, help="a pikl@ seat's worlds per candidate")
+    ap.add_argument("--pikl-rollout", help="the network that plays a pikl@ seat's playouts (default: its own people network)")
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for compare")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -268,6 +273,10 @@ class Planner:
         assert persona.temperature > 0, "piKL tilts a sampled people policy: PATH@T"
         self.persona = persona
         self.kl = kl
+        self.rollout = persona.model  # who plays its playouts (--pikl-rollout)
+
+    def networks(self) -> list:
+        return [*self.persona.networks(), self.rollout]
 
 
 class Field:
@@ -291,7 +300,7 @@ class Field:
             elif isinstance(style, Spoiler):
                 out.append(style.model)
             elif isinstance(style, Planner):
-                out.extend(style.persona.networks())
+                out.extend(style.networks())
         return out
 
 
@@ -527,8 +536,9 @@ def plan(args, planner: Planner, venv, rows, seat_index: np.ndarray, theirs: np.
     """A ``pikl@`` seat's moves for rows ``theirs``: among its persona's top
     ``--pikl-candidates`` moves, one drawn with probability proportional to
     exp(logit / T + mean rank score / lambda), the means over
-    ``--pikl-worlds`` shared worlds played out by the persona's network,
-    greedy (without its anchor or inputs). Rows with one move play it.
+    ``--pikl-worlds`` shared worlds played out by ``planner.rollout``
+    (the persona's network unless ``--pikl-rollout``), greedy, without the
+    persona's anchor or inputs. Rows with one move play it.
     It draws from ``rng``, the deal-seeded generator."""
     persona = planner.persona
     picked = rows.select(torch.from_numpy(theirs))
@@ -543,7 +553,7 @@ def plan(args, planner: Planner, venv, rows, seat_index: np.ndarray, theirs: np.
     for start in range(0, len(open_rows), chunk):
         part = open_rows[start : start + chunk]
         chosen = (candidates[part], valid[part])
-        _, _, per_world = search_worlds(persona.model, venv, picked.select(torch.from_numpy(part)), seat_index[theirs[part]], budget, rng, chosen=chosen)
+        _, _, per_world = search_worlds(planner.rollout, venv, picked.select(torch.from_numpy(part)), seat_index[theirs[part]], budget, rng, chosen=chosen)
         value = candidate_means(per_world, valid[part])
         # Gumbel-max over exp(logit / T + value / lambda); invalid candidates stay -inf.
         score = prior[part] / persona.temperature + value / planner.kl + rng.gumbel(size=value.shape)
