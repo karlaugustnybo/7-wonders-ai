@@ -62,6 +62,14 @@ Hypotheses, with the check that decides each one:
    - *Check:* the user's real points by category against the arena's, and
      whether real neighbours take or deny green more often after the user
      leads in science than the people model does.
+   - *Result on denial (2026-12-18, val positions):* the people model
+     takes greens as often as people do whoever leads in science, within
+     0.01-0.05. When the next holder leads by 2+, people take a green
+     12% (age II) and 11% (age III); the model says 13% and 11%. People
+     do not deny science more than the model, move by move. The piKL
+     anchor over-takes its own greens when ahead (age II, +2: 52% against
+     44%). Still open: whether the user's heavy-science positions, rare at
+     real tables, get contested in ways one move does not show.
 3. **The field is too uniform and too soft.**
    - Every field seat is the same model at T = 0.3, fitted to all ratings.
    - Real tables mix strong and weak players, and some deny the leader.

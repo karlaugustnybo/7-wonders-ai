@@ -1833,3 +1833,30 @@ Controls on the same val-late rows (local, same shard, no latent):
 Queued on molab: pf5-b-lat8 and pf5-b-lat32 (half B, from y5, rating plus
 a latent of 8 or 32, 120 epochs). A latent run must beat 0.9551 on
 val-late to show that a player's age-I moves predict their later ones.
+
+## 2026-12-18: Do people deny science more than the people model? (hypothesis 2)
+
+Val positions (base-v2 val, 33,898 decisions with a legal green build),
+by the greens of the seat the hand passes to, against the most of the
+chooser and the other neighbour. Model P(build a green) against the
+share people played:
+
+| age | next holder | n | real | pf2-b-e120 | piKL (^0.05) | y5 |
+|---|---|---|---|---|---|---|
+| I | level | 6022 | 0.209 | 0.211 | 0.223 | 0.284 |
+| I | 1 behind | 1386 | 0.477 | 0.462 | 0.542 | 0.593 |
+| II | 2+ ahead | 1704 | 0.120 | 0.132 | 0.107 | 0.070 |
+| II | level | 2351 | 0.168 | 0.166 | 0.149 | 0.119 |
+| II | 2+ behind | 4011 | 0.437 | 0.444 | 0.516 | 0.509 |
+| III | 2+ ahead | 3287 | 0.113 | 0.107 | 0.092 | 0.054 |
+| III | level | 1812 | 0.119 | 0.114 | 0.103 | 0.069 |
+| III | 2+ behind | 7260 | 0.408 | 0.411 | 0.416 | 0.326 |
+
+- The people model is calibrated on greens in every bucket. People do not
+  hate-draft science more than it predicts, decision by decision.
+- y5 denies even less than people (5-7% when the next holder leads).
+- piKL leans toward its own science when ahead (II, 2+ behind: 0.52
+  against 0.44), consistent with its +1.2 science points in fidelity.
+- So hypothesis 2's denial is not visible per move. What remains: the
+  states the user's agent creates (heavy science) are rare at real
+  tables, where the model has little data.
