@@ -202,8 +202,16 @@ def replay(game: dict, before: int | None = None):
     for _ in range(RETRIES_MAX):
         try:
             state = py7wonders.track(game["wonders"], 0, [step_tuple(s) for s in game["steps"]], None, before=before)
-            if before is None and engine_scores(state, len(game["wonders"])) != game["scores"]:
-                raise Skip("the rebuilt game's scores differ from BGA's")
+            if before is None:
+                # Both None (no final score from BGA, an unfinished rebuild)
+                # would compare equal, so each must be present.
+                if game["scores"] is None:
+                    raise Skip("BGA lists no final score for every seat")
+                rebuilt = engine_scores(state, len(game["wonders"]))
+                if rebuilt is None:
+                    raise Skip("the rebuilt game does not finish")
+                if rebuilt != game["scores"]:
+                    raise Skip("the rebuilt game's scores differ from BGA's")
             return state
         except ValueError as error:
             step, message = error.args if len(error.args) == 2 else (None, str(error))
