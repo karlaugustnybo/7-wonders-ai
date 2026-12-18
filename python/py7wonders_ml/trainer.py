@@ -97,6 +97,17 @@ def main(argv: list[str] | None = None) -> None:
         rest[rest.index("--out") + 1] = str(out / stem)
         measure(rest)
         return
+    if argv[:1] == ["real-regret"]:
+        # A measurement: the search judged on exported BGA games, its
+        # decisions in regret.json inside the run folder.
+        from . import real_regret
+
+        rest = argv[1:]
+        out = Path(rest[rest.index("--out") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        rest[rest.index("--out") + 1] = str(out / "regret.json")
+        real_regret.main(["judge", *rest])
+        return
     if argv[:1] == ["persona-archive"]:
         from . import persona_archive
 

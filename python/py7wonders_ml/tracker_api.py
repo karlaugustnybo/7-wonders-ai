@@ -772,7 +772,7 @@ def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray |
     roots = np.arange(tables) * players + viewer
     on_roots = np.zeros(tables * players, bool)
     on_roots[roots] = True
-    slots = max(trainer.acting_hand_slots(model), trainer.acting_hand_slots(opponents.model))
+    slots = max(trainer.acting_hand_slots(network) for network in [model, *opponents.networks()])
     rank = np.full(tables, np.nan, np.float32)
     points = np.full(tables, np.nan, np.float32)
     for t in range(trainer.ROLLOUT_STEPS_MAX):
