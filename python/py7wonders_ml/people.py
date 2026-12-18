@@ -54,7 +54,8 @@ import torch.nn.functional as F
 from . import action_net
 from .trainer import Rows, concat, device_of, width_groups
 
-SHARD_VERSION = 2  # 2: rows carry the player's BGA rating ("elo")
+SHARD_VERSION = 3  # 2: rows carry the player's BGA rating ("elo"); 3: turn, side, outcome, split
+SHARD_VERSIONS_READ = (2, 3)  # version 3 only adds columns
 TEMPERATURES = np.geomspace(0.5, 50.0, 70)  # the grid calibrate searches; below 1 sharpens a fine-tuned people model
 
 
@@ -229,7 +230,7 @@ def load_shards(paths: list[str]) -> tuple[Rows, dict[str, np.ndarray]]:
     parts, labels = [], []
     for number, path in enumerate(paths):
         shard = torch.load(path, map_location="cpu", weights_only=True)
-        assert int(shard["version"]) == SHARD_VERSION, f"{path}: label it again"
+        assert int(shard["version"]) in SHARD_VERSIONS_READ, f"{path}: label it again"
         counts = shard["counts"].long()
         n = len(counts)
         parts.append(
