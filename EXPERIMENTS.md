@@ -1900,3 +1900,43 @@ AI's results against the real 4p ones (39% wins, 57.1 points, opponents
 50.8) say whether a spiteful seat makes the field more realistic. The f7
 planning runs were moved to ce30280 so they report the planners' own
 results too.
+
+## 2026-12-18: Does a people model with search predict real moves better?
+
+`real_regret_people` on the val decisions c1-c3 had judged by about 23:40
+CET (28,952 decisions in the 379 games all three reached; 25,769 with the
+person's move in y5's top 4, so the searched set S does not depend on it).
+Within S: weights fitted on odd games, NLL of the real move on even games
+(12,835 decisions). People model pf2-b-e120; Q a move's mean rank score
+over 64 worlds; c2's playouts (piKL people), c1 and c3 alike within 0.002.
+
+| model | NLL | top-1 |
+|---|---|---|
+| uniform over S | 1.368 | 26% |
+| people (T = 1) | 0.941 | 61.5% |
+| piKL prior, people + 0.05 x strong | 1.059 | 60.8% |
+| people + Q/0.1 | 1.022 | 60.5% |
+| people + Q/0.03 (f7's sharpest) | 1.582 | 56.8% |
+| fit: people at T = 1.26 | 0.926 | 61.5% |
+| fit: 0.75 people + Q/0.49 | 0.922 | 61.9% |
+| fit: 0.72 people + 0.006 strong + Q/0.59 | 0.920 | 62.2% |
+| search alone, softmax(Q/0.12) | 1.242 | 46.2% |
+
+- Search helps predict people, but only a little: 0.004 nats beyond a
+  people model at the right temperature. Most of the gain (0.015) is the
+  temperature: within its top moves the people model is too sure.
+- The fitted tilt is gentle, lambda about 0.5 (0.8 with strong playouts;
+  noise flattens it a little: 0.56 with 32 worlds against 0.49 with 64).
+  f7's lambdas (0.03, 0.1) model players much sharper than real ones, so
+  f7 is a strength test, not a people model.
+- Stronger players follow the playouts more: lambda 1.0 at 1300-1494,
+  0.46 at 1494-1585, 0.34 at 1585-1845 (c2). A rating-conditioned
+  planner is the natural people-with-search model.
+- The 0.05 anchor that matched real points and move mixes best costs
+  0.12 nats per move; the move-level fit wants 0.006. The anchor fixes
+  aggregate outcomes by distorting single moves; a planner might fix both.
+- Queued: f8-pplsearch (pikl@0.45 on pf2-b-e120@1.3, people playouts) and
+  f8-pplsearch-strong (pikl@0.8, strong playouts), the fitted people with
+  search, to see whether they also match real 4p results. Also f8-plan-strong
+  and f8-plan-k8 (lambda 0.03 with strong playouts or 8 candidates) and
+  h4-allsearch4 (every opponent searches with the strong net).
