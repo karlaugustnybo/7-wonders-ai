@@ -1573,3 +1573,27 @@ scored on val (4,169 seats; 68.2% Night):
 - The app now draws the other seats' sides from board + player count
   (`tracker_api.night_share`). It does not know ratings, which would gain
   as much again.
+
+## 2026-12-18: Fidelity across player counts (local, `fidelity`)
+
+Does the piKL field (pf2-b-e120@1 ^0.05 big-ppo-shaping-2) fit every player
+count, or only the 4p it was tuned on? 400 tables a count, against base-v2
+train's seats at that count:
+
+| players | real points | piKL points | piKL mean W1/sd | piKL points W1/sd | people-b@0.3 mean W1/sd |
+|---|---|---|---|---|---|
+| 3 | 52.8 | 53.9 | 0.098 | 0.110 | 0.171 |
+| 4 | 51.2 | 51.35 | 0.079 | 0.094 | 0.144 |
+| 5 | 52.0 | 52.0 | **0.060** | **0.048** | 0.114 |
+| 6 | 51.6 | 52.4 | 0.075 | 0.068 | 0.145 |
+| 7 | 51.9 | 52.5 | 0.073 | 0.070 | 0.118 |
+
+- piKL is closer to real tables than the arena's field at every count,
+  by 0.04-0.07. One β fits them all; no per-count tuning is needed.
+- 3p fits worst: the field scores 1.1 points high, with 2 science points
+  too many and 1.1 wonder points too few.
+- At every count the field builds too few wonder stages, most of all in
+  age I (7p: 0.30 against 0.45 a seat). People's early stages are the
+  move the model under-rates (see the 120-epoch fits).
+- Player-count conditioning has little room: the gap at 3p is the largest
+  and is the same science/wonder bias as elsewhere.
