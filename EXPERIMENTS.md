@@ -1767,3 +1767,21 @@ Fidelity, 4p, 1,024 tables (piKL anchor big-ppo-shaping-2):
   lets a field be set to a band), but it does not change the picture of
   hypothesis 5: these fields still play like people and the question is
   what the search gains against them.
+
+## 2026-12-18: People-model capacity (molab pf4)
+
+Half A of base-v2 train, 120 epochs, best epoch by held-out log-loss:
+
+| init | weights | lr | best epoch | val log-loss | val top-1 |
+|---|---|---|---|---|---|
+| y5-heavy-forks (pf2-a-e120) | 145k | 1e-4 | 82 | **0.9914** | **58.9%** |
+| fresh 128x2 | 145k | 3e-4 | 41 | 1.0048 | 58.4% |
+| fresh 512x3 | 2.17M | 3e-4 | 14 | 1.0317 | 57.5% |
+
+- The y5 start is worth 0.013 nats at the same size, and it overfits later.
+- The wide network memorises half A: train log-loss falls to 0.13 while
+  val climbs to 6.0 by epoch 120. Data, not capacity, limits people
+  models at this size of dataset, so the y5 fine-tune stays. A bigger
+  network would need regularisation or many more games first.
+- So people models do need the agent. Their dependency on it
+  (agent -> people -> agent) stays in the rebuild.
