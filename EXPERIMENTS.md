@@ -1452,3 +1452,30 @@ stages per seat in age I, 7.5 wonder points, 10.7 science):
   open. One guess: people's deviations are coherent within a game (a
   plan, a style), the model's are independent per move. Rating
   conditioning or a per-game style is the test.
+
+## 2026-12-18: Hypothesis 2, real points by category (local)
+
+The viewer's real points by category in the 48 finished tracker games,
+against the arena's for the same agent on the people-b@0.3 field (q18, 4p,
+960 tables):
+
+| 4p | civilian | military | treasury | science | commercial + guild | wonder | total |
+|---|---|---|---|---|---|---|---|
+| arena agent (q18) | 11.7 | 4.2 | 4.1 | **23.9** | 9.8 | 6.9 | 60.6 |
+| real viewer, 31 games | 13.7 | 7.4 | 3.8 | **14.4** | 10.6 | 7.1 | 57.1 |
+| real opponents | 13.9 | 4.9 | 4.4 | 10.2 | 9.8 | 7.6 | 50.8 |
+
+- The whole gap, and more, is science: 9.5 points fewer on real tables,
+  partly made up by military (+3.2) and civilian (+2.0). The arena agent
+  is a science specialist the real tables do not allow.
+- Green cards built, all player counts: viewer 2.62 per game (33% of games
+  with 4+), neighbours 1.92, the far seat at 4p 2.83; real 4p seats in
+  base-v2 average 2.40, and the people-b@0.3 field builds the real rate
+  (2.4). So real games do not see the viewer chase science and get denied
+  green cards by neighbours building them; the search rarely goes deep
+  science in the first place. Whether real opponents deny it earlier (by
+  taking green cards before they pass, burying them in stages, or
+  discarding them) is not visible from these counts.
+- Next: log the arena agent's green builds per game in `search_arena`, so
+  the two can be compared directly, and run the candidate fields
+  (f1-f3, queued) to see which one cuts the arena's science to the real level.
