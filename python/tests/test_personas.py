@@ -125,3 +125,17 @@ def test_field_draws_latents_from_the_bank(tmp_path):
     assert len(mixed.styles) == 3 and list(mixed.seats) == [0, 2, 1, 2]
     with pytest.raises(AssertionError):
         load_field(f"{CHAMPION}@1&2", "cpu")  # no bank
+
+
+def test_ppo_opponents_read_field_specs(tmp_path):
+    from argparse import Namespace
+
+    from py7wonders_ml.trainer import initial_opponents
+
+    model, path = latent_network(tmp_path)
+    canonical = action_net.plays_canonical(model)
+    args = Namespace(opponent=[f"field:{path}@1&3", CHAMPION], device="cpu", canonical_payments=canonical, pfsp=0.0, league_size=8)
+    league = initial_opponents(args, py7wonders.VecEnv(num_envs=1, players=3, seed=0, canonical_payments=canonical))
+    assert league.names == [f"field:{path}@1&3#{n}" for n in range(3)] + [CHAMPION]
+    assert all(member.latent is not None for member in league.members[:3])
+    assert league.members[3].plain()

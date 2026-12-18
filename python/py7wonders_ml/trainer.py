@@ -398,7 +398,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--opponent",
         action="append",
         default=[],
-        help="selfplay/td: frozen checkpoint, or persona:FILE.json, for opponent seats; repeat for a league, each table seats one",
+        help="selfplay/td: frozen checkpoint, persona:FILE.json or field:SPEC (search_arena's network forms) for opponent seats; repeat for a league, each table seats one",
     )
     # A league (AlphaStar): past selves join the opponents, and PFSP sends
     # the tables to the ones the learner still loses to.
@@ -587,19 +587,30 @@ def initial_model(args, venv: py7wonders.VecEnv):
 def initial_opponents(args, venv: py7wonders.VecEnv) -> League:
     from . import personas  # it imports this module
 
-    members = []
+    from .search_arena import network_personas  # it imports this module
+
+    members, names, models = [], [], {}
     for path in args.opponent:
         if path.startswith(PERSONA):
-            member = personas.load(path.removeprefix(PERSONA), args.device)
+            drawn = [personas.load(path.removeprefix(PERSONA), args.device)]
+        elif path.startswith(FIELD):
+            # One member per latent draw (&DRAWS); each table seats one.
+            drawn = network_personas(path.removeprefix(FIELD), args.device, models)
         else:
-            member = personas.Persona(action_net.load(path).to(args.device))
-        assert member.model.config["card_vocab"] == venv.card_vocab_size
-        assert action_net.plays_canonical(member.model) == args.canonical_payments, f"{path} plays other payments"
-        members.append(member)
-    return League(members, list(args.opponent), args.pfsp, args.league_size)
+            drawn = [personas.Persona(action_net.load(path).to(args.device))]
+        for number, member in enumerate(drawn):
+            assert member.model.config["card_vocab"] == venv.card_vocab_size
+            assert action_net.plays_canonical(member.model) == args.canonical_payments, f"{path} plays other payments"
+            members.append(member)
+            names.append(path if len(drawn) == 1 else f"{path}#{number}")
+    return League(members, names, args.pfsp, args.league_size)
 
 
 PERSONA = "persona:"
+# ``field:SPEC``: one network as search_arena's --opponent reads it, e.g. a
+# people model with a piKL anchor. The queue fetches only arguments that
+# start with ``hf:``, so a spec's own ``hf:`` paths are fetched when loaded.
+FIELD = "field:"
 # PFSP's estimate of the learner's rank score against a member: recent
 # games (each iteration's weigh LEAGUE_DECAY as much as the next's) on top
 # of LEAGUE_PRIOR_GAMES pseudo-games at an even 0.5.
