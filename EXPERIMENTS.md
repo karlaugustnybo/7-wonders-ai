@@ -1332,7 +1332,7 @@ commercial (guilds included) 10.2, wonder 7.4, military 5.5, treasury
 4.1. 4p by rating: <1400 44.8 pts / 15% win, 1700+ 54.8 / 38%. Discards
 per age 0.14 / 0.24 / 0.28; wonder stages per age 0.42 / 1.29 / 0.79.
 
-## 2026-12-18: B-ref and the people learning curve (molab, from 18:21 CET)
+## 2026-12-18: B-ref and the people learning curve (molab, from 19:21 CET)
 
 **B-ref** is y5's recipe simplified and run at today's code on random
 Day/Night sides (`docs/roadmap.md`, Phase 2): imitate the tuned bot, PPO
@@ -1340,6 +1340,9 @@ Day/Night sides (`docs/roadmap.md`, Phase 2): imitate the tuned bot, PPO
 iterations. The runs are bref1-imitate (fb3e4fa), then bref1-ppo-a/-b and
 bref1-forks at f907010, where best.pt is judged on random sides
 (`quick-random`). bref-imitate (Day only) was stopped after 3 minutes.
+bref1-imitate: 100 iterations in 4 minutes, agreement 0.856, best quick-random
+strength 11.6 (the tuned teacher's level); bref1-ppo-a started 19:28 CET.
+The worker log and hub commits are in UTC.
 
 **People-model learning curve** (pf2-curve-NNN): y5 fine-tuned on half A
 of base-v2 train, limited to the first N games, 30 epochs, judged on val.
@@ -1347,8 +1350,63 @@ Uniform play scores 2.044 val log-loss.
 
 | train games | train rows | val log-loss | val top-1 |
 |---|---|---|---|
-| 1,200 (12%) | 40,601 | 1.0643 | 56.2% |
-| 2,500 (25%) | 84,906 | 1.0399 | 56.8% |
+| 600 | 20,595 | 1.0917 | 55.3% |
+| 1,200 | 40,601 | 1.0643 | 56.2% |
+| 2,500 | 84,906 | 1.0399 | 56.8% |
+| 5,000 | 169,899 | 1.0206 | 57.6% |
+| all of half A (~10,000) | 337,646 | **1.0033** | **58.3%** |
 
-Both were still improving at epoch 30, so the epoch cap limits the small
-fits. Pending: 600, 5,000 and all 10,000 games.
+Each doubling of the data still gains 0.017-0.027 log-loss, shrinking
+slowly, and every fit was still improving at epoch 30 (a fit of all
+games takes 3 minutes on the GPU). So more data and more epochs both
+help; the curve has not flattened at 10,000 games.
+
+## 2026-12-18: Problem first, hypotheses 1 and 5 on the tracker games (local)
+
+The 51 saved tracker games (`data/tracker-games`; 48 finished, 49 followed
+from BGA) are the user's games behind the roadmap's real-vs-arena table.
+The scripts print no names; per decision they compare the viewer's
+logged play with the app's gated advice (`gatedLeader`: the network's top
+move unless the search's best beats it at z > 1).
+
+**Hypothesis 1 (advice not followed) is out.**
+- The viewer played the gated advice in 876 of 880 decisions (99.5%).
+  The search overrode the network's top move in 251 (28.5%), and 211
+  of the moves played (24%) had network probability below 5%.
+- Only 3 moves were played before the search finished.
+- Settings did change often: 418 decisions (47.5%) ran the defaults
+  (y5, 4 moves × 256 worlds, people-a@0.3 rollouts); the rest mostly
+  1,000-8,000 worlds over 8 or all moves. All used y5 and people-a@0.3.
+  The override rate barely moves with the setting (26% at 256 × 4,
+  27-42% above).
+- Games mostly at default settings: 24 games, win 41.7%, 58.2 points;
+  mostly heavier search: 24 games, 33.3%, 56.0. Within noise, and both
+  far below the arena (72% at 4p, 85% at 3p). Settings do not explain
+  the gap.
+
+**Hypothesis 5 (overconfident search) holds.** The advised move's search
+win chance against the real result, all 869 searched decisions:
+
+| predicted | decisions | predicted win | real win |
+|---|---|---|---|
+| 0.0-0.1 | 180 | 2.4% | 0.0% |
+| 0.1-0.3 | 108 | 19.7% | 13.0% |
+| 0.3-0.6 | 202 | 43.9% | 22.3% |
+| 0.6-0.8 | 107 | 69.1% | 47.7% |
+| 0.8-0.9 | 71 | 84.8% | 70.4% |
+| 0.9-1.0 | 201 | 98.1% | 87.1% |
+
+- Per game (48 games as the unit): predicted win minus real win is
+  +0.13 ± 0.04 averaged over the game's decisions, and +0.08 ± 0.06 at
+  the first decision. The predicted rank score is +0.058 ± 0.025 above
+  the real one.
+- The optimism is there from age 1 on (49% predicted, 38% real) and the
+  same in each age. So it is not only end-game certainty: the rollouts
+  expect the viewer to beat this field more often than it does.
+- The search's own forecast (~50% at the first decision) is much closer
+  to the real 38% than the arena's 72%. Both the arena field and the
+  rollout field are too soft; the arena, with the same field on both
+  sides of the search, compounds it.
+- Next: hypothesis 3 (fidelity by rating band; the user's opponents
+  average about 1,580) and a rollout field sampled from the full people
+  distribution (T = 1) for calibration, as the roadmap says.

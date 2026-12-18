@@ -50,6 +50,10 @@ Hypotheses, with the check that decides each one:
      - the share of moves that match the advice under the default settings;
      - how often the settings changed, and the result in those games;
      - moves played before the search finished.
+   - *Result (2026-12-18): ruled out.* 99.5% of moves follow the gated
+     advice; 3 were played early. Half the decisions ran heavier search
+     than the default; those games did no better (33% against 42%,
+     24 games each), and both are far below the arena.
 2. **The search overrates plans that real people contest.**
    - Green and wonder-stage advice transfers only 0.2 of its search value
      to real tables (the mistake catalogue).
@@ -81,6 +85,10 @@ Hypotheses, with the check that decides each one:
    - *Check:* a calibration curve of the search's win chance, per move and
      decision, against real outcomes on validation tables. Then the same
      with rollout opponents sampled from the full people distribution.
+   - *First result (2026-12-18), on the user's 48 tracker games:* the
+     advised move's predicted win is 0.13 ± 0.04 above the real result,
+     from age 1 on; 0.3-0.6 predicted wins 22% real. Still to do on
+     validation tables.
 
 **Success measure.** Build an arena field whose predicted win rate and
 points for the app's agent match the user's real results, within noise.
