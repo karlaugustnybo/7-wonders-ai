@@ -1693,3 +1693,27 @@ against the real result:
   that transfer directly.
 - The one field that predicts the real result is the strong network,
   which gives the search no such edges.
+
+**Without search (local, greedy y5, same 320 4p deals):**
+
+| field | win | points | opponents | science | with search (f2/f4/q18) |
+|---|---|---|---|---|---|
+| **real tables, with search** | **39%** | **57.1** | **50.8** | **14.4** | |
+| big-ppo-shaping-2 | 27.8% | 54.9 | 54.3 | 13.2 | 46.6% / 57.6 |
+| piKL (pf2-b-e120@1 ^0.05) | **46.2%** | **57.5** | **51.0** | **15.8** | 69.1% / 59.6 |
+| people-b@0.3 | 43.8% | 57.3 | 50.8 | 18.6 | 70.1% / 60.6 |
+
+- y5 without search against the piKL field matches the real tables on
+  points, opponents' points and science, and on wins within one standard
+  error. At 3p too, the real 45% (11 games) is nearer greedy y5 against
+  people (56%, q0) than the search (87%, q15).
+- So the user's results look like y5's, not like y5 with search. Search
+  adds 20-25 points of win in every arena field, strong or human-like,
+  and none of it shows on real tables. Together with the search's own
+  win chances (48% predicted at real positions, 40% real), this is the
+  best-supported reading so far: **the search's gain does not transfer.**
+  Its edges are against the rollout model, and real people do not give
+  them.
+- The arena can predict real results today as "greedy against the piKL
+  field". It cannot yet say whether a search change helps on real
+  tables; c1/c2 (real-regret transfer on val) is the test for that.
