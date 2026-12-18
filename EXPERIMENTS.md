@@ -1785,3 +1785,51 @@ Half A of base-v2 train, 120 epochs, best epoch by held-out log-loss:
   network would need regularisation or many more games first.
 - So people models do need the agent. Their dependency on it
   (agent -> people -> agent) stays in the rebuild.
+
+## 2026-12-18: Field settings re-chosen on validation targets
+
+The piKL anchor (β = 0.05, T = 1) was chosen against train-split targets.
+`bga_eda --split val` now writes `bench/fidelity-base-v2-val.json` (1000
+games, 4169 seats; 4p mean 51.35 against train's 51.22), and the same
+sweep runs against it (fidelity, 400 tables, anchor big-ppo-shaping-2).
+Each cell: total points (real / simulated), points_total W1, mean W1 over
+all measures, mean W1 over the points measures.
+
+| field | 3p | 4p | 5p |
+|---|---|---|---|
+| pf2-b@1 | 53.0/49.6, 0.360, 0.091, 0.110 | 51.4/47.7, 0.420, 0.101, 0.145 | 51.9/48.2, 0.466, 0.091, 0.138 |
+| pf2-b@1 ^0.02 | 53.0/51.7, 0.183, **0.060**, 0.094 | 51.4/49.6, 0.192, 0.076, 0.094 | 51.9/50.3, 0.213, **0.050**, 0.088 |
+| **pf2-b@1 ^0.05** | 53.0/53.5, **0.044**, 0.074, **0.091** | 51.4/51.1, **0.053**, 0.082, **0.086** | 51.9/52.3, **0.058**, 0.056, **0.067** |
+| pf2-b@1 ^0.1 | 53.0/55.0, 0.219, 0.100, 0.121 | 51.4/52.7, 0.177, 0.109, 0.126 | 51.9/53.8, 0.206, 0.098, 0.105 |
+| pf2-b@0.8 ^0.02 | 53.0/52.8, 0.063, 0.087, 0.101 | 51.4/50.6, 0.105, 0.087, 0.115 | 51.9/51.3, 0.116, 0.070, 0.082 |
+| pf2-b@0.8 ^0.05 | 53.0/53.9, 0.095, 0.090, 0.115 | 51.4/52.5, 0.145, 0.103, 0.139 | 51.9/52.8, 0.107, 0.082, 0.099 |
+| pf3-b-rating@1 ~1580 | 53.0/50.5, 0.285, 0.086, 0.099 | 51.4/49.1, 0.256, **0.073**, 0.107 | 51.9/49.0, 0.361, 0.065, 0.109 |
+| rating mix 1400/1580/1750 ^0.05 | 53.0/53.6, 0.061, 0.076, 0.091 | 51.4/51.2, 0.059, 0.076, 0.099 | 51.9/52.2, 0.058, 0.061, 0.072 |
+
+**Result:** the choice holds on validation. β = 0.05 at T = 1 fits total
+points best at every player count and the points measures best, and no
+setting is best on every measure. A sharper temperature does not help,
+and the rating mix ties. The persistent misses are early wonder stages
+(4p wonder_age1 0.27 against real 0.39, W1 0.19) and the age-I military.
+From now on, field settings are tuned against the val targets; the test
+split's targets are not built.
+
+## 2026-12-18: A style latent per player and game (pf5, queued)
+
+`people fit --latent K` (commit 0ca2602) gives every training player in
+every game a vector of K numbers under a unit Gaussian prior, read by the
+network next to the rating. A validation player's vector is fitted to
+their age-I moves alone (the network frozen), then the log-loss is
+scored on their ages II-III ("val-late"). The checkpoint keeps up to 4096
+fitted vectors, and the field spec `PATH&N` seats N of them in turn.
+
+Controls on the same val-late rows (local, same shard, no latent):
+
+| model | val log-loss | val-late log-loss |
+|---|---|---|
+| pf2-b-e120 | 0.9898 | 0.9677 |
+| pf3-b-rating (rating input) | 0.9761 | 0.9551 |
+
+Queued on molab: pf5-b-lat8 and pf5-b-lat32 (half B, from y5, rating plus
+a latent of 8 or 32, 120 epochs). A latent run must beat 0.9551 on
+val-late to show that a player's age-I moves predict their later ones.
