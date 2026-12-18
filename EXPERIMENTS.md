@@ -1344,6 +1344,11 @@ bref1-imitate: 100 iterations in 4 minutes, agreement 0.856, best quick-random
 strength 11.6 (the tuned teacher's level); bref1-ppo-a started 19:28 CET.
 The worker log and hub commits are in UTC.
 
+bref1-ppo-a finished at 23:49 CET (22,000 iterations): best quick strength
+54.0 against the champion, within y5's noisy 53-56 on the same arena.
+bref1-ppo-b continues from it (started 23:50 CET); judge B-ref against y5
+with the standard suite and `compare` after bref1-forks.
+
 **People-model learning curve** (pf2-curve-NNN): y5 fine-tuned on half A
 of base-v2 train, limited to the first N games, 30 epochs, judged on val.
 Uniform play scores 2.044 val log-loss.
