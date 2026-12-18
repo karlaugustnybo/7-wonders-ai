@@ -1,0 +1,44 @@
+
+######## 5p
+
+## Age I, all seats: Bradley-Terry strength (take rate when buildable)
+  Barracks 1.72 (40%); Stockade 1.46 (35%); Workshop 1.44 (30%); Guard Tower 1.43 (30%); Scriptorium 1.43 (33%); Clay Pit 1.39 (73%); Timber Yard 1.38 (82%); Lumber Yard 1.35 (36%); Altar 1.35 (34%); Forest Cave 1.34 (69%); Excavation 1.30 (54%); Apothecary 1.22 (31%); Tavern 1.20 (27%); Baths 1.05 (21%); Glassworks 0.99 (30%); Press 0.97 (31%); Loom 0.85 (24%); Ore Vein 0.84 (21%); Well 0.82 (18%); Theater 0.80 (17%); Clay Pool 0.67 (15%); Stone Pit 0.58 (14%); East Trading Post 0.50 (12%); West Trading Post 0.46 (12%); Marketplace 0.35 (9%)
+
+## Age I, science seats: Bradley-Terry strength (take rate when buildable)
+  Workshop 21.13 (68%); Scriptorium 9.30 (77%); Apothecary 5.57 (71%); Glassworks 2.16 (58%); Press 1.98 (63%); Tavern 1.78 (30%); Loom 1.33 (39%); Altar 1.25 (27%); Theater 1.20 (19%); Clay Pit 1.19 (52%); West Trading Post 1.00 (17%); Forest Cave 0.98 (46%); Timber Yard 0.96 (46%); Lumber Yard 0.95 (24%); Excavation 0.80 (27%); East Trading Post 0.80 (14%); Stockade 0.65 (15%); Well 0.63 (12%); Clay Pool 0.60 (11%); Barracks 0.48 (11%); Ore Vein 0.45 (9%); Guard Tower 0.37 (8%); Baths 0.32 (7%); Stone Pit 0.18 (4%); Marketplace 0.08 (2%)
+
+## Age I, military seats: Bradley-Terry strength (take rate when buildable)
+  Barracks 4.09 (56%); Guard Tower 3.63 (42%); Stockade 3.19 (48%); Lumber Yard 2.25 (42%); Baths 1.96 (24%); Altar 1.95 (35%); Timber Yard 1.86 (92%); Excavation 1.84 (64%); Forest Cave 1.80 (77%); Clay Pit 1.80 (81%); Tavern 1.59 (26%); Ore Vein 1.46 (27%); Well 1.36 (19%); Stone Pit 1.12 (18%); Clay Pool 1.09 (17%); Theater 1.01 (16%); Marketplace 0.76 (12%); East Trading Post 0.68 (11%); Loom 0.63 (12%); West Trading Post 0.46 (8%); Glassworks 0.38 (9%); Press 0.30 (7%); Scriptorium 0.18 (4%); Apothecary 0.15 (3%); Workshop 0.12 (3%)
+
+## Age II, all seats: Bradley-Terry strength (take rate when buildable)
+  Aqueduct 2.43 (44%); Library 1.78 (38%); Caravansery 1.70 (66%); School 1.67 (38%); Dispensary 1.48 (27%); Laboratory 1.47 (27%); Vineyard 1.46 (34%); Stables 1.46 (42%); Walls 1.41 (24%); Courthouse 1.37 (20%); Statue 1.26 (24%); Archery Range 1.11 (25%); Training Ground 1.10 (23%); Temple 0.96 (16%); Bazar 0.83 (15%); Forum 0.77 (16%); Brickyard 0.72 (15%); Quarry 0.61 (13%); Loom 0.55 (11%); Foundry 0.52 (10%); Sawmill 0.44 (9%); Press 0.42 (8%); Glassworks 0.42 (8%)
+
+## Age II, science seats: Bradley-Terry strength (take rate when buildable)
+  Dispensary 5.18 (69%); Laboratory 5.13 (65%); Library 4.86 (77%); School 4.72 (83%); Courthouse 2.33 (25%); Vineyard 1.88 (31%); Bazar 1.33 (15%); Foundry 1.26 (17%); Caravansery 1.07 (28%); Stables 0.98 (19%); Glassworks 0.90 (12%); Aqueduct 0.77 (11%); Brickyard 0.77 (12%); Archery Range 0.76 (13%); Statue 0.62 (9%); Press 0.59 (9%); Sawmill 0.53 (8%); Walls 0.51 (7%); Training Ground 0.48 (8%); Temple 0.48 (7%); Loom 0.41 (6%); Quarry 0.24 (4%); Forum 0.24 (4%)
+
+## Age II, military seats: Bradley-Terry strength (take rate when buildable)
+  Aqueduct 3.84 (48%); Walls 2.92 (31%); Stables 2.84 (58%); Caravansery 2.72 (83%); Training Ground 2.47 (32%); Statue 2.37 (29%); Archery Range 2.35 (35%); Vineyard 2.10 (35%); Temple 1.78 (18%); Forum 1.66 (21%); Courthouse 1.54 (16%); Bazar 1.27 (15%); Quarry 1.21 (18%); Brickyard 1.06 (17%); Loom 0.89 (11%); Sawmill 0.65 (10%); Press 0.52 (6%); Foundry 0.47 (7%); Glassworks 0.45 (6%); Library 0.21 (4%); Laboratory 0.19 (3%); Dispensary 0.19 (3%); School 0.11 (2%)
+
+## Age III, all seats: Bradley-Terry strength (take rate when buildable)
+  Arena 1.69 (44%); Senate 1.63 (47%); Pantheon 1.58 (59%); Builders Guild 1.48 (50%); Ludus 1.47 (44%); Palace 1.45 (60%); Gardens 1.38 (29%); Magistrates Guild 1.38 (31%); Philosophers Guild 1.32 (39%); Town Hall 1.31 (33%); Lighthouse 1.28 (28%); Workers Guild 1.26 (29%); Traders Guild 1.23 (29%); Shipowners Guild 1.13 (23%); Spies Guild 1.12 (24%); Craftsmens Guild 1.08 (26%); Scientists Guild 1.05 (25%); Decorators Guild 1.04 (26%); Haven 1.02 (21%); Lodge 1.00 (21%); Observatory 0.97 (20%); Study 0.84 (18%); University 0.70 (15%); Academy 0.66 (14%); Circus 0.66 (13%); Chamber of Commerce 0.61 (13%); Siege Workshop 0.54 (10%); Arsenal 0.46 (9%); Fortifications 0.45 (9%); Castrum 0.43 (9%)
+
+## Age III, science seats: Bradley-Terry strength (take rate when buildable)
+  Observatory 4.72 (50%); Lodge 4.64 (52%); Academy 4.21 (41%); Study 3.65 (52%); Scientists Guild 3.29 (67%); University 2.99 (44%); Pantheon 1.64 (55%); Senate 1.48 (35%); Traders Guild 1.47 (30%); Arena 1.44 (28%); Palace 1.17 (41%); Workers Guild 1.17 (28%); Chamber of Commerce 1.15 (17%); Magistrates Guild 1.15 (23%); Spies Guild 1.08 (18%); Gardens 1.05 (18%); Siege Workshop 0.91 (11%); Lighthouse 0.77 (14%); Philosophers Guild 0.66 (14%); Town Hall 0.65 (15%); Builders Guild 0.61 (16%); Shipowners Guild 0.59 (10%); Decorators Guild 0.49 (10%); Castrum 0.44 (7%); Arsenal 0.42 (6%); Craftsmens Guild 0.41 (9%); Ludus 0.35 (8%); Fortifications 0.35 (6%); Haven 0.25 (4%); Circus 0.22 (4%)
+
+## Age III, military seats: Bradley-Terry strength (take rate when buildable)
+  Ludus 3.34 (66%); Arena 2.94 (51%); Lighthouse 2.68 (35%); Senate 2.64 (51%); Gardens 2.54 (33%); Builders Guild 2.46 (57%); Magistrates Guild 2.44 (34%); Town Hall 2.43 (39%); Haven 2.40 (29%); Pantheon 2.26 (60%); Philosophers Guild 2.19 (47%); Craftsmens Guild 2.18 (32%); Palace 2.15 (65%); Workers Guild 2.04 (28%); Decorators Guild 1.95 (31%); Shipowners Guild 1.95 (26%); Spies Guild 1.75 (24%); Circus 1.68 (17%); Traders Guild 1.67 (27%); Fortifications 1.07 (12%); Arsenal 1.01 (12%); Siege Workshop 0.97 (11%); Castrum 0.94 (11%); Chamber of Commerce 0.55 (8%); Scientists Guild 0.19 (3%); University 0.10 (2%); Observatory 0.08 (1%); Study 0.08 (1%); Lodge 0.05 (1%); Academy 0.05 (1%)
+
+## Age I first pick: Timber Yard 16%, Clay Pit 14%, Forest Cave 13%, Excavation 8%, Lumber Yard 8%, Ore Vein 6%, Press 6%, Glassworks 5%, Apothecary 4%, Altar 4%, Scriptorium 3%, Loom 3%
+   Age I final pick: build 82%, wonder 12%, discard 7%
+
+## Age II first pick: Caravansery 22%, Stables 11%, Dispensary 7%, Brickyard 6%, Laboratory 5%, School 5%, Quarry 5%, wonder 5%, Library 4%, Sawmill 4%, Vineyard 4%, Foundry 4%
+   Age II final pick: wonder 63%, build 30%, discard 7%
+
+## Age III first pick: Arena 13%, Senate 12%, Pantheon 8%, Ludus 7%, Palace 7%, Study 6%, University 4%, Builders Guild 4%, Gardens 4%, Haven 3%, Philosophers Guild 3%, Town Hall 3%
+   Age III final pick: build 58%, discard 22%, wonder 20%
+   buried for discard in Age I (0.13 per seat): green 43%, red 24%, yellow 16%, brown 11%, grey 3%, blue 3%
+   buried for wonder in Age I (0.19 per seat): green 43%, red 19%, brown 17%, yellow 16%, blue 4%, grey 1%
+   buried for discard in Age II (0.17 per seat): grey 22%, brown 21%, red 19%, green 18%, blue 14%, yellow 5%
+   buried for wonder in Age II (1.81 per seat): brown 32%, green 20%, grey 18%, blue 12%, red 10%, yellow 8%
+   buried for discard in Age III (0.36 per seat): red 43%, green 35%, yellow 10%, purple 9%, blue 4%
+   buried for wonder in Age III (0.52 per seat): red 42%, green 25%, purple 14%, yellow 10%, blue 9%

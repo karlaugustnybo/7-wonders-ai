@@ -1,0 +1,12 @@
+== 3p: P(win a war | your shields at the end of the age), share of wars tied
+  Age I   0:0%  1:36%  2:100%   (ties 16%)
+  Age II  0:0%  1:14%  2:32%  3:45%  4:80%  5:94%  6:100%  7:100%   (ties 7%)
+  Age III 0:0%  1:5%  2:15%  3:27%  4:42%  5:52%  6:66%  7:87%  8:92%  9:96%   (ties 7%)
+== 5p: P(win a war | your shields at the end of the age), share of wars tied
+  Age I   0:0%  1:43%  2:85%  3:100%   (ties 25%)
+  Age II  0:0%  1:28%  2:44%  3:57%  4:72%  5:82%  6:93%  7:98%   (ties 8%)
+  Age III 0:0%  1:9%  2:22%  3:37%  4:49%  5:56%  6:65%  7:74%  8:81%  9:91%   (ties 6%)
+== 7p: P(win a war | your shields at the end of the age), share of wars tied
+  Age I   0:0%  1:52%  2:86%  3:100%   (ties 28%)
+  Age II  0:0%  1:31%  2:42%  3:61%  4:72%  5:81%  6:92%  7:93%  8:94%   (ties 6%)
+  Age III 0:0%  1:14%  2:23%  3:37%  4:52%  5:60%  6:69%  7:76%  8:82%  9:87%   (ties 5%)

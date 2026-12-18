@@ -1,0 +1,67 @@
+
+######## 4p: 2000 deals, base win 25%, mean points 55.3
+lanes: science 34% (rel 1.41, 56.9), military 58% (rel 0.83, 54.6), neither 8% (rel 0.48, 53.3)
+
+## Scientist: 34% of seats, rel 1.41, points 56.9 (winners 64.4)
+  final cards: brown 1.6, grey 1.5, blue 2.0, green 6.8, red 1.0, yellow 1.8, purple 0.9, stages 2.14, coins 11.4
+  points: civilian 9.4, military -1.6, science 33.8, commercial 6.0, guild 0.0, wonder 5.9, treasury 3.5
+  boards: Halikarnassos 29%, Ephesos 26%, Babylon 25%, Alexandria 14%, Rhodos 3%, Gizah 2%, Olympia 1%
+  Age I  : brown 0.9, grey 1.3, blue 0.6, green 1.9, red 0.3, yellow 0.8 | stage 0.05 discard 0.17 | chains 0.00, bought 0.47 cards for 1.0 coins (left 0.5, right 0.4) | end coins 4.0 shields 0.3
+  Age II : brown 0.7, grey 0.2, blue 0.4, green 2.3, red 0.3, yellow 0.5 | stage 1.47 discard 0.20 | chains 1.71, bought 0.78 cards for 3.9 coins (left 0.8, right 0.8) | end coins 7.0 shields 0.9
+  Age III: blue 0.9, green 2.5, red 0.4, yellow 0.5, purple 0.9 | stage 0.62 discard 0.21 | chains 2.46, bought 2.01 cards for 6.9 coins (left 3.0, right 2.5) | end coins 11.4 shields 2.0
+  most built: Scriptorium 85%, Dispensary 75%, University 63%, School 56%, Press 56%, Apothecary 55%, Workshop 55%, Study 54%, Glassworks 52%, Library 51%, Lodge 50%, Observatory 48%, Laboratory 47%, Loom 43%, Academy 38%, West Trading Post 30%
+  guilds: Scientists Guild 29%, Workers Guild 13%, Traders Guild 12%, Spies Guild 10%, Magistrates Guild 7%
+
+## Guild builder: 27% of seats, rel 1.00, points 56.0 (winners 63.7)
+  final cards: brown 3.5, grey 0.6, blue 2.9, green 0.3, red 2.6, yellow 2.7, purple 2.3, stages 2.66, coins 13.6
+  points: civilian 13.9, military 8.2, science 1.0, commercial 19.6, guild 0.0, wonder 9.0, treasury 4.2
+  boards: Olympia 22%, Alexandria 19%, Rhodos 19%, Gizah 17%, Ephesos 9%, Babylon 8%, Halikarnassos 6%
+  Age I  : brown 2.6, grey 0.3, blue 0.8, green 0.1, red 1.2, yellow 0.7 | stage 0.26 discard 0.09 | chains 0.00, bought 0.06 cards for 0.3 coins (left 0.1, right 0.1) | end coins 3.7 shields 1.2
+  Age II : brown 0.9, grey 0.3, blue 0.7, green 0.1, red 0.9, yellow 1.0 | stage 2.01 discard 0.10 | chains 0.43, bought 0.60 cards for 3.0 coins (left 0.4, right 0.6) | end coins 7.7 shields 3.2
+  Age III: blue 1.3, green 0.1, red 0.5, yellow 1.1, purple 2.3 | stage 0.40 discard 0.35 | chains 0.55, bought 2.60 cards for 6.9 coins (left 3.0, right 3.3) | end coins 13.6 shields 4.9
+  most built: Guard Tower 56%, Lumber Yard 55%, Ore Vein 49%, Haven 47%, Gardens 42%, Timber Yard 35%, Quarry 35%, Barracks 35%, Caravansery 34%, Clay Pit 34%, Excavation 33%, Philosophers Guild 31%, Builders Guild 30%, Brickyard 29%, Stockade 29%, Stone Pit 29%
+  guilds: Philosophers Guild 31%, Builders Guild 30%, Craftsmens Guild 26%, Decorators Guild 25%, Shipowners Guild 24%
+
+## Civic soldier: 28% of seats, rel 0.70, points 53.8 (winners 63.2)
+  final cards: brown 3.7, grey 0.6, blue 4.3, green 0.3, red 2.8, yellow 2.3, purple 0.7, stages 2.59, coins 13.9
+  points: civilian 20.8, military 9.8, science 1.0, commercial 8.9, guild 0.0, wonder 9.0, treasury 4.3
+  boards: Gizah 24%, Rhodos 22%, Olympia 18%, Alexandria 12%, Babylon 9%, Ephesos 8%, Halikarnassos 8%
+  Age I  : brown 2.5, grey 0.3, blue 1.2, green 0.1, red 1.2, yellow 0.5 | stage 0.18 discard 0.10 | chains 0.00, bought 0.07 cards for 0.2 coins (left 0.1, right 0.1) | end coins 3.4 shields 1.2
+  Age II : brown 1.1, grey 0.3, blue 0.9, green 0.1, red 0.9, yellow 0.8 | stage 1.72 discard 0.16 | chains 0.51, bought 0.60 cards for 2.9 coins (left 0.5, right 0.6) | end coins 6.8 shields 3.2
+  Age III: blue 2.1, green 0.1, red 0.7, yellow 1.1, purple 0.7 | stage 0.70 discard 0.60 | chains 0.74, bought 2.02 cards for 6.0 coins (left 2.3, right 2.6) | end coins 13.9 shields 5.5
+  most built: Gardens 65%, Haven 59%, Lumber Yard 57%, Guard Tower 53%, Ore Vein 50%, Quarry 41%, Brickyard 39%, Town Hall 38%, Senate 38%, Timber Yard 36%, Pantheon 35%, Altar 35%, Aqueduct 35%, Excavation 35%, Palace 35%, Baths 34%
+  guilds: Philosophers Guild 12%, Builders Guild 9%, Craftsmens Guild 9%, Traders Guild 7%, Workers Guild 7%
+
+## Merchant soldier: 11% of seats, rel 0.49, points 52.2 (winners 61.8)
+  final cards: brown 3.0, grey 0.4, blue 2.3, green 0.4, red 3.2, yellow 4.4, purple 0.8, stages 2.74, coins 18.0
+  points: civilian 11.7, military 11.1, science 1.3, commercial 12.6, guild 0.0, wonder 9.7, treasury 5.7
+  boards: Rhodos 24%, Gizah 23%, Olympia 22%, Babylon 12%, Alexandria 8%, Halikarnassos 6%, Ephesos 5%
+  Age I  : brown 2.3, grey 0.2, blue 0.6, green 0.1, red 1.3, yellow 1.1 | stage 0.19 discard 0.11 | chains 0.00, bought 0.13 cards for 0.4 coins (left 0.1, right 0.1) | end coins 4.5 shields 1.3
+  Age II : brown 0.7, grey 0.2, blue 0.5, green 0.1, red 1.1, yellow 1.4 | stage 2.00 discard 0.11 | chains 0.46, bought 0.94 cards for 3.8 coins (left 0.7, right 0.9) | end coins 7.8 shields 3.9
+  Age III: blue 1.3, green 0.1, red 0.8, yellow 1.9, purple 0.8 | stage 0.55 discard 0.63 | chains 0.92, bought 2.18 cards for 5.4 coins (left 2.0, right 2.4) | end coins 18.0 shields 6.3
+  most built: Lighthouse 68%, Guard Tower 60%, Lumber Yard 59%, Haven 57%, Arena 52%, Caravansery 42%, Tavern 41%, Gardens 41%, Ore Vein 40%, Vineyard 38%, Barracks 37%, Stockade 34%, Stables 33%, Forum 32%, Excavation 32%, Clay Pit 31%
+  guilds: Workers Guild 14%, Magistrates Guild 12%, Philosophers Guild 10%, Builders Guild 10%, Decorators Guild 9%
+
+table compositions (Sci, Guild, Civic, Merchant):
+  (1, 1, 1, 1): 18%
+  (2, 1, 1, 0): 17%
+  (1, 1, 2, 0): 17%
+  (1, 2, 1, 0): 14%
+  (2, 1, 0, 1): 6%
+  (2, 0, 2, 0): 5%
+  (2, 0, 1, 1): 5%
+  (1, 2, 0, 1): 5%
+
+board x style share (rel):
+  Alexandria     rel 0.97 pts 54.9 | Scientis 34% (1.26) | Guild bu 36% (0.97) | Civic so 24% (0.70) | Merchant 6% (0.37)
+  Babylon        rel 1.06 pts 55.3 | Scientis 59% (1.51) | Guild bu 15% (0.47) | Civic so 17% (0.39) | Merchant 9% (0.35)
+  Ephesos        rel 1.22 pts 56.7 | Scientis 63% (1.41) | Guild bu 18% (1.10) | Civic so 16% (0.77) | Merchant 4% (0.49)
+  Gizah          rel 0.93 pts 55.7 | Scientis 5% (0.15) | Guild bu 31% (1.26) | Civic so 47% (0.86) | Merchant 17% (0.73)
+  Halikarnassos  rel 1.36 pts 56.8 | Scientis 69% (1.58) | Guild bu 12% (1.15) | Civic so 15% (0.71) | Merchant 4% (0.62)
+  Olympia        rel 0.74 pts 54.0 | Scientis 3% (0.69) | Guild bu 43% (0.92) | Civic so 37% (0.68) | Merchant 17% (0.41)
+  Rhodos         rel 0.72 pts 53.9 | Scientis 6% (0.69) | Guild bu 34% (1.02) | Civic so 42% (0.61) | Merchant 17% (0.41)
+
+doubles after Age I x style share (rel):
+  0 : 36% of seats, rel 1.12 | Scientis 67% (1.49) | Guild bu 12% (0.41) | Civic so 14% (0.39) | Merchant 7% (0.24)
+  1 : 53% of seats, rel 0.87 | Scientis 19% (1.22) | Guild bu 34% (1.03) | Civic so 34% (0.65) | Merchant 13% (0.49)
+  2+: 11% of seats, rel 1.25 | Scientis 1% (-) | Guild bu 43% (1.44) | Civic so 45% (1.15) | Merchant 11% (1.01)

@@ -1,0 +1,305 @@
+
+######## 3p
+
+### Lane from the board and first hand: accuracy 75% (majority class 61%), n=9000
+- if not Babylon:
+  - if not Halikarnassos:
+    - if not Ephesos:
+      → **military** (military 82%, science 15%; n=5146; wins 32%, 55.8 pts)
+    - if Ephesos:
+      → **science** (science 60%, military 37%; n=1251; wins 37%, 57.3 pts)
+  - if Halikarnassos:
+    - if not double in first hand:
+      → **science** (science 76%, military 22%; n=548; wins 40%, 57.6 pts)
+    - if double in first hand:
+      → **science** (science 55%, military 42%; n=726; wins 36%, 57.1 pts)
+- if Babylon:
+  - if not double in first hand:
+    - if greys in first hand ≤ 1:
+      → **science** (science 79%, military 19%; n=388; wins 34%, 56.3 pts)
+    - if greys in first hand > 1:
+      → **science** (science 91%, military 7%; n=187; wins 39%, 57.6 pts)
+  - if double in first hand:
+    - if greys in first hand ≤ 0:
+      → **military** (military 53%, science 44%; n=240; wins 28%, 55.2 pts)
+    - if greys in first hand > 0:
+      → **science** (science 67%, military 31%; n=514; wins 30%, 55.9 pts)
+
+### Style from the state after Age I: accuracy 66% (majority class 36%), n=9000
+- if greens ≤ 0:
+  - if blues ≤ 0:
+    - if yellows ≤ 0:
+      - if greys ≤ 0:
+        → **Guild builder** (Guild builder 56%, Civic soldier 33%, Merchant soldier 11%; n=568; wins 46%, 58.5 pts)
+      - if greys > 0:
+        → **Guild builder** (Guild builder 53%, Civic soldier 44%; n=179; wins 30%, 56.7 pts)
+    - if yellows > 0:
+      - if yellows ≤ 1:
+        → **Guild builder** (Guild builder 47%, Merchant soldier 27%, Civic soldier 25%; n=938; wins 32%, 56.0 pts)
+      - if yellows > 1:
+        → **Guild builder** (Guild builder 48%, Merchant soldier 43%, Civic soldier 9%; n=310; wins 29%, 55.4 pts)
+  - if blues > 0:
+    - if yellows ≤ 1:
+      - if blues ≤ 1:
+        → **Civic soldier** (Civic soldier 46%, Guild builder 42%, Merchant soldier 12%; n=2071; wins 30%, 56.0 pts)
+      - if blues > 1:
+        → **Civic soldier** (Civic soldier 63%, Guild builder 31%, Merchant soldier 6%; n=811; wins 29%, 56.3 pts)
+    - if yellows > 1:
+      - if neighbours' greens ≤ 2:
+        → **Merchant soldier** (Merchant soldier 43%, Guild builder 32%, Civic soldier 25%; n=277; wins 21%, 53.3 pts)
+      - if neighbours' greens > 2:
+        → **Civic soldier** (Civic soldier 37%, Merchant soldier 33%, Guild builder 30%; n=166; wins 27%, 56.4 pts)
+- if greens > 0:
+  - if neighbours' greens ≤ 1:
+    - if greens ≤ 1:
+      - if neighbours' greens ≤ 0:
+        → **Scientist** (Scientist 86%, Guild builder 6%, Civic soldier 6%; n=250; wins 28%, 53.2 pts)
+      - if neighbours' greens > 0:
+        → **Scientist** (Scientist 62%, Guild builder 16%, Civic soldier 14%; n=164; wins 19%, 51.9 pts)
+    - if greens > 1:
+      → **Scientist** (Scientist 99%; n=2648; wins 43%, 58.0 pts)
+  - if neighbours' greens > 1:
+    - if greys ≤ 1:
+      - if yellows ≤ 0:
+        → **Scientist** (Scientist 40%, Civic soldier 37%, Guild builder 19%; n=156; wins 15%, 52.9 pts)
+      - if yellows > 0:
+        → **Scientist** (Scientist 45%, Civic soldier 20%, Guild builder 18%; n=310; wins 16%, 52.2 pts)
+    - if greys > 1:
+      → **Scientist** (Scientist 62%, Civic soldier 18%, Guild builder 12%; n=152; wins 9%, 51.4 pts)
+
+### Style from the state after Age II: accuracy 69% (majority class 36%), n=9000
+- if greens ≤ 2:
+  - if blues ≤ 1:
+    - if yellows ≤ 1:
+      → **Guild builder** (Guild builder 50%, Civic soldier 39%, Merchant soldier 9%; n=957; wins 31%, 56.2 pts)
+    - if yellows > 1:
+      → **Guild builder** (Guild builder 45%, Merchant soldier 36%, Civic soldier 16%; n=1728; wins 30%, 55.3 pts)
+  - if blues > 1:
+    - if stages ≤ 2:
+      → **Civic soldier** (Civic soldier 59%, Guild builder 29%, Merchant soldier 10%; n=2177; wins 28%, 55.4 pts)
+    - if stages > 2:
+      → **Guild builder** (Guild builder 54%, Civic soldier 38%, Merchant soldier 8%; n=984; wins 35%, 57.2 pts)
+- if greens > 2:
+  → **Scientist** (Scientist 99%; n=3154; wins 39%, 57.2 pts)
+
+### The pick in Age I: accuracy 63% (majority class 30%), n=54000
+- if cheapest red price ≤ 2:
+  - if turn ≤ 1:
+    → **brown** (brown 58%, grey 20%, red 13%; n=1270)
+  - if turn > 1:
+    - if cheapest green price ≤ 0:
+      → **red** (red 45%, green 38%, grey 11%; n=1231)
+    - if cheapest green price > 0:
+      - if turn ≤ 2:
+        - if doubles ≤ 0:
+          → **red** (red 46%, brown 30%, grey 20%; n=899)
+        - if doubles > 0:
+          → **red** (red 71%, brown 21%, grey 7%; n=1912)
+      - if turn > 2:
+        - if doubles ≤ 0:
+          → **red** (red 74%, grey 9%, brown 8%; n=1224)
+        - if doubles > 0:
+          → **red** (red 90%, brown 6%; n=5732)
+- if cheapest red price > 2:
+  - if cheapest brown price ≤ 1:
+    - if cheapest green price ≤ 0:
+      - if turn ≤ 2:
+        - if cheapest grey price ≤ 0:
+          → **grey** (grey 39%, brown 37%, green 24%; n=1450)
+        - if cheapest grey price > 0:
+          → **green** (green 50%, brown 49%; n=894)
+      - if turn > 2:
+        - if doubles ≤ 0:
+          → **green** (green 89%, grey 7%; n=1658)
+        - if doubles > 0:
+          → **green** (green 52%, brown 34%; n=815)
+    - if cheapest green price > 0:
+      - if own greens ≤ 0:
+        - if cheapest grey price ≤ 0:
+          → **brown** (brown 62%, grey 25%, blue 7%; n=9386)
+        - if cheapest grey price > 0:
+          → **brown** (brown 68%, blue 14%, yellow 13%; n=9026)
+      - if own greens > 0:
+        - if cheapest blue price ≤ 0:
+          → **blue** (blue 47%, grey 17%, brown 14%; n=1676)
+        - if cheapest blue price > 0:
+          → **brown** (brown 31%, yellow 27%, grey 17%; n=2592)
+  - if cheapest brown price > 1:
+    - if cheapest green price ≤ 0:
+      - if own greens ≤ 0:
+        - if doubles ≤ 0:
+          → **green** (green 74%, grey 18%; n=919)
+        - if doubles > 0:
+          → **green** (green 43%, blue 15%, grey 14%; n=898)
+      - if own greens > 0:
+        → **green** (green 97%; n=1535)
+    - if cheapest green price > 0:
+      - if cheapest blue price ≤ 0:
+        - if cheapest yellow price ≤ 0:
+          → **blue** (blue 42%, yellow 39%, grey 10%; n=4147)
+        - if cheapest yellow price > 0:
+          → **blue** (blue 80%, grey 9%, stage 6%; n=2097)
+      - if cheapest blue price > 0:
+        - if cheapest yellow price ≤ 0:
+          → **yellow** (yellow 62%, grey 13%, discard 12%; n=3518)
+        - if cheapest yellow price > 0:
+          → **discard** (discard 38%, grey 32%, stage 16%; n=1121)
+
+### The pick in Age II: accuracy 64% (majority class 30%), n=54000
+- if cheapest green price ≤ 0:
+  - if own greens ≤ 0:
+    - if stage price ≤ 2:
+      → **stage** (stage 60%, red 17%, blue 10%; n=1028)
+    - if stage price > 2:
+      → **stage** (stage 23%, blue 19%, red 18%; n=1147)
+  - if own greens > 0:
+    - if cheapest red price ≤ 4:
+      - if own greens ≤ 2:
+        → **green** (green 65%, red 23%, yellow 8%; n=1136)
+      - if own greens > 2:
+        → **green** (green 91%, red 6%; n=910)
+    - if cheapest red price > 4:
+      - if own greens ≤ 2:
+        - if cheapest yellow price ≤ 4:
+          → **green** (green 79%, yellow 15%; n=1108)
+        - if cheapest yellow price > 4:
+          → **green** (green 93%; n=1335)
+      - if own greens > 2:
+        → **green** (green 98%; n=2827)
+- if cheapest green price > 0:
+  - if cheapest red price ≤ 2:
+    - if cheapest yellow price ≤ 6:
+      - if cheapest red price ≤ 0:
+        - if own greens ≤ 0:
+          → **red** (red 63%, yellow 28%; n=2103)
+        - if own greens > 0:
+          → **red** (red 37%, yellow 34%, green 12%; n=807)
+      - if cheapest red price > 0:
+        → **yellow** (yellow 53%, red 35%, stage 6%; n=895)
+    - if cheapest yellow price > 6:
+      - if own reds ≤ 0:
+        → **red** (red 36%, brown 17%, green 16%; n=846)
+      - if own reds > 0:
+        - if shields minus stronger neighbour ≤ 0:
+          → **red** (red 85%, stage 9%; n=2333)
+        - if shields minus stronger neighbour > 0:
+          → **red** (red 62%, stage 23%, blue 8%; n=1623)
+  - if cheapest red price > 2:
+    - if cheapest yellow price ≤ 6:
+      - if turn ≤ 3:
+        - if cheapest blue price ≤ 0:
+          → **yellow** (yellow 46%, blue 25%, stage 11%; n=1700)
+        - if cheapest blue price > 0:
+          → **yellow** (yellow 59%, brown 17%, stage 14%; n=5771)
+      - if turn > 3:
+        - if cheapest blue price ≤ 0:
+          → **blue** (blue 58%, stage 20%, yellow 17%; n=811)
+        - if cheapest blue price > 0:
+          → **stage** (stage 48%, yellow 35%; n=3210)
+    - if cheapest yellow price > 6:
+      - if stage price ≤ 10:
+        - if cheapest blue price ≤ 0:
+          → **blue** (blue 56%, stage 34%, brown 5%; n=4969)
+        - if cheapest blue price > 0:
+          → **stage** (stage 71%, brown 14%; n=14229)
+      - if stage price > 10:
+        - if cheapest blue price ≤ 2:
+          → **blue** (blue 77%, brown 12%; n=1695)
+        - if cheapest blue price > 2:
+          → **discard** (discard 43%, brown 33%, grey 17%; n=3517)
+
+### The pick in Age III: accuracy 65% (majority class 26%), n=54000
+- if cheapest blue price ≤ 8:
+  - if own greens ≤ 1:
+    - if cheapest yellow price ≤ 2:
+      - if coins ≤ 5:
+        - if cheapest blue price ≤ 0:
+          → **blue** (blue 51%, yellow 40%, purple 7%; n=1808)
+        - if cheapest blue price > 0:
+          → **yellow** (yellow 57%, blue 31%, purple 9%; n=936)
+      - if coins > 5:
+        - if cheapest purple price ≤ 8:
+          → **blue** (blue 55%, yellow 29%, purple 15%; n=3116)
+        - if cheapest purple price > 8:
+          → **blue** (blue 61%, yellow 34%; n=1138)
+    - if cheapest yellow price > 2:
+      - if cheapest purple price ≤ 8:
+        - if cheapest yellow price ≤ 8:
+          → **blue** (blue 64%, purple 17%, yellow 14%; n=699)
+        - if cheapest yellow price > 8:
+          → **blue** (blue 75%, purple 21%; n=5191)
+      - if cheapest purple price > 8:
+        - if cheapest red price ≤ 10:
+          → **blue** (blue 85%, red 8%; n=1393)
+        - if cheapest red price > 10:
+          → **blue** (blue 93%; n=756)
+  - if own greens > 1:
+    - if cheapest green price ≤ 0:
+      - if cheapest blue price ≤ 2:
+        - if own greens ≤ 5:
+          → **blue** (blue 61%, green 28%, purple 5%; n=1929)
+        - if own greens > 5:
+          → **blue** (blue 49%, green 45%; n=711)
+      - if cheapest blue price > 2:
+        - if own greens ≤ 4:
+          → **green** (green 45%, blue 31%, purple 10%; n=900)
+        - if own greens > 4:
+          → **green** (green 75%, blue 12%, purple 8%; n=1301)
+    - if cheapest green price > 0:
+      - if cheapest blue price ≤ 0:
+        - if cheapest yellow price ≤ 4:
+          → **blue** (blue 81%, yellow 9%; n=719)
+        - if cheapest yellow price > 4:
+          → **blue** (blue 81%, purple 9%; n=805)
+      - if cheapest blue price > 0:
+        - if stage price ≤ 12:
+          → **blue** (blue 35%, stage 23%, purple 20%; n=1200)
+        - if stage price > 12:
+          → **blue** (blue 57%, yellow 16%, purple 14%; n=728)
+- if cheapest blue price > 8:
+  - if own greens ≤ 1:
+    - if cheapest yellow price ≤ 6:
+      - if cheapest purple price ≤ 8:
+        - if stage price ≤ 10:
+          → **yellow** (yellow 54%, stage 21%, purple 20%; n=1229)
+        - if stage price > 10:
+          → **yellow** (yellow 65%, purple 31%; n=2719)
+      - if cheapest purple price > 8:
+        - if cheapest red price ≤ 8:
+          → **yellow** (yellow 73%, red 16%, stage 8%; n=1271)
+        - if cheapest red price > 8:
+          → **yellow** (yellow 91%, stage 5%; n=755)
+    - if cheapest yellow price > 6:
+      - if cheapest purple price ≤ 18:
+        - if stage price ≤ 12:
+          → **stage** (stage 51%, purple 37%, red 10%; n=2012)
+        - if stage price > 12:
+          → **purple** (purple 70%, red 21%, discard 8%; n=5326)
+      - if cheapest purple price > 18:
+        - if stage price ≤ 12:
+          → **stage** (stage 76%, red 18%, discard 5%; n=878)
+        - if stage price > 12:
+          → **discard** (discard 50%, red 45%; n=3150)
+  - if own greens > 1:
+    - if cheapest green price ≤ 8:
+      - if cheapest purple price ≤ 8:
+        - if cheapest green price ≤ 0:
+          → **green** (green 67%, purple 24%; n=3113)
+        - if cheapest green price > 0:
+          → **purple** (purple 40%, green 33%, stage 13%; n=893)
+      - if cheapest purple price > 8:
+        - if cheapest green price ≤ 0:
+          → **green** (green 87%; n=3922)
+        - if cheapest green price > 0:
+          → **green** (green 59%, stage 16%, red 12%; n=889)
+    - if cheapest green price > 8:
+      - if cheapest purple price ≤ 12:
+        - if stage price ≤ 12:
+          → **purple** (purple 47%, stage 38%, red 7%; n=1488)
+        - if stage price > 12:
+          → **purple** (purple 64%, red 17%, yellow 11%; n=1180)
+      - if cheapest purple price > 12:
+        - if stage price ≤ 12:
+          → **stage** (stage 64%, red 17%, discard 8%; n=744)
+        - if stage price > 12:
+          → **discard** (discard 53%, red 27%, yellow 18%; n=1101)

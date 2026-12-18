@@ -1,0 +1,57 @@
+
+######## 7p
+
+## Military
+  military: shields after Age I/II/III 1.2 / 4.0 / 6.5; military points +11.0
+  science: shields after Age I/II/III 0.2 / 0.8 / 1.8; military points -1.6
+  neither: shields after Age I/II/III 0.3 / 0.9 / 1.4; military points -0.9
+  soldiers' conflicts in Age I: win 56%, tie 28%, loss 16%; wins by 1: 70%, by 3+: 1%
+  soldiers' conflicts in Age II: win 70%, tie 7%, loss 23%; wins by 1: 15%, by 3+: 66%
+  soldiers' conflicts in Age III: win 70%, tie 6%, loss 25%; wins by 1: 9%, by 3+: 80%
+  P(build red | a red is buildable), by shields minus stronger neighbour, soldiers / scientists:
+    Age I: ≤-3: -/-, -2..-1: 82%/14%, 0: 55%/8%, +1..2: 54%/26%, ≥+3: -/-
+    Age II: ≤-3: 43%/11%, -2..-1: 53%/12%, 0: 60%/30%, +1..2: 53%/39%, ≥+3: 18%/-
+    Age III: ≤-3: 23%/6%, -2..-1: 26%/14%, 0: 27%/20%, +1..2: 21%/18%, ≥+3: 6%/3%
+
+## Science (seats with 4+ greens)
+  greens after Age I/II/III: 1.7 / 4.2 / 6.8
+  first green at: Age I pick 1 20%, Age I pick 2 33%, Age I pick 3 23%, Age I pick 4 12%, Age I pick 5 7%, Age I pick 6 5%
+  symbol shapes: (3, 2, 2) 12%, (3, 3, 2) 9%, (3, 2, 1) 9%, (4, 3, 2) 7%, (4, 2, 1) 6%, (4, 2, 2) 6%, (3, 1, 1) 6%, (2, 1, 1) 5%
+  complete sets 1.48; science points 33.5; science points of winners 45.1
+    4 greens: 12%, rel 0.51, 52.7 pts, science 17.2
+    5 greens: 13%, rel 0.33, 53.1 pts, science 21.9
+    6 greens: 18%, rel 0.56, 54.3 pts, science 27.6
+    7 greens: 20%, rel 0.73, 55.9 pts, science 33.6
+    8+ greens: 36%, rel 2.10, 61.8 pts, science 46.1
+  greys after Age I: scientists 1.3, others 0.3
+    0 greens after Age I: 63% of seats, end as scientist 0%, rel 0.98
+    1 greens after Age I: 17% of seats, end as scientist 69%, rel 0.52
+    2 greens after Age I: 17% of seats, end as scientist 98%, rel 1.18
+    3+ greens after Age I: 3% of seats, end as scientist 100%, rel 2.76
+
+## Wonder stages by board: per age, stage on the last pick of an age, final stages, wonder points
+  Alexandria     Age I/II/III 0.47 / 1.82 / 0.36; final 2.65 (all 3: 82%); last-pick stage 30%; wonder points 8.6
+  Babylon        Age I/II/III 0.13 / 1.47 / 0.57; final 2.17 (all 3: 42%); last-pick stage 27%; wonder points 5.8
+  Ephesos        Age I/II/III 0.20 / 1.71 / 0.61; final 2.52 (all 3: 74%); last-pick stage 31%; wonder points 8.0
+  Gizah          Age I/II/III 0.19 / 1.51 / 0.74; final 2.44 (all 3: 55%); last-pick stage 32%; wonder points 11.3
+  Halikarnassos  Age I/II/III 0.16 / 1.57 / 0.62; final 2.36 (all 3: 50%); last-pick stage 33%; wonder points 6.3
+  Olympia        Age I/II/III 0.18 / 1.90 / 0.63; final 2.70 (all 3: 80%); last-pick stage 32%; wonder points 8.5
+  Rhodos         Age I/II/III 0.20 / 1.34 / 0.50; final 2.04 (all 3: 39%); last-pick stage 23%; wonder points 5.7
+
+## Economy
+  Scientist: coins after Age I/II/III 4.9 / 7.7 / 12.1
+  Guild builder: coins after Age I/II/III 4.4 / 8.7 / 16.5
+  Civic soldier: coins after Age I/II/III 4.2 / 8.0 / 16.9
+  Merchant soldier: coins after Age I/II/III 5.1 / 8.3 / 22.2
+  paid to neighbours per seat, left/right: Age I 0.4/0.3, Age II 1.9/2.1, Age III 3.6/3.5
+  trading post by end of Age I 31%, marketplace 10%
+  coins after Age II ≥0: 100% of seats, rel 1.00
+  coins after Age II ≥6: 66% of seats, rel 1.09
+  coins after Age II ≥10: 35% of seats, rel 1.18
+  discards per seat: Age I 0.07 early + 0.08 on the last pick, Age II 0.10 early + 0.06 on the last pick, Age III 0.17 early + 0.23 on the last pick
+
+## Neighbours: my style given my neighbours' styles (share, rel)
+  0 scientist neighbours (43% of seats): Scientist 48% (1.02), Guild builder 19% (0.52), Civic soldier 17% (0.34), Merchant soldier 16% (0.31)
+  1 scientist neighbours (49% of seats): Scientist 22% (1.23), Guild builder 26% (1.19), Civic soldier 37% (0.85), Merchant soldier 16% (0.64)
+  2 scientist neighbours (7% of seats): Scientist 4% (4.00), Guild builder 30% (4.10), Civic soldier 51% (2.32), Merchant soldier 15% (2.27)
+  scientists per table: 1: 7% of tables (scientist rel 3.06), 2: 63% of tables (scientist rel 1.37), 3: 29% of tables (scientist rel 0.63)

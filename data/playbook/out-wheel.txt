@@ -1,0 +1,40 @@
+== 3p (hand mismatches skipped: 0)
+survival of a passed card over one lap, by colour (Age I / II / III):
+  brown   56% / 72% / —
+  grey    65% / 90% / —
+  blue    74% / 62% / 31%
+  green   55% / 32% / 65%
+  red     34% / 34% / 81%
+  yellow  73% / 42% / 45%
+  purple  — / — / 64%
+  all     60% / 60% / 60%
+return-pick builds that y5 could already afford the first time it saw them: 84% / 87% / 94%
+most often taken (lowest survival): Timber Yard 0%, Clay Pit 1%, Caravansery 5%, Pantheon 10%, Stables 11%, Senate 19%, Palace 20%, Vineyard 22%
+most often left (highest survival): Glassworks 95%, Press 92%, Baths 87%, Theater 84%, Fortifications 83%, Loom 83%, Siege Workshop 81%, Shipowners Guild 81%
+== 4p (hand mismatches skipped: 0)
+survival of a passed card over one lap, by colour (Age I / II / III):
+  brown   44% / 62% / —
+  grey    37% / 74% / —
+  blue    56% / 39% / 18%
+  green   46% / 25% / 53%
+  red     26% / 24% / 67%
+  yellow  60% / 32% / 42%
+  purple  — / — / 40%
+  all     45% / 45% / 45%
+return-pick builds that y5 could already afford the first time it saw them: 84% / 85% / 94%
+most often taken (lowest survival): Timber Yard 0%, Excavation 1%, Clay Pit 1%, Pantheon 4%, Caravansery 5%, Senate 6%, Stables 6%, Palace 8%
+most often left (highest survival): Glassworks 83%, Press 80%, Marketplace 77%, Fortifications 76%, Foundry 73%, Sawmill 72%, Siege Workshop 71%, East Trading Post 69%
+== 5p (hand mismatches skipped: 0)
+survival of a passed card over one lap, by colour (Age I / II / III):
+  brown   37% / 47% / —
+  grey    23% / 65% / —
+  blue    29% / 24% / 10%
+  green   40% / 13% / 44%
+  red     17% / 13% / 59%
+  yellow  46% / 19% / 25%
+  purple  — / — / 20%
+  all     33% / 33% / 33%
+return-pick builds that y5 could already afford the first time it saw them: 84% / 85% / 93%
+most often taken (lowest survival): Forest Cave 0%, Clay Pit 0%, Excavation 0%, Pantheon 1%, Ludus 1%, Palace 2%, Vineyard 4%, School 4%
+most often left (highest survival): Glassworks 73%, Press 72%, Marketplace 71%, Fortifications 67%, Siege Workshop 64%, East Trading Post 59%, Foundry 59%, Stone Pit 56%
+saved 100 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/wheel.json

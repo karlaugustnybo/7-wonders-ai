@@ -1,0 +1,46 @@
+== 3p first pick
+  double    47%  rel 1.05  56.6 pts | Scientist 14%, Guild builder 37%, Civic soldier 35%, Merchant soldier 14%
+  grey      23%  rel 1.11  56.9 pts | Scientist 84%, Guild builder 7%, Civic soldier 7%, Merchant soldier 2%
+  brown     15%  rel 0.78  55.3 pts | Scientist 17%, Guild builder 34%, Civic soldier 31%, Merchant soldier 18%
+  green      6%  rel 0.96  56.4 pts | Scientist 90%, Guild builder 4%, Civic soldier 3%, Merchant soldier 3%
+  blue       5%  rel 0.83  54.4 pts | Scientist 26%, Guild builder 27%, Civic soldier 34%, Merchant soldier 13%
+  red        2%  rel 0.86  54.7 pts | Scientist 7%, Guild builder 42%, Civic soldier 30%, Merchant soldier 21%
+  yellow     1%  rel 0.85  54.3 pts | Scientist 28%, Guild builder 31%, Civic soldier 19%, Merchant soldier 21%
+  green and double both buildable (20% of seats): took double 85%, rel 1.06, 57.2 pts; took other 10%, rel 1.12, 57.1 pts; took green 5%, rel 1.04, 56.9 pts
+== 4p first pick
+  double    47%  rel 0.95  55.2 pts | Scientist 14%, Guild builder 36%, Civic soldier 37%, Merchant soldier 13%
+  grey      19%  rel 1.36  56.9 pts | Scientist 80%, Guild builder 9%, Civic soldier 8%, Merchant soldier 4%
+  brown     16%  rel 0.76  54.3 pts | Scientist 14%, Guild builder 33%, Civic soldier 38%, Merchant soldier 14%
+  green      9%  rel 1.25  56.2 pts | Scientist 87%, Guild builder 5%, Civic soldier 5%, Merchant soldier 2%
+  blue       4%  rel 0.62  53.2 pts | Scientist 25%, Guild builder 28%, Civic soldier 38%, Merchant soldier 9%
+  yellow     3%  rel 0.67  53.2 pts | Scientist 34%, Guild builder 27%, Civic soldier 17%, Merchant soldier 22%
+  red        1%  rel 0.57  53.6 pts | Scientist 3%, Guild builder 39%, Civic soldier 37%, Merchant soldier 20%
+  green and double both buildable (21% of seats): took double 74%, rel 1.03, 56.1 pts; took green 16%, rel 1.39, 56.8 pts; took other 9%, rel 1.46, 57.3 pts
+== 5p first pick
+  double    51%  rel 0.96  55.4 pts | Scientist 15%, Guild builder 35%, Civic soldier 32%, Merchant soldier 18%
+  brown     15%  rel 0.91  54.2 pts | Scientist 13%, Guild builder 34%, Civic soldier 36%, Merchant soldier 18%
+  grey      14%  rel 1.24  56.7 pts | Scientist 83%, Guild builder 8%, Civic soldier 6%, Merchant soldier 2%
+  green      9%  rel 1.39  57.2 pts | Scientist 89%, Guild builder 4%, Civic soldier 3%, Merchant soldier 3%
+  blue       5%  rel 0.79  54.2 pts | Scientist 28%, Guild builder 24%, Civic soldier 32%, Merchant soldier 16%
+  yellow     3%  rel 0.55  53.4 pts | Scientist 37%, Guild builder 28%, Civic soldier 14%, Merchant soldier 21%
+  red        2%  rel 0.78  54.4 pts | Scientist 4%, Guild builder 28%, Civic soldier 37%, Merchant soldier 31%
+  green and double both buildable (21% of seats): took double 81%, rel 1.09, 56.3 pts; took green 12%, rel 1.25, 57.5 pts; took other 8%, rel 1.50, 57.4 pts
+== 6p first pick
+  double    54%  rel 1.00  56.5 pts | Scientist 12%, Guild builder 34%, Civic soldier 34%, Merchant soldier 20%
+  grey      22%  rel 1.01  56.6 pts | Scientist 79%, Guild builder 9%, Civic soldier 7%, Merchant soldier 4%
+  brown     11%  rel 0.90  55.7 pts | Scientist 8%, Guild builder 33%, Civic soldier 36%, Merchant soldier 24%
+  green      6%  rel 1.13  56.4 pts | Scientist 91%, Guild builder 4%, Civic soldier 2%, Merchant soldier 3%
+  blue       3%  rel 0.92  55.4 pts | Scientist 17%, Guild builder 27%, Civic soldier 41%, Merchant soldier 15%
+  yellow     2%  rel 1.02  55.2 pts | Scientist 28%, Guild builder 25%, Civic soldier 21%, Merchant soldier 27%
+  red        2%  rel 1.16  56.4 pts | Scientist 1%, Guild builder 36%, Civic soldier 34%, Merchant soldier 29%
+  green and double both buildable (20% of seats): took double 74%, rel 1.17, 57.2 pts; took other 11%, rel 0.86, 55.7 pts; took green 14%, rel 1.00, 56.4 pts
+== 7p first pick
+  double    52%  rel 1.10  56.6 pts | Scientist 15%, Guild builder 31%, Civic soldier 37%, Merchant soldier 18%
+  grey      17%  rel 1.09  56.5 pts | Scientist 82%, Guild builder 9%, Civic soldier 7%, Merchant soldier 2%
+  brown     11%  rel 0.86  55.1 pts | Scientist 14%, Guild builder 25%, Civic soldier 39%, Merchant soldier 22%
+  green      7%  rel 0.89  56.6 pts | Scientist 90%, Guild builder 4%, Civic soldier 4%, Merchant soldier 2%
+  yellow     6%  rel 0.64  54.5 pts | Scientist 27%, Guild builder 21%, Civic soldier 24%, Merchant soldier 28%
+  blue       5%  rel 0.66  53.9 pts | Scientist 24%, Guild builder 18%, Civic soldier 44%, Merchant soldier 15%
+  red        2%  rel 0.68  54.1 pts | Scientist 5%, Guild builder 23%, Civic soldier 40%, Merchant soldier 33%
+  discard    0%  rel 0.00  44.5 pts | Scientist 0%, Guild builder 50%, Civic soldier 50%, Merchant soldier 0%
+  green and double both buildable (18% of seats): took double 78%, rel 1.32, 57.3 pts; took green 14%, rel 0.86, 56.7 pts; took other 8%, rel 1.46, 57.0 pts

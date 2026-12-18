@@ -1,0 +1,57 @@
+
+######## 3p
+
+## Military
+  military: shields after Age I/II/III 1.4 / 3.8 / 5.9; military points +10.9
+  science: shields after Age I/II/III 0.3 / 0.9 / 1.8; military points -2.7
+  neither: shields after Age I/II/III 0.6 / 1.2 / 1.3; military points -1.2
+  soldiers' conflicts in Age I: win 64%, tie 16%, loss 20%; wins by 1: 65%, by 3+: 1%
+  soldiers' conflicts in Age II: win 69%, tie 7%, loss 24%; wins by 1: 21%, by 3+: 64%
+  soldiers' conflicts in Age III: win 68%, tie 8%, loss 24%; wins by 1: 11%, by 3+: 77%
+  P(build red | a red is buildable), by shields minus stronger neighbour, soldiers / scientists:
+    Age I: ≤-3: -/-, -2..-1: 84%/24%, 0: 51%/8%, +1..2: 53%/16%, ≥+3: -/-
+    Age II: ≤-3: 56%/15%, -2..-1: 63%/15%, 0: 69%/75%, +1..2: 49%/54%, ≥+3: 4%/-
+    Age III: ≤-3: 24%/7%, -2..-1: 24%/21%, 0: 32%/29%, +1..2: 16%/22%, ≥+3: 3%/5%
+
+## Science (seats with 4+ greens)
+  greens after Age I/II/III: 2.0 / 4.4 / 7.1
+  first green at: Age I pick 1 15%, Age I pick 2 24%, Age I pick 3 32%, Age I pick 4 19%, Age I pick 5 7%
+  symbol shapes: (3, 2, 2) 11%, (3, 3, 2) 11%, (4, 3, 2) 9%, (3, 2, 1) 7%, (4, 2, 2) 6%, (4, 2, 1) 6%, (3, 3, 3) 5%, (4, 3, 3) 5%
+  complete sets 1.56; science points 35.7; science points of winners 43.2
+    4 greens: 9%, rel 0.48, 51.2 pts, science 17.2
+    5 greens: 11%, rel 0.48, 51.3 pts, science 21.4
+    6 greens: 17%, rel 0.74, 53.6 pts, science 27.8
+    7 greens: 20%, rel 0.91, 55.3 pts, science 34.2
+    8+ greens: 42%, rel 1.77, 62.0 pts, science 47.4
+  greys after Age I: scientists 1.6, others 0.2
+    0 greens after Age I: 59% of seats, end as scientist 0%, rel 0.94
+    1 greens after Age I: 11% of seats, end as scientist 60%, rel 0.54
+    2 greens after Age I: 22% of seats, end as scientist 99%, rel 1.10
+    3+ greens after Age I: 7% of seats, end as scientist 100%, rel 1.89
+
+## Wonder stages by board: per age, stage on the last pick of an age, final stages, wonder points
+  Alexandria     Age I/II/III 0.40 / 1.77 / 0.33; final 2.50 (all 3: 77%); last-pick stage 30%; wonder points 8.2
+  Babylon        Age I/II/III 0.04 / 1.48 / 0.51; final 2.03 (all 3: 27%); last-pick stage 24%; wonder points 4.7
+  Ephesos        Age I/II/III 0.09 / 1.86 / 0.55; final 2.51 (all 3: 75%); last-pick stage 30%; wonder points 8.0
+  Gizah          Age I/II/III 0.13 / 1.81 / 0.68; final 2.62 (all 3: 67%); last-pick stage 29%; wonder points 12.5
+  Halikarnassos  Age I/II/III 0.04 / 1.76 / 0.61; final 2.42 (all 3: 55%); last-pick stage 32%; wonder points 6.7
+  Olympia        Age I/II/III 0.10 / 2.33 / 0.43; final 2.85 (all 3: 90%); last-pick stage 30%; wonder points 9.3
+  Rhodos         Age I/II/III 0.12 / 1.71 / 0.45; final 2.29 (all 3: 49%); last-pick stage 20%; wonder points 6.4
+
+## Economy
+  Scientist: coins after Age I/II/III 2.8 / 5.3 / 8.5
+  Guild builder: coins after Age I/II/III 2.8 / 6.2 / 12.5
+  Civic soldier: coins after Age I/II/III 2.9 / 5.8 / 12.5
+  Merchant soldier: coins after Age I/II/III 2.9 / 6.2 / 17.1
+  paid to neighbours per seat, left/right: Age I 0.2/0.2, Age II 1.5/1.7, Age III 3.0/3.2
+  trading post by end of Age I 48%, marketplace 24%
+  coins after Age II ≥0: 100% of seats, rel 1.00
+  coins after Age II ≥6: 46% of seats, rel 1.04
+  coins after Age II ≥10: 17% of seats, rel 0.99
+  discards per seat: Age I 0.08 early + 0.09 on the last pick, Age II 0.17 early + 0.07 on the last pick, Age III 0.14 early + 0.18 on the last pick
+
+## Neighbours: my style given my neighbours' styles (share, rel)
+  0 scientist neighbours (31% of seats): Scientist 94% (1.37), Guild builder 2% (0.81), Civic soldier 3% (1.19), Merchant soldier 1% (0.94)
+  1 scientist neighbours (65% of seats): Scientist 11% (0.28), Guild builder 37% (1.02), Civic soldier 36% (0.68), Merchant soldier 16% (0.67)
+  2 scientist neighbours (4% of seats): Scientist 0% (nan), Guild builder 49% (2.50), Civic soldier 40% (2.42), Merchant soldier 11% (2.49)
+  scientists per table: 0: 2% of tables (scientist rel nan), 1: 88% of tables (scientist rel 1.37), 2: 10% of tables (scientist rel 0.28)

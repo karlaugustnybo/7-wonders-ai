@@ -1,0 +1,1388 @@
+{
+ "BrownFirstNoBrownV1 vs tuned 1000.points": {
+  "5": 52.4
+ },
+ "BrownFirstNoBrownV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "BrownFirstNoBrownV1 vs tuned 1000.wins": {
+  "5": 0.40399999999999997
+ },
+ "BrownFirstNoBrownV1 vs y5 1000.points": {
+  "5": 46.5
+ },
+ "BrownFirstNoBrownV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "BrownFirstNoBrownV1 vs y5 1000.wins": {
+  "5": 0.057999999999999996
+ },
+ "BrownFirstNoBuyV1 vs tuned 1000.points": {
+  "5": 54.7
+ },
+ "BrownFirstNoBuyV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "BrownFirstNoBuyV1 vs tuned 1000.wins": {
+  "5": 0.547
+ },
+ "BrownFirstNoBuyV1 vs y5 1000.points": {
+  "5": 46.5
+ },
+ "BrownFirstNoBuyV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "BrownFirstNoBuyV1 vs y5 1000.wins": {
+  "5": 0.055
+ },
+ "BrownFirstV1 vs tuned 1000.points": {
+  "5": 54.9
+ },
+ "BrownFirstV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "BrownFirstV1 vs tuned 1000.wins": {
+  "5": 0.557
+ },
+ "BrownFirstV1 vs y5 1000.points": {
+  "5": 46.6
+ },
+ "BrownFirstV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "BrownFirstV1 vs y5 1000.wins": {
+  "5": 0.057
+ },
+ "BrownFirstV1 vs y5 300.points": {
+  "3": 47.7
+ },
+ "BrownFirstV1 vs y5 300.se": {
+  "3": 0.016666666666666666
+ },
+ "BrownFirstV1 vs y5 300.wins": {
+  "3": 0.073
+ },
+ "BrownFirstV1 vs y5 600.points": {
+  "7": 46.7
+ },
+ "BrownFirstV1 vs y5 600.se": {
+  "7": 0.0071428571428571435
+ },
+ "BrownFirstV1 vs y5 600.wins": {
+  "7": 0.038
+ },
+ "CoinHighV1 vs y5 400.points": {
+  "5": 45.5
+ },
+ "CoinHighV1 vs y5 400.se": {
+  "5": 0.01
+ },
+ "CoinHighV1 vs y5 400.wins": {
+  "5": 0.048
+ },
+ "CoinLowV1 vs y5 400.points": {
+  "5": 46.0
+ },
+ "CoinLowV1 vs y5 400.se": {
+  "5": 0.01
+ },
+ "CoinLowV1 vs y5 400.wins": {
+  "5": 0.045
+ },
+ "CountBot vs tuned 1000.points": {
+  "5": 50.7
+ },
+ "CountBot vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "CountBot vs tuned 1000.wins": {
+  "5": 0.387
+ },
+ "CountBot vs y5 1000.points": {
+  "5": 45.0
+ },
+ "CountBot vs y5 1000.se": {
+  "5": 0.006
+ },
+ "CountBot vs y5 1000.wins": {
+  "5": 0.04
+ },
+ "CrowdedV1 vs tuned 1000.points": {
+  "5": 50.9
+ },
+ "CrowdedV1 vs tuned 1000.se": {
+  "5": 0.014000000000000002
+ },
+ "CrowdedV1 vs tuned 1000.wins": {
+  "5": 0.335
+ },
+ "CrowdedV1 vs y5 400.points": {
+  "5": 45.8
+ },
+ "CrowdedV1 vs y5 400.se": {
+  "5": 0.01
+ },
+ "CrowdedV1 vs y5 400.wins": {
+  "5": 0.042
+ },
+ "FitBot vs tuned 1000.points": {
+  "5": 54.8
+ },
+ "FitBot vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "FitBot vs tuned 1000.wins": {
+  "5": 0.5670000000000001
+ },
+ "FitBot vs y5 1000.points": {
+  "5": 48.7
+ },
+ "FitBot vs y5 1000.se": {
+  "5": 0.008
+ },
+ "FitBot vs y5 1000.wins": {
+  "5": 0.084
+ },
+ "FitBot vs y5 300.points": {
+  "3": 50.7
+ },
+ "FitBot vs y5 300.se": {
+  "3": 0.016666666666666666
+ },
+ "FitBot vs y5 300.wins": {
+  "3": 0.087
+ },
+ "FitBot vs y5 600.points": {
+  "7": 49.2
+ },
+ "FitBot vs y5 600.se": {
+  "7": 0.008571428571428572
+ },
+ "FitBot vs y5 600.wins": {
+  "7": 0.05
+ },
+ "FitBotByCount vs y5 1000.points": {
+  "5": 48.3
+ },
+ "FitBotByCount vs y5 1000.se": {
+  "5": 0.008
+ },
+ "FitBotByCount vs y5 1000.wins": {
+  "5": 0.076
+ },
+ "FitBotByCount vs y5 300.points": {
+  "3": 50.3
+ },
+ "FitBotByCount vs y5 300.se": {
+  "3": 0.02
+ },
+ "FitBotByCount vs y5 300.wins": {
+  "3": 0.12
+ },
+ "FitBotByCount vs y5 600.points": {
+  "7": 48.9
+ },
+ "FitBotByCount vs y5 600.se": {
+  "7": 0.008571428571428572
+ },
+ "FitBotByCount vs y5 600.wins": {
+  "7": 0.047
+ },
+ "FitBotV1 vs tuned 1000.points": {
+  "5": 54.2
+ },
+ "FitBotV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "FitBotV1 vs tuned 1000.wins": {
+  "5": 0.54
+ },
+ "FitBotV1 vs y5 1000.points": {
+  "5": 48.5
+ },
+ "FitBotV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "FitBotV1 vs y5 1000.wins": {
+  "5": 0.076
+ },
+ "FitBotV1 vs y5 300.points": {
+  "3": 50.2
+ },
+ "FitBotV1 vs y5 300.se": {
+  "3": 0.016666666666666666
+ },
+ "FitBotV1 vs y5 300.wins": {
+  "3": 0.083
+ },
+ "FitBotV1 vs y5 600.points": {
+  "7": 48.6
+ },
+ "FitBotV1 vs y5 600.se": {
+  "7": 0.008571428571428572
+ },
+ "FitBotV1 vs y5 600.wins": {
+  "7": 0.043
+ },
+ "FitBotWinners vs y5 1000.points": {
+  "5": 48.7
+ },
+ "FitBotWinners vs y5 1000.se": {
+  "5": 0.008
+ },
+ "FitBotWinners vs y5 1000.wins": {
+  "5": 0.081
+ },
+ "GreenValueV1 vs tuned 1000.points": {
+  "5": 51.8
+ },
+ "GreenValueV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "GreenValueV1 vs tuned 1000.wins": {
+  "5": 0.379
+ },
+ "GreenValueV1 vs tuned,heuristic,greedy,champion 1000.points": {
+  "5": 50.7
+ },
+ "GreenValueV1 vs tuned,heuristic,greedy,champion 1000.se": {
+  "5": 0.012
+ },
+ "GreenValueV1 vs tuned,heuristic,greedy,champion 1000.wins": {
+  "5": 0.179
+ },
+ "GreenValueV1 vs y5 1000.points": {
+  "5": 45.9
+ },
+ "GreenValueV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "GreenValueV1 vs y5 1000.wins": {
+  "5": 0.057999999999999996
+ },
+ "GreyScienceV1 vs y5 1000.points": {
+  "5": 45.9
+ },
+ "GreyScienceV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "GreyScienceV1 vs y5 1000.wins": {
+  "5": 0.054000000000000006
+ },
+ "GuildGrowthV1 vs y5 1000.points": {
+  "5": 46.0
+ },
+ "GuildGrowthV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "GuildGrowthV1 vs y5 1000.wins": {
+  "5": 0.054000000000000006
+ },
+ "GuildValueHighV1 vs y5 1000.points": {
+  "5": 46.1
+ },
+ "GuildValueHighV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "GuildValueHighV1 vs y5 1000.wins": {
+  "5": 0.057
+ },
+ "GuildValueV1 vs champion 1000.points": {
+  "5": 46.6
+ },
+ "GuildValueV1 vs champion 1000.se": {
+  "5": 0.008
+ },
+ "GuildValueV1 vs champion 1000.wins": {
+  "5": 0.081
+ },
+ "GuildValueV1 vs greedy 1000.points": {
+  "5": 51.4
+ },
+ "GuildValueV1 vs greedy 1000.se": {
+  "5": 0.006
+ },
+ "GuildValueV1 vs greedy 1000.wins": {
+  "5": 0.971
+ },
+ "GuildValueV1 vs heuristic 1000.points": {
+  "5": 55.5
+ },
+ "GuildValueV1 vs heuristic 1000.se": {
+  "5": 0.016
+ },
+ "GuildValueV1 vs heuristic 1000.wins": {
+  "5": 0.616
+ },
+ "GuildValueV1 vs tuned 1000.points": {
+  "5": 51.9
+ },
+ "GuildValueV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "GuildValueV1 vs tuned 1000.wins": {
+  "5": 0.38
+ },
+ "GuildValueV1 vs tuned,heuristic,greedy,champion 1000.points": {
+  "5": 50.8
+ },
+ "GuildValueV1 vs tuned,heuristic,greedy,champion 1000.se": {
+  "5": 0.012
+ },
+ "GuildValueV1 vs tuned,heuristic,greedy,champion 1000.wins": {
+  "5": 0.17800000000000002
+ },
+ "GuildValueV1 vs y5 1000.points": {
+  "5": 46.0
+ },
+ "GuildValueV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "GuildValueV1 vs y5 1000.wins": {
+  "5": 0.055999999999999994
+ },
+ "GuildValueV1 vs y5 300.points": {
+  "3": 46.3
+ },
+ "GuildValueV1 vs y5 300.se": {
+  "3": 0.01
+ },
+ "GuildValueV1 vs y5 300.wins": {
+  "3": 0.04
+ },
+ "GuildValueV1 vs y5 400.points": {
+  "5": 46.3
+ },
+ "GuildValueV1 vs y5 400.se": {
+  "5": 0.012
+ },
+ "GuildValueV1 vs y5 400.wins": {
+  "5": 0.055
+ },
+ "GuildValueV1 vs y5 600.points": {
+  "7": 45.5
+ },
+ "GuildValueV1 vs y5 600.se": {
+  "7": 0.005714285714285714
+ },
+ "GuildValueV1 vs y5 600.wins": {
+  "7": 0.023
+ },
+ "HardFirstBrownV3 vs tuned 2000.points": {
+  "5": 57.3
+ },
+ "HardFirstBrownV3 vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "HardFirstBrownV3 vs tuned 2000.wins": {
+  "5": 0.67
+ },
+ "HardFirstBrownV3 vs y5 2000.points": {
+  "3": 48.5,
+  "5": 47.4,
+  "7": 46.7
+ },
+ "HardFirstBrownV3 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.004285714285714286
+ },
+ "HardFirstBrownV3 vs y5 2000.wins": {
+  "3": 0.071,
+  "5": 0.06,
+  "7": 0.028999999999999998
+ },
+ "NeverScienceV1 vs champion 1000.points": {
+  "5": 44.0
+ },
+ "NeverScienceV1 vs champion 1000.se": {
+  "5": 0.006
+ },
+ "NeverScienceV1 vs champion 1000.wins": {
+  "5": 0.044000000000000004
+ },
+ "NeverScienceV1 vs greedy 1000.points": {
+  "5": 53.0
+ },
+ "NeverScienceV1 vs greedy 1000.se": {
+  "5": 0.002
+ },
+ "NeverScienceV1 vs greedy 1000.wins": {
+  "5": 0.993
+ },
+ "NeverScienceV1 vs heuristic 1000.points": {
+  "5": 55.9
+ },
+ "NeverScienceV1 vs heuristic 1000.se": {
+  "5": 0.014000000000000002
+ },
+ "NeverScienceV1 vs heuristic 1000.wins": {
+  "5": 0.6659999999999999
+ },
+ "NeverScienceV1 vs tuned 1000.points": {
+  "5": 53.6
+ },
+ "NeverScienceV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "NeverScienceV1 vs tuned 1000.wins": {
+  "5": 0.486
+ },
+ "NeverScienceV1 vs tuned,heuristic,greedy,champion 1000.points": {
+  "5": 50.5
+ },
+ "NeverScienceV1 vs tuned,heuristic,greedy,champion 1000.se": {
+  "5": 0.012
+ },
+ "NeverScienceV1 vs tuned,heuristic,greedy,champion 1000.wins": {
+  "5": 0.201
+ },
+ "NeverScienceV1 vs y5 1000.points": {
+  "5": 44.3
+ },
+ "NeverScienceV1 vs y5 1000.se": {
+  "5": 0.006
+ },
+ "NeverScienceV1 vs y5 1000.wins": {
+  "5": 0.031
+ },
+ "NoBoughtRed vs tuned 2000.points": {
+  "5": 57.6
+ },
+ "NoBoughtRed vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoBoughtRed vs tuned 2000.wins": {
+  "5": 0.665
+ },
+ "NoBoughtRed vs y5 2000.points": {
+  "5": 49.2
+ },
+ "NoBoughtRed vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoBoughtRed vs y5 2000.wins": {
+  "5": 0.09300000000000001
+ },
+ "NoBrownBonus vs tuned 2000.points": {
+  "5": 54.9
+ },
+ "NoBrownBonus vs tuned 2000.se": {
+  "5": 0.012
+ },
+ "NoBrownBonus vs tuned 2000.wins": {
+  "5": 0.498
+ },
+ "NoBrownBonus vs y5 2000.points": {
+  "5": 48.8
+ },
+ "NoBrownBonus vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoBrownBonus vs y5 2000.wins": {
+  "5": 0.08199999999999999
+ },
+ "NoCaravansery vs tuned 2000.points": {
+  "5": 58.0
+ },
+ "NoCaravansery vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoCaravansery vs tuned 2000.wins": {
+  "5": 0.693
+ },
+ "NoCaravansery vs y5 2000.points": {
+  "5": 48.9
+ },
+ "NoCaravansery vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoCaravansery vs y5 2000.wins": {
+  "5": 0.081
+ },
+ "NoChain vs tuned 2000.points": {
+  "5": 57.7
+ },
+ "NoChain vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoChain vs tuned 2000.wins": {
+  "5": 0.675
+ },
+ "NoChain vs y5 2000.points": {
+  "5": 49.3
+ },
+ "NoChain vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoChain vs y5 2000.wins": {
+  "5": 0.09
+ },
+ "NoChainV1 vs y5 400.points": {
+  "5": 46.1
+ },
+ "NoChainV1 vs y5 400.se": {
+  "5": 0.012
+ },
+ "NoChainV1 vs y5 400.wins": {
+  "5": 0.052000000000000005
+ },
+ "NoCost vs tuned 2000.points": {
+  "5": 57.6
+ },
+ "NoCost vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoCost vs tuned 2000.wins": {
+  "5": 0.6679999999999999
+ },
+ "NoCost vs y5 2000.points": {
+  "5": 48.5
+ },
+ "NoCost vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoCost vs y5 2000.wins": {
+  "5": 0.081
+ },
+ "NoCostV1 vs tuned 1000.points": {
+  "5": 50.1
+ },
+ "NoCostV1 vs tuned 1000.se": {
+  "5": 0.014000000000000002
+ },
+ "NoCostV1 vs tuned 1000.wins": {
+  "5": 0.301
+ },
+ "NoCostV1 vs y5 400.points": {
+  "5": 44.6
+ },
+ "NoCostV1 vs y5 400.se": {
+  "5": 0.008
+ },
+ "NoCostV1 vs y5 400.wins": {
+  "5": 0.032
+ },
+ "NoFirstBrown vs tuned 2000.points": {
+  "5": 57.8
+ },
+ "NoFirstBrown vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoFirstBrown vs tuned 2000.wins": {
+  "5": 0.68
+ },
+ "NoFirstBrown vs y5 2000.points": {
+  "5": 49.4
+ },
+ "NoFirstBrown vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoFirstBrown vs y5 2000.wins": {
+  "5": 0.094
+ },
+ "NoFirstBrownV2 vs tuned 1000.points": {
+  "5": 56.0
+ },
+ "NoFirstBrownV2 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "NoFirstBrownV2 vs tuned 1000.wins": {
+  "5": 0.622
+ },
+ "NoFirstBrownV2 vs tuned 2000.points": {
+  "5": 56.2
+ },
+ "NoFirstBrownV2 vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoFirstBrownV2 vs tuned 2000.wins": {
+  "5": 0.625
+ },
+ "NoFirstBrownV2 vs y5 1000.points": {
+  "5": 47.1
+ },
+ "NoFirstBrownV2 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "NoFirstBrownV2 vs y5 1000.wins": {
+  "5": 0.062
+ },
+ "NoFirstBrownV2 vs y5 2000.points": {
+  "3": 47.7,
+  "5": 47.1,
+  "7": 46.7
+ },
+ "NoFirstBrownV2 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.004285714285714286
+ },
+ "NoFirstBrownV2 vs y5 2000.wins": {
+  "3": 0.065,
+  "5": 0.059000000000000004,
+  "7": 0.031
+ },
+ "NoGrowth vs tuned 2000.points": {
+  "5": 57.6
+ },
+ "NoGrowth vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoGrowth vs tuned 2000.wins": {
+  "5": 0.669
+ },
+ "NoGrowth vs y5 2000.points": {
+  "5": 49.3
+ },
+ "NoGrowth vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoGrowth vs y5 2000.wins": {
+  "5": 0.09
+ },
+ "NoKeepUp vs tuned 2000.points": {
+  "5": 57.2
+ },
+ "NoKeepUp vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoKeepUp vs tuned 2000.wins": {
+  "5": 0.6409999999999999
+ },
+ "NoKeepUp vs y5 2000.points": {
+  "5": 49.5
+ },
+ "NoKeepUp vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoKeepUp vs y5 2000.wins": {
+  "5": 0.092
+ },
+ "NoKeepUpV3 vs tuned 2000.points": {
+  "5": 56.9
+ },
+ "NoKeepUpV3 vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoKeepUpV3 vs tuned 2000.wins": {
+  "5": 0.642
+ },
+ "NoKeepUpV3 vs y5 2000.points": {
+  "3": 48.6,
+  "5": 47.7,
+  "7": 47.4
+ },
+ "NoKeepUpV3 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.004285714285714286
+ },
+ "NoKeepUpV3 vs y5 2000.wins": {
+  "3": 0.07200000000000001,
+  "5": 0.063,
+  "7": 0.035
+ },
+ "NoLane vs tuned 2000.points": {
+  "5": 55.7
+ },
+ "NoLane vs tuned 2000.se": {
+  "5": 0.012
+ },
+ "NoLane vs tuned 2000.wins": {
+  "5": 0.588
+ },
+ "NoLane vs y5 2000.points": {
+  "5": 48.4
+ },
+ "NoLane vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoLane vs y5 2000.wins": {
+  "5": 0.078
+ },
+ "NoLaneV1 vs greedy 1000.points": {
+  "5": 52.6
+ },
+ "NoLaneV1 vs greedy 1000.se": {
+  "5": 0.002
+ },
+ "NoLaneV1 vs greedy 1000.wins": {
+  "5": 0.992
+ },
+ "NoLaneV1 vs heuristic 1000.points": {
+  "5": 51.8
+ },
+ "NoLaneV1 vs heuristic 1000.se": {
+  "5": 0.016
+ },
+ "NoLaneV1 vs heuristic 1000.wins": {
+  "5": 0.526
+ },
+ "NoLaneV1 vs tuned 1000.points": {
+  "5": 49.2
+ },
+ "NoLaneV1 vs tuned 1000.se": {
+  "5": 0.014000000000000002
+ },
+ "NoLaneV1 vs tuned 1000.wins": {
+  "5": 0.294
+ },
+ "NoLaneV1 vs y5 400.points": {
+  "5": 42.0
+ },
+ "NoLaneV1 vs y5 400.se": {
+  "5": 0.006
+ },
+ "NoLaneV1 vs y5 400.wins": {
+  "5": 0.015
+ },
+ "NoLastPickStage vs tuned 2000.points": {
+  "5": 57.2
+ },
+ "NoLastPickStage vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoLastPickStage vs tuned 2000.wins": {
+  "5": 0.655
+ },
+ "NoLastPickStage vs y5 2000.points": {
+  "5": 49.2
+ },
+ "NoLastPickStage vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoLastPickStage vs y5 2000.wins": {
+  "5": 0.08900000000000001
+ },
+ "NoMilitary vs tuned 2000.points": {
+  "5": 57.2
+ },
+ "NoMilitary vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoMilitary vs tuned 2000.wins": {
+  "5": 0.6409999999999999
+ },
+ "NoMilitary vs y5 2000.points": {
+  "5": 49.5
+ },
+ "NoMilitary vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoMilitary vs y5 2000.wins": {
+  "5": 0.094
+ },
+ "NoMilitaryV1 vs tuned 1000.points": {
+  "5": 50.9
+ },
+ "NoMilitaryV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "NoMilitaryV1 vs tuned 1000.wins": {
+  "5": 0.35
+ },
+ "NoMilitaryV1 vs y5 400.points": {
+  "5": 45.9
+ },
+ "NoMilitaryV1 vs y5 400.se": {
+  "5": 0.012
+ },
+ "NoMilitaryV1 vs y5 400.wins": {
+  "5": 0.065
+ },
+ "NoPointsIII vs tuned 2000.points": {
+  "5": 54.9
+ },
+ "NoPointsIII vs tuned 2000.se": {
+  "5": 0.012
+ },
+ "NoPointsIII vs tuned 2000.wins": {
+  "5": 0.565
+ },
+ "NoPointsIII vs y5 2000.points": {
+  "5": 47.4
+ },
+ "NoPointsIII vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoPointsIII vs y5 2000.wins": {
+  "5": 0.063
+ },
+ "NoResource vs tuned 2000.points": {
+  "5": 54.5
+ },
+ "NoResource vs tuned 2000.se": {
+  "5": 0.012
+ },
+ "NoResource vs tuned 2000.wins": {
+  "5": 0.483
+ },
+ "NoResource vs y5 2000.points": {
+  "5": 48.2
+ },
+ "NoResource vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoResource vs y5 2000.wins": {
+  "5": 0.078
+ },
+ "NoScarceBrown vs tuned 2000.points": {
+  "5": 57.7
+ },
+ "NoScarceBrown vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoScarceBrown vs tuned 2000.wins": {
+  "5": 0.674
+ },
+ "NoScarceBrown vs y5 2000.points": {
+  "5": 48.9
+ },
+ "NoScarceBrown vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoScarceBrown vs y5 2000.wins": {
+  "5": 0.084
+ },
+ "NoStage vs tuned 2000.points": {
+  "5": 52.9
+ },
+ "NoStage vs tuned 2000.se": {
+  "5": 0.012
+ },
+ "NoStage vs tuned 2000.wins": {
+  "5": 0.507
+ },
+ "NoStage vs y5 2000.points": {
+  "5": 47.6
+ },
+ "NoStage vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoStage vs y5 2000.wins": {
+  "5": 0.068
+ },
+ "NoStageV1 vs greedy 1000.points": {
+  "5": 50.3
+ },
+ "NoStageV1 vs greedy 1000.se": {
+  "5": 0.006
+ },
+ "NoStageV1 vs greedy 1000.wins": {
+  "5": 0.971
+ },
+ "NoStageV1 vs heuristic 1000.points": {
+  "5": 50.5
+ },
+ "NoStageV1 vs heuristic 1000.se": {
+  "5": 0.016
+ },
+ "NoStageV1 vs heuristic 1000.wins": {
+  "5": 0.447
+ },
+ "NoStageV1 vs tuned 1000.points": {
+  "5": 45.3
+ },
+ "NoStageV1 vs tuned 1000.se": {
+  "5": 0.012
+ },
+ "NoStageV1 vs tuned 1000.wins": {
+  "5": 0.17
+ },
+ "NoStageV1 vs y5 400.points": {
+  "5": 44.5
+ },
+ "NoStageV1 vs y5 400.se": {
+  "5": 0.01
+ },
+ "NoStageV1 vs y5 400.wins": {
+  "5": 0.038
+ },
+ "NoWarLate vs tuned 2000.points": {
+  "5": 57.4
+ },
+ "NoWarLate vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "NoWarLate vs tuned 2000.wins": {
+  "5": 0.665
+ },
+ "NoWarLate vs y5 2000.points": {
+  "5": 48.9
+ },
+ "NoWarLate vs y5 2000.se": {
+  "5": 0.006
+ },
+ "NoWarLate vs y5 2000.wins": {
+  "5": 0.083
+ },
+ "PlaybookBot vs tuned 2000.points": {
+  "3": 61.9,
+  "5": 57.7,
+  "7": 57.7
+ },
+ "PlaybookBot vs tuned 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.01,
+  "7": 0.011428571428571429
+ },
+ "PlaybookBot vs tuned 2000.wins": {
+  "3": 0.888,
+  "5": 0.672,
+  "7": 0.552
+ },
+ "PlaybookBot vs y5 2000.points": {
+  "3": 49.7,
+  "5": 49.4,
+  "7": 49.2
+ },
+ "PlaybookBot vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.005714285714285714
+ },
+ "PlaybookBot vs y5 2000.wins": {
+  "3": 0.087,
+  "5": 0.09300000000000001,
+  "7": 0.055
+ },
+ "PlaybookBotV1 vs greedy 1000.points": {
+  "5": 50.7
+ },
+ "PlaybookBotV1 vs greedy 1000.se": {
+  "5": 0.006
+ },
+ "PlaybookBotV1 vs greedy 1000.wins": {
+  "5": 0.97
+ },
+ "PlaybookBotV1 vs heuristic 1000.points": {
+  "5": 54.7
+ },
+ "PlaybookBotV1 vs heuristic 1000.se": {
+  "5": 0.016
+ },
+ "PlaybookBotV1 vs heuristic 1000.wins": {
+  "5": 0.588
+ },
+ "PlaybookBotV1 vs tuned 1000.points": {
+  "5": 50.9
+ },
+ "PlaybookBotV1 vs tuned 1000.se": {
+  "5": 0.014000000000000002
+ },
+ "PlaybookBotV1 vs tuned 1000.wins": {
+  "5": 0.336
+ },
+ "PlaybookBotV1 vs tuned 600.points": {
+  "3": 53.7,
+  "5": 51.1,
+  "7": 49.8
+ },
+ "PlaybookBotV1 vs tuned 600.se": {
+  "3": 0.02,
+  "5": 0.02,
+  "7": 0.017142857142857144
+ },
+ "PlaybookBotV1 vs tuned 600.wins": {
+  "3": 0.5720000000000001,
+  "5": 0.348,
+  "7": 0.218
+ },
+ "PlaybookBotV1 vs y5 1000.points": {
+  "5": 45.6
+ },
+ "PlaybookBotV1 vs y5 1000.se": {
+  "5": 0.006
+ },
+ "PlaybookBotV1 vs y5 1000.wins": {
+  "5": 0.047
+ },
+ "PlaybookBotV1 vs y5 300.points": {
+  "3": 45.9,
+  "5": 46.3,
+  "7": 45.1
+ },
+ "PlaybookBotV1 vs y5 300.se": {
+  "3": 0.013333333333333334,
+  "5": 0.012,
+  "7": 0.0071428571428571435
+ },
+ "PlaybookBotV1 vs y5 300.wins": {
+  "3": 0.043,
+  "5": 0.05,
+  "7": 0.017
+ },
+ "PlaybookBotV1 vs y5 400.points": {
+  "5": 46.0
+ },
+ "PlaybookBotV1 vs y5 400.se": {
+  "5": 0.01
+ },
+ "PlaybookBotV1 vs y5 400.wins": {
+  "5": 0.042
+ },
+ "PlaybookBotV1 vs y5 600.points": {
+  "7": 45.0
+ },
+ "PlaybookBotV1 vs y5 600.se": {
+  "7": 0.005714285714285714
+ },
+ "PlaybookBotV1 vs y5 600.wins": {
+  "7": 0.017
+ },
+ "PlaybookBotV2 vs tuned 1000.points": {
+  "5": 55.9
+ },
+ "PlaybookBotV2 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "PlaybookBotV2 vs tuned 1000.wins": {
+  "5": 0.626
+ },
+ "PlaybookBotV2 vs tuned 2000.points": {
+  "5": 56.1
+ },
+ "PlaybookBotV2 vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "PlaybookBotV2 vs tuned 2000.wins": {
+  "5": 0.618
+ },
+ "PlaybookBotV2 vs y5 1000.points": {
+  "5": 46.8
+ },
+ "PlaybookBotV2 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "PlaybookBotV2 vs y5 1000.wins": {
+  "5": 0.06
+ },
+ "PlaybookBotV2 vs y5 2000.points": {
+  "3": 47.6,
+  "5": 46.7,
+  "7": 46.0
+ },
+ "PlaybookBotV2 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.002857142857142857
+ },
+ "PlaybookBotV2 vs y5 2000.wins": {
+  "3": 0.062,
+  "5": 0.053,
+  "7": 0.025
+ },
+ "PlaybookBotV3 vs tuned 2000.points": {
+  "3": 61.3,
+  "5": 57.5,
+  "7": 57.2
+ },
+ "PlaybookBotV3 vs tuned 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.01,
+  "7": 0.011428571428571429
+ },
+ "PlaybookBotV3 vs tuned 2000.wins": {
+  "3": 0.875,
+  "5": 0.6809999999999999,
+  "7": 0.532
+ },
+ "PlaybookBotV3 vs y5 2000.points": {
+  "3": 48.5,
+  "5": 47.7,
+  "7": 47.3
+ },
+ "PlaybookBotV3 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.004285714285714286
+ },
+ "PlaybookBotV3 vs y5 2000.wins": {
+  "3": 0.073,
+  "5": 0.062,
+  "7": 0.034
+ },
+ "PointsIIV3 vs tuned 2000.points": {
+  "5": 53.2
+ },
+ "PointsIIV3 vs tuned 2000.se": {
+  "5": 0.012
+ },
+ "PointsIIV3 vs tuned 2000.wins": {
+  "5": 0.5
+ },
+ "PointsIIV3 vs y5 2000.points": {
+  "3": 44.8,
+  "5": 44.7,
+  "7": 44.7
+ },
+ "PointsIIV3 vs y5 2000.se": {
+  "3": 0.0033333333333333335,
+  "5": 0.004,
+  "7": 0.002857142857142857
+ },
+ "PointsIIV3 vs y5 2000.wins": {
+  "3": 0.022000000000000002,
+  "5": 0.033,
+  "7": 0.017
+ },
+ "PointsLateIIV3 vs tuned 2000.points": {
+  "5": 56.1
+ },
+ "PointsLateIIV3 vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "PointsLateIIV3 vs tuned 2000.wins": {
+  "5": 0.629
+ },
+ "PointsLateIIV3 vs y5 2000.points": {
+  "3": 47.9,
+  "5": 46.8,
+  "7": 46.9
+ },
+ "PointsLateIIV3 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.004285714285714286
+ },
+ "PointsLateIIV3 vs y5 2000.wins": {
+  "3": 0.063,
+  "5": 0.057,
+  "7": 0.028999999999999998
+ },
+ "ReadTableV1 vs champion 1000.points": {
+  "5": 45.9
+ },
+ "ReadTableV1 vs champion 1000.se": {
+  "5": 0.008
+ },
+ "ReadTableV1 vs champion 1000.wins": {
+  "5": 0.07400000000000001
+ },
+ "ReadTableV1 vs greedy 1000.points": {
+  "5": 51.4
+ },
+ "ReadTableV1 vs greedy 1000.se": {
+  "5": 0.006
+ },
+ "ReadTableV1 vs greedy 1000.wins": {
+  "5": 0.971
+ },
+ "ReadTableV1 vs heuristic 1000.points": {
+  "5": 55.5
+ },
+ "ReadTableV1 vs heuristic 1000.se": {
+  "5": 0.016
+ },
+ "ReadTableV1 vs heuristic 1000.wins": {
+  "5": 0.615
+ },
+ "ReadTableV1 vs tuned 1000.points": {
+  "5": 51.6
+ },
+ "ReadTableV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "ReadTableV1 vs tuned 1000.wins": {
+  "5": 0.375
+ },
+ "ReadTableV1 vs tuned,heuristic,greedy,champion 1000.points": {
+  "5": 50.5
+ },
+ "ReadTableV1 vs tuned,heuristic,greedy,champion 1000.se": {
+  "5": 0.012
+ },
+ "ReadTableV1 vs tuned,heuristic,greedy,champion 1000.wins": {
+  "5": 0.18
+ },
+ "ReadTableV1 vs y5 1000.points": {
+  "5": 45.2
+ },
+ "ReadTableV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "ReadTableV1 vs y5 1000.wins": {
+  "5": 0.054000000000000006
+ },
+ "RedIIV3 vs tuned 2000.points": {
+  "5": 56.5
+ },
+ "RedIIV3 vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "RedIIV3 vs tuned 2000.wins": {
+  "5": 0.62
+ },
+ "RedIIV3 vs y5 2000.points": {
+  "3": 48.7,
+  "5": 47.5,
+  "7": 47.4
+ },
+ "RedIIV3 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.004285714285714286
+ },
+ "RedIIV3 vs y5 2000.wins": {
+  "3": 0.075,
+  "5": 0.062,
+  "7": 0.038
+ },
+ "SoftFirstBrownV2 vs tuned 1000.points": {
+  "5": 56.2
+ },
+ "SoftFirstBrownV2 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "SoftFirstBrownV2 vs tuned 1000.wins": {
+  "5": 0.64
+ },
+ "SoftFirstBrownV2 vs tuned 2000.points": {
+  "5": 56.2
+ },
+ "SoftFirstBrownV2 vs tuned 2000.se": {
+  "5": 0.01
+ },
+ "SoftFirstBrownV2 vs tuned 2000.wins": {
+  "5": 0.627
+ },
+ "SoftFirstBrownV2 vs y5 1000.points": {
+  "5": 47.2
+ },
+ "SoftFirstBrownV2 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "SoftFirstBrownV2 vs y5 1000.wins": {
+  "5": 0.059000000000000004
+ },
+ "SoftFirstBrownV2 vs y5 2000.points": {
+  "3": 47.7,
+  "5": 47.1,
+  "7": 46.7
+ },
+ "SoftFirstBrownV2 vs y5 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.006,
+  "7": 0.004285714285714286
+ },
+ "SoftFirstBrownV2 vs y5 2000.wins": {
+  "3": 0.063,
+  "5": 0.057999999999999996,
+  "7": 0.03
+ },
+ "StageHighV1 vs y5 400.points": {
+  "5": 44.8
+ },
+ "StageHighV1 vs y5 400.se": {
+  "5": 0.01
+ },
+ "StageHighV1 vs y5 400.wins": {
+  "5": 0.035
+ },
+ "StageLowV1 vs y5 400.points": {
+  "5": 45.9
+ },
+ "StageLowV1 vs y5 400.se": {
+  "5": 0.01
+ },
+ "StageLowV1 vs y5 400.wins": {
+  "5": 0.045
+ },
+ "WarFreeV1 vs greedy 1000.points": {
+  "5": 51.9
+ },
+ "WarFreeV1 vs greedy 1000.se": {
+  "5": 0.004
+ },
+ "WarFreeV1 vs greedy 1000.wins": {
+  "5": 0.976
+ },
+ "WarFreeV1 vs tuned 1000.points": {
+  "5": 52.0
+ },
+ "WarFreeV1 vs tuned 1000.se": {
+  "5": 0.016
+ },
+ "WarFreeV1 vs tuned 1000.wins": {
+  "5": 0.381
+ },
+ "WarFreeV1 vs tuned,heuristic,greedy,champion 1000.points": {
+  "5": 51.0
+ },
+ "WarFreeV1 vs tuned,heuristic,greedy,champion 1000.se": {
+  "5": 0.012
+ },
+ "WarFreeV1 vs tuned,heuristic,greedy,champion 1000.wins": {
+  "5": 0.18
+ },
+ "WarFreeV1 vs y5 1000.points": {
+  "5": 46.0
+ },
+ "WarFreeV1 vs y5 1000.se": {
+  "5": 0.008
+ },
+ "WarFreeV1 vs y5 1000.wins": {
+  "5": 0.055999999999999994
+ },
+ "heuristic vs tuned 2000.points": {
+  "3": 45.8,
+  "5": 40.9,
+  "7": 41.5
+ },
+ "heuristic vs tuned 2000.se": {
+  "3": 0.006666666666666667,
+  "5": 0.004,
+  "7": 0.004285714285714286
+ },
+ "heuristic vs tuned 2000.wins": {
+  "3": 0.076,
+  "5": 0.036000000000000004,
+  "7": 0.03
+ },
+ "heuristic vs tuned 600.points": {
+  "3": 46.2,
+  "5": 41.1,
+  "7": 41.6
+ },
+ "heuristic vs tuned 600.se": {
+  "3": 0.013333333333333334,
+  "5": 0.006,
+  "7": 0.0071428571428571435
+ },
+ "heuristic vs tuned 600.wins": {
+  "3": 0.098,
+  "5": 0.03,
+  "7": 0.033
+ },
+ "tuned vs y5 2000.points": {
+  "3": 42.7,
+  "5": 42.3,
+  "7": 42.8
+ },
+ "tuned vs y5 2000.se": {
+  "3": 0.0033333333333333335,
+  "5": 0.004,
+  "7": 0.002857142857142857
+ },
+ "tuned vs y5 2000.wins": {
+  "3": 0.015,
+  "5": 0.028999999999999998,
+  "7": 0.011000000000000001
+ },
+ "tuned vs y5 300.points": {
+  "3": 42.6,
+  "5": 42.4,
+  "7": 43.1
+ },
+ "tuned vs y5 300.se": {
+  "3": 0.006666666666666667,
+  "5": 0.01,
+  "7": 0.005714285714285714
+ },
+ "tuned vs y5 300.wins": {
+  "3": 0.013000000000000001,
+  "5": 0.033,
+  "7": 0.01
+ }
+}

@@ -1,0 +1,12 @@
+bot vs tuned 3p 600 deals: win 57.2% (rel 1.71, ±0.06), points 53.7, mean rank 1.61
+heuristic vs tuned 3p 600 deals: win 9.8% (rel 0.29, ±0.04), points 46.2, mean rank 2.58
+bot vs tuned 5p 600 deals: win 34.8% (rel 1.74, ±0.10), points 51.1, mean rank 2.48
+heuristic vs tuned 5p 600 deals: win 3.0% (rel 0.15, ±0.03), points 41.1, mean rank 4.14
+bot vs tuned 7p 600 deals: win 21.8% (rel 1.53, ±0.12), points 49.8, mean rank 3.50
+heuristic vs tuned 7p 600 deals: win 3.3% (rel 0.23, ±0.05), points 41.6, mean rank 5.42
+bot vs y5 3p 300 deals: win 4.3% (rel 0.13, ±0.04), points 45.9, mean rank 2.81
+tuned vs y5 3p 300 deals: win 1.3% (rel 0.04, ±0.02), points 42.6, mean rank 2.92
+bot vs y5 5p 300 deals: win 5.0% (rel 0.25, ±0.06), points 46.3, mean rank 4.15
+tuned vs y5 5p 300 deals: win 3.3% (rel 0.17, ±0.05), points 42.4, mean rank 4.47
+bot vs y5 7p 300 deals: win 1.7% (rel 0.12, ±0.05), points 45.1, mean rank 6.07
+tuned vs y5 7p 300 deals: win 1.0% (rel 0.07, ±0.04), points 43.1, mean rank 6.28

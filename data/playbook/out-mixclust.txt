@@ -1,0 +1,86 @@
+## 6 clusters over 65000 seats (3/5/7p mixed tables)
+ cluster            share  wins  even  points | mean colours brow grey blue gree red yell purp stg
+ red+brown            22%   30%   20%   49.8 |  3.3  0.4  2.5  0.5  4.1  2.6  0.8  2.4
+ green+grey           17%   26%   21%   49.9 |  1.5  1.9  1.8  6.0  1.2  1.5  0.6  2.0
+ blue                 16%   12%   20%   44.0 |  1.6  0.6  5.5  1.1  1.4  1.9  0.5  1.9
+ balanced             15%    7%   19%   38.8 |  1.9  1.1  2.9  2.8  2.1  2.5  0.5  0.6
+ yellow+stages        15%    7%   19%   40.8 |  1.3  0.5  2.1  2.0  1.6  5.5  0.7  2.5
+ purple+brown         15%   34%   21%   50.6 |  4.4  1.0  2.2  0.8  1.9  1.8  2.4  2.6
+
+## Each agent's clusters (top share = how fixed its style is)
+ agent              seats  wins  even  points  top cluster          top  2nd cluster
+ guild               1681    2%   19%   41.3  purple+brown          97%  red+brown 2%
+ military            1661    1%   19%   38.8  red+brown             97%  balanced 2%
+ science             1651    8%   19%   49.2  green+grey            95%  balanced 4%
+ merchant            1707    2%   19%   41.2  yellow+stages         95%  balanced 4%
+ greedy              1684    0%   19%   33.0  blue                  93%  balanced 7%
+ guild-poor          1770    1%   20%   34.6  purple+brown          83%  red+brown 6%
+ military-poor       1760    0%   19%   34.5  red+brown             81%  balanced 10%
+ merchant-poor       1729    0%   19%   33.8  yellow+stages         81%  balanced 13%
+ science-poor        1856    1%   19%   36.6  green+grey            81%  balanced 15%
+ heuristic           1766    1%   20%   41.5  blue                  73%  balanced 16%
+ civic               1740    4%   19%   45.6  blue                  72%  balanced 15%
+ civic-poor          1823    1%   19%   37.4  blue                  59%  balanced 21%
+ r1-a                1793   22%   19%   53.8  red+brown             55%  blue 14%
+ tuned               1721    7%   19%   47.6  balanced              52%  green+grey 23%
+ buyer               1717    2%   19%   40.7  yellow+stages         48%  balanced 25%
+ random              1807    0%   19%   22.8  balanced              44%  yellow+stages 16%
+ s1b-td              1837   20%   19%   53.5  red+brown             43%  purple+brown 26%
+ buyer-poor          1746    1%   20%   34.6  yellow+stages         39%  balanced 28%
+ banker              1746    3%   19%   40.4  balanced              37%  yellow+stages 18%
+ ppo-v1              1741   18%   20%   52.7  red+brown             36%  balanced 20%
+ champion            1712   36%   19%   58.6  red+brown             36%  purple+brown 22%
+ y5                 14770   68%   22%   61.2  red+brown             35%  green+grey 23%
+ banker-poor         1721    0%   19%   33.1  balanced              34%  yellow+stages 19%
+ chainer-poor        1670    1%   19%   36.0  balanced              28%  yellow+stages 24%
+ rollout             1604   25%   19%   54.3  red+brown             27%  purple+brown 27%
+ denier-poor         1755    1%   19%   36.9  balanced              26%  yellow+stages 23%
+ wonder              1673    5%   20%   46.3  yellow+stages         26%  red+brown 18%
+ chainer             1722    5%   19%   45.0  yellow+stages         26%  balanced 23%
+ denier              1706    6%   19%   45.8  yellow+stages         26%  balanced 20%
+ wonder-poor         1731    0%   19%   36.6  yellow+stages         25%  balanced 21%
+
+## Same agent, different cluster: does the style or the agent win? (cells with 100+ seats)
+ y5         balanced 52%/21% 57.5; red+brown 68%/22% 60.1; blue 68%/22% 61.0; yellow+stages 60%/22% 58.4; purple+brown 75%/21% 62.9; green+grey 66%/23% 62.9
+ champion   red+brown 34%/19% 57.7; blue 37%/19% 59.4; yellow+stages 34%/19% 57.1; purple+brown 45%/19% 60.1; green+grey 33%/20% 59.9
+ ppo-v1     balanced 10%/20% 49.1; red+brown 18%/17% 53.2; blue 16%/21% 52.5; purple+brown 33%/20% 56.5; green+grey 18%/24% 52.6
+ r1-a       balanced 9%/19% 50.1; red+brown 21%/18% 53.5; blue 22%/22% 55.0; yellow+stages 16%/19% 53.2; purple+brown 39%/20% 56.6
+ s1b-td     balanced 7%/18% 47.7; red+brown 21%/19% 53.0; blue 8%/20% 51.3; yellow+stages 15%/19% 52.0; purple+brown 27%/20% 55.9; green+grey 19%/18% 55.0
+ rollout    balanced 18%/21% 51.4; red+brown 22%/18% 53.8; yellow+stages 16%/19% 51.2; purple+brown 27%/19% 55.4; green+grey 33%/20% 56.2
+ tuned      balanced 6%/19% 46.4; blue 7%/19% 47.4; green+grey 11%/21% 51.0
+
+## y5's result by how many neighbours share its cluster (per count, so the even share is fixed)
+ 3p, 0 neighbours in y5's cluster:  3450 seats, wins 86% (even 33%), 62.2 points
+ 3p, 1 neighbours in y5's cluster:   540 seats, wins 83% (even 33%), 59.4 points
+ 3p, 2 neighbours in y5's cluster:    10 seats, wins 100% (even 33%), 56.8 points
+ 5p, 0 neighbours in y5's cluster:  3919 seats, wins 71% (even 20%), 61.4 points
+ 5p, 1 neighbours in y5's cluster:  1038 seats, wins 67% (even 20%), 59.4 points
+ 5p, 2 neighbours in y5's cluster:    43 seats, wins 49% (even 20%), 53.9 points
+ 7p, 0 neighbours in y5's cluster:  3064 seats, wins 60% (even 14%), 62.1 points
+ 7p, 1 neighbours in y5's cluster:   888 seats, wins 52% (even 14%), 59.3 points
+ 7p, 2 neighbours in y5's cluster:    48 seats, wins 52% (even 14%), 56.5 points
+
+## When y5 changes cluster (13000 y5 seats)
+ cluster            y5 share | with a neighbour in it | without
+ balanced                 5% |                     5% |      5%  (n=3431)
+ red+brown               35% |                    29% |     38%  (n=4611)
+ blue                     9% |                     5% |     11%  (n=4710)
+ yellow+stages            5% |                     2% |      6%  (n=4399)
+ purple+brown            23% |                    11% |     27%  (n=3290)
+ green+grey              23% |                     8% |     30%  (n=4151)
+
+ board               balanced     red+brown          blue yellow+stages  purple+brown    green+grey
+ Alexandria                5%           27%            9%            3%           37%           19%
+ Babylon                   7%           24%            6%            4%           14%           45%
+ Ephesos                   8%           24%            6%            3%           21%           38%
+ Gizah                     3%           50%           14%            6%           24%            3%
+ Halikarnassos             7%           17%            7%            3%           17%           49%
+ Olympia                   1%           56%            7%            5%           28%            2%
+ Rhodos                    5%           45%           15%            9%           23%            4%
+
+ predicted from nothing                      34%
+ predicted from count                        34%
+ predicted from board                        46%
+ predicted from board and count              46%
+ predicted from board, count and neighbours  46%
+saved 222 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/mixclust.json

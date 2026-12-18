@@ -1,0 +1,686 @@
+{
+ "agent.banker-poor.top": {
+  "1721": "balanced"
+ },
+ "agent.banker-poor.top_share": {
+  "1721": 0.3387565368971528
+ },
+ "agent.banker.top": {
+  "1746": "balanced"
+ },
+ "agent.banker.top_share": {
+  "1746": 0.3734249713631157
+ },
+ "agent.buyer-poor.top": {
+  "1746": "yellow+stages"
+ },
+ "agent.buyer-poor.top_share": {
+  "1746": 0.38602520045819017
+ },
+ "agent.buyer.top": {
+  "1717": "yellow+stages"
+ },
+ "agent.buyer.top_share": {
+  "1717": 0.48398369248689577
+ },
+ "agent.chainer-poor.top": {
+  "1670": "balanced"
+ },
+ "agent.chainer-poor.top_share": {
+  "1670": 0.27964071856287426
+ },
+ "agent.chainer.top": {
+  "1722": "yellow+stages"
+ },
+ "agent.chainer.top_share": {
+  "1722": 0.25667828106852497
+ },
+ "agent.champion.top": {
+  "1712": "red+brown"
+ },
+ "agent.champion.top_share": {
+  "1712": 0.3580607476635514
+ },
+ "agent.civic-poor.top": {
+  "1823": "blue"
+ },
+ "agent.civic-poor.top_share": {
+  "1823": 0.5874931431705979
+ },
+ "agent.civic.top": {
+  "1740": "blue"
+ },
+ "agent.civic.top_share": {
+  "1740": 0.7241379310344828
+ },
+ "agent.denier-poor.top": {
+  "1755": "balanced"
+ },
+ "agent.denier-poor.top_share": {
+  "1755": 0.26267806267806265
+ },
+ "agent.denier.top": {
+  "1706": "yellow+stages"
+ },
+ "agent.denier.top_share": {
+  "1706": 0.25615474794841736
+ },
+ "agent.greedy.top": {
+  "1684": "blue"
+ },
+ "agent.greedy.top_share": {
+  "1684": 0.9305225653206651
+ },
+ "agent.guild-poor.top": {
+  "1770": "purple+brown"
+ },
+ "agent.guild-poor.top_share": {
+  "1770": 0.8338983050847457
+ },
+ "agent.guild.top": {
+  "1681": "purple+brown"
+ },
+ "agent.guild.top_share": {
+  "1681": 0.9726353361094586
+ },
+ "agent.heuristic.top": {
+  "1766": "blue"
+ },
+ "agent.heuristic.top_share": {
+  "1766": 0.7321630804077011
+ },
+ "agent.merchant-poor.top": {
+  "1729": "yellow+stages"
+ },
+ "agent.merchant-poor.top_share": {
+  "1729": 0.8114517061885483
+ },
+ "agent.merchant.top": {
+  "1707": "yellow+stages"
+ },
+ "agent.merchant.top_share": {
+  "1707": 0.9496192149970709
+ },
+ "agent.military-poor.top": {
+  "1760": "red+brown"
+ },
+ "agent.military-poor.top_share": {
+  "1760": 0.8119318181818181
+ },
+ "agent.military.top": {
+  "1661": "red+brown"
+ },
+ "agent.military.top_share": {
+  "1661": 0.9674894641782059
+ },
+ "agent.ppo-v1.top": {
+  "1741": "red+brown"
+ },
+ "agent.ppo-v1.top_share": {
+  "1741": 0.36186099942561745
+ },
+ "agent.r1-a.top": {
+  "1793": "red+brown"
+ },
+ "agent.r1-a.top_share": {
+  "1793": 0.5460122699386503
+ },
+ "agent.random.top": {
+  "1807": "balanced"
+ },
+ "agent.random.top_share": {
+  "1807": 0.4371887105700055
+ },
+ "agent.rollout.top": {
+  "1604": "red+brown"
+ },
+ "agent.rollout.top_share": {
+  "1604": 0.27493765586034913
+ },
+ "agent.s1b-td.top": {
+  "1837": "red+brown"
+ },
+ "agent.s1b-td.top_share": {
+  "1837": 0.42787152966793685
+ },
+ "agent.science-poor.top": {
+  "1856": "green+grey"
+ },
+ "agent.science-poor.top_share": {
+  "1856": 0.8060344827586207
+ },
+ "agent.science.top": {
+  "1651": "green+grey"
+ },
+ "agent.science.top_share": {
+  "1651": 0.9545729860690491
+ },
+ "agent.tuned.top": {
+  "1721": "balanced"
+ },
+ "agent.tuned.top_share": {
+  "1721": 0.5153980244044161
+ },
+ "agent.wonder-poor.top": {
+  "1731": "yellow+stages"
+ },
+ "agent.wonder-poor.top_share": {
+  "1731": 0.25014442518775276
+ },
+ "agent.wonder.top": {
+  "1673": "yellow+stages"
+ },
+ "agent.wonder.top_share": {
+  "1673": 0.26001195457262405
+ },
+ "agent.y5.top": {
+  "14770": "red+brown"
+ },
+ "agent.y5.top_share": {
+  "14770": 0.34576844955991876
+ },
+ "avoid.balanced.with": {
+  "3431": 0.05421160011658409
+ },
+ "avoid.balanced.without": {
+  "9569": 0.04922144424704776
+ },
+ "avoid.blue.with": {
+  "4710": 0.05477707006369427
+ },
+ "avoid.blue.without": {
+  "8290": 0.11375150784077201
+ },
+ "avoid.green+grey.with": {
+  "4151": 0.08407612623464225
+ },
+ "avoid.green+grey.without": {
+  "8849": 0.29958187365804045
+ },
+ "avoid.purple+brown.with": {
+  "3290": 0.11337386018237082
+ },
+ "avoid.purple+brown.without": {
+  "9710": 0.272605561277034
+ },
+ "avoid.red+brown.with": {
+  "4611": 0.28735632183908044
+ },
+ "avoid.red+brown.without": {
+  "8389": 0.3800214566694481
+ },
+ "avoid.yellow+stages.with": {
+  "4399": 0.017276653784951124
+ },
+ "avoid.yellow+stages.without": {
+  "8601": 0.06196953842576445
+ },
+ "board.Alexandria.balanced": {
+  "1820": 0.05054945054945055
+ },
+ "board.Alexandria.blue": {
+  "1820": 0.09285714285714286
+ },
+ "board.Alexandria.green+grey": {
+  "1820": 0.19175824175824177
+ },
+ "board.Alexandria.purple+brown": {
+  "1820": 0.3675824175824176
+ },
+ "board.Alexandria.red+brown": {
+  "1820": 0.27197802197802196
+ },
+ "board.Alexandria.yellow+stages": {
+  "1820": 0.025274725274725275
+ },
+ "board.Babylon.balanced": {
+  "1840": 0.06576086956521739
+ },
+ "board.Babylon.blue": {
+  "1840": 0.06467391304347826
+ },
+ "board.Babylon.green+grey": {
+  "1840": 0.45217391304347826
+ },
+ "board.Babylon.purple+brown": {
+  "1840": 0.13804347826086957
+ },
+ "board.Babylon.red+brown": {
+  "1840": 0.23804347826086958
+ },
+ "board.Babylon.yellow+stages": {
+  "1840": 0.041304347826086954
+ },
+ "board.Ephesos.balanced": {
+  "1916": 0.07515657620041753
+ },
+ "board.Ephesos.blue": {
+  "1916": 0.05741127348643006
+ },
+ "board.Ephesos.green+grey": {
+  "1916": 0.3846555323590814
+ },
+ "board.Ephesos.purple+brown": {
+  "1916": 0.21242171189979123
+ },
+ "board.Ephesos.red+brown": {
+  "1916": 0.24269311064718163
+ },
+ "board.Ephesos.yellow+stages": {
+  "1916": 0.027661795407098122
+ },
+ "board.Gizah.balanced": {
+  "1853": 0.028062601187263895
+ },
+ "board.Gizah.blue": {
+  "1853": 0.14247166756610902
+ },
+ "board.Gizah.green+grey": {
+  "1853": 0.032379924446842956
+ },
+ "board.Gizah.purple+brown": {
+  "1853": 0.23529411764705882
+ },
+ "board.Gizah.red+brown": {
+  "1853": 0.5002698327037237
+ },
+ "board.Gizah.yellow+stages": {
+  "1853": 0.06152185644900162
+ },
+ "board.Halikarnassos.balanced": {
+  "1841": 0.06952743074416078
+ },
+ "board.Halikarnassos.blue": {
+  "1841": 0.07441607821835959
+ },
+ "board.Halikarnassos.green+grey": {
+  "1841": 0.4926670287887018
+ },
+ "board.Halikarnassos.purple+brown": {
+  "1841": 0.1694731124388919
+ },
+ "board.Halikarnassos.red+brown": {
+  "1841": 0.16621401412275938
+ },
+ "board.Halikarnassos.yellow+stages": {
+  "1841": 0.027702335687126562
+ },
+ "board.Olympia.balanced": {
+  "1884": 0.013800424628450107
+ },
+ "board.Olympia.blue": {
+  "1884": 0.07006369426751592
+ },
+ "board.Olympia.green+grey": {
+  "1884": 0.024416135881104035
+ },
+ "board.Olympia.purple+brown": {
+  "1884": 0.2791932059447983
+ },
+ "board.Olympia.red+brown": {
+  "1884": 0.5589171974522293
+ },
+ "board.Olympia.yellow+stages": {
+  "1884": 0.05360934182590234
+ },
+ "board.Rhodos.balanced": {
+  "1846": 0.050920910075839654
+ },
+ "board.Rhodos.blue": {
+  "1846": 0.14626218851570963
+ },
+ "board.Rhodos.green+grey": {
+  "1846": 0.03737811484290358
+ },
+ "board.Rhodos.purple+brown": {
+  "1846": 0.22535211267605634
+ },
+ "board.Rhodos.red+brown": {
+  "1846": 0.44907908992416035
+ },
+ "board.Rhodos.yellow+stages": {
+  "1846": 0.09100758396533044
+ },
+ "cluster.balanced.even": {
+  "9799": 0.18558064719917966
+ },
+ "cluster.balanced.points": {
+  "9799": 38.80477599755077
+ },
+ "cluster.balanced.share": {
+  "9799": 0.15075384615384615
+ },
+ "cluster.balanced.wins": {
+  "9799": 0.06582304316767017
+ },
+ "cluster.blue.even": {
+  "10714": 0.19951465372409927
+ },
+ "cluster.blue.points": {
+  "10714": 44.02268060481613
+ },
+ "cluster.blue.share": {
+  "10714": 0.16483076923076923
+ },
+ "cluster.blue.wins": {
+  "10714": 0.12264327048721299
+ },
+ "cluster.green+grey.even": {
+  "10919": 0.211037117475436
+ },
+ "cluster.green+grey.points": {
+  "10919": 49.91931495558201
+ },
+ "cluster.green+grey.share": {
+  "10919": 0.16798461538461537
+ },
+ "cluster.green+grey.wins": {
+  "10919": 0.2560674054400586
+ },
+ "cluster.purple+brown.even": {
+  "9497": 0.20508832363102128
+ },
+ "cluster.purple+brown.points": {
+  "9497": 50.575128988101504
+ },
+ "cluster.purple+brown.share": {
+  "9497": 0.1461076923076923
+ },
+ "cluster.purple+brown.wins": {
+  "9497": 0.33526376750552805
+ },
+ "cluster.red+brown.even": {
+  "14517": 0.20209803284818784
+ },
+ "cluster.red+brown.points": {
+  "14517": 49.830405731211684
+ },
+ "cluster.red+brown.share": {
+  "14517": 0.22333846153846154
+ },
+ "cluster.red+brown.wins": {
+  "14517": 0.3031618102913825
+ },
+ "cluster.yellow+stages.even": {
+  "9554": 0.19447351894494452
+ },
+ "cluster.yellow+stages.points": {
+  "9554": 40.84959179401298
+ },
+ "cluster.yellow+stages.share": {
+  "9554": 0.14698461538461538
+ },
+ "cluster.yellow+stages.wins": {
+  "9554": 0.07044169981159723
+ },
+ "crowd.0.points": {
+  "3": 62.241159420289854,
+  "5": 61.44807348813473,
+  "7": 62.11129242819843
+ },
+ "crowd.0.seats": {
+  "3": 3450,
+  "5": 3919,
+  "7": 3064
+ },
+ "crowd.0.wins": {
+  "3": 0.8582608695652174,
+  "5": 0.7106404695075275,
+  "7": 0.60411227154047
+ },
+ "crowd.1.points": {
+  "3": 59.43703703703704,
+  "5": 59.41136801541426,
+  "7": 59.255630630630634
+ },
+ "crowd.1.seats": {
+  "3": 540,
+  "5": 1038,
+  "7": 888
+ },
+ "crowd.1.wins": {
+  "3": 0.8296296296296296,
+  "5": 0.6685934489402697,
+  "7": 0.5168918918918919
+ },
+ "crowd.2.points": {
+  "3": 56.8,
+  "5": 53.93023255813954,
+  "7": 56.5
+ },
+ "crowd.2.seats": {
+  "3": 10,
+  "5": 43,
+  "7": 48
+ },
+ "crowd.2.wins": {
+  "3": 1.0,
+  "5": 0.4883720930232558,
+  "7": 0.5208333333333334
+ },
+ "predict.board": {
+  "6500": 0.4586153846153846
+ },
+ "predict.board and count": {
+  "6500": 0.4556923076923077
+ },
+ "predict.board, count and neighbours": {
+  "6500": 0.4606153846153846
+ },
+ "predict.count": {
+  "6500": 0.3403076923076923
+ },
+ "predict.nothing": {
+  "6500": 0.3403076923076923
+ },
+ "within.champion.blue.points": {
+  "195": 59.38974358974359
+ },
+ "within.champion.blue.wins": {
+  "195": 0.37435897435897436
+ },
+ "within.champion.green+grey.points": {
+  "335": 59.874626865671644
+ },
+ "within.champion.green+grey.wins": {
+  "335": 0.3253731343283582
+ },
+ "within.champion.purple+brown.points": {
+  "381": 60.09186351706037
+ },
+ "within.champion.purple+brown.wins": {
+  "381": 0.44881889763779526
+ },
+ "within.champion.red+brown.points": {
+  "613": 57.65742251223491
+ },
+ "within.champion.red+brown.wins": {
+  "613": 0.3425774877650897
+ },
+ "within.champion.yellow+stages.points": {
+  "103": 57.09708737864078
+ },
+ "within.champion.yellow+stages.wins": {
+  "103": 0.33980582524271846
+ },
+ "within.ppo-v1.balanced.points": {
+  "344": 49.08720930232558
+ },
+ "within.ppo-v1.balanced.wins": {
+  "344": 0.10174418604651163
+ },
+ "within.ppo-v1.blue.points": {
+  "314": 52.531847133757964
+ },
+ "within.ppo-v1.blue.wins": {
+  "314": 0.1592356687898089
+ },
+ "within.ppo-v1.green+grey.points": {
+  "193": 52.64248704663213
+ },
+ "within.ppo-v1.green+grey.wins": {
+  "193": 0.17616580310880828
+ },
+ "within.ppo-v1.purple+brown.points": {
+  "205": 56.52682926829268
+ },
+ "within.ppo-v1.purple+brown.wins": {
+  "205": 0.33170731707317075
+ },
+ "within.ppo-v1.red+brown.points": {
+  "630": 53.17460317460318
+ },
+ "within.ppo-v1.red+brown.wins": {
+  "630": 0.18412698412698414
+ },
+ "within.r1-a.balanced.points": {
+  "171": 50.08771929824562
+ },
+ "within.r1-a.balanced.wins": {
+  "171": 0.0935672514619883
+ },
+ "within.r1-a.blue.points": {
+  "244": 55.028688524590166
+ },
+ "within.r1-a.blue.wins": {
+  "244": 0.21721311475409835
+ },
+ "within.r1-a.purple+brown.points": {
+  "234": 56.57692307692308
+ },
+ "within.r1-a.purple+brown.wins": {
+  "234": 0.3888888888888889
+ },
+ "within.r1-a.red+brown.points": {
+  "979": 53.49131767109295
+ },
+ "within.r1-a.red+brown.wins": {
+  "979": 0.20735444330949948
+ },
+ "within.r1-a.yellow+stages.points": {
+  "109": 53.19266055045872
+ },
+ "within.r1-a.yellow+stages.wins": {
+  "109": 0.1559633027522936
+ },
+ "within.rollout.balanced.points": {
+  "197": 51.41624365482234
+ },
+ "within.rollout.balanced.wins": {
+  "197": 0.18274111675126903
+ },
+ "within.rollout.green+grey.points": {
+  "335": 56.24776119402985
+ },
+ "within.rollout.green+grey.wins": {
+  "335": 0.3253731343283582
+ },
+ "within.rollout.purple+brown.points": {
+  "432": 55.414351851851855
+ },
+ "within.rollout.purple+brown.wins": {
+  "432": 0.26851851851851855
+ },
+ "within.rollout.red+brown.points": {
+  "441": 53.80498866213152
+ },
+ "within.rollout.red+brown.wins": {
+  "441": 0.2222222222222222
+ },
+ "within.rollout.yellow+stages.points": {
+  "116": 51.206896551724135
+ },
+ "within.rollout.yellow+stages.wins": {
+  "116": 0.16379310344827586
+ },
+ "within.s1b-td.balanced.points": {
+  "105": 47.74285714285714
+ },
+ "within.s1b-td.balanced.wins": {
+  "105": 0.06666666666666667
+ },
+ "within.s1b-td.blue.points": {
+  "132": 51.34090909090909
+ },
+ "within.s1b-td.blue.wins": {
+  "132": 0.08333333333333333
+ },
+ "within.s1b-td.green+grey.points": {
+  "216": 55.0
+ },
+ "within.s1b-td.green+grey.wins": {
+  "216": 0.18981481481481483
+ },
+ "within.s1b-td.purple+brown.points": {
+  "472": 55.896186440677965
+ },
+ "within.s1b-td.purple+brown.wins": {
+  "472": 0.2711864406779661
+ },
+ "within.s1b-td.red+brown.points": {
+  "786": 53.020356234096695
+ },
+ "within.s1b-td.red+brown.wins": {
+  "786": 0.20610687022900764
+ },
+ "within.s1b-td.yellow+stages.points": {
+  "126": 52.0
+ },
+ "within.s1b-td.yellow+stages.wins": {
+  "126": 0.15079365079365079
+ },
+ "within.tuned.balanced.points": {
+  "887": 46.44757609921082
+ },
+ "within.tuned.balanced.wins": {
+  "887": 0.05975197294250282
+ },
+ "within.tuned.blue.points": {
+  "338": 47.357988165680474
+ },
+ "within.tuned.blue.wins": {
+  "338": 0.06804733727810651
+ },
+ "within.tuned.green+grey.points": {
+  "395": 50.95696202531646
+ },
+ "within.tuned.green+grey.wins": {
+  "395": 0.11392405063291139
+ },
+ "within.y5.balanced.points": {
+  "763": 57.499344692005245
+ },
+ "within.y5.balanced.wins": {
+  "763": 0.5229357798165137
+ },
+ "within.y5.blue.points": {
+  "1358": 60.96023564064801
+ },
+ "within.y5.blue.wins": {
+  "1358": 0.6833578792341679
+ },
+ "within.y5.green+grey.points": {
+  "3425": 62.94394160583941
+ },
+ "within.y5.green+grey.wins": {
+  "3425": 0.6566423357664234
+ },
+ "within.y5.purple+brown.points": {
+  "3411": 62.85576077396658
+ },
+ "within.y5.purple+brown.wins": {
+  "3411": 0.7452360011726766
+ },
+ "within.y5.red+brown.points": {
+  "5107": 60.05521832778539
+ },
+ "within.y5.red+brown.wins": {
+  "5107": 0.6827883297434894
+ },
+ "within.y5.yellow+stages.points": {
+  "706": 58.446175637393765
+ },
+ "within.y5.yellow+stages.wins": {
+  "706": 0.5991501416430595
+ }
+}

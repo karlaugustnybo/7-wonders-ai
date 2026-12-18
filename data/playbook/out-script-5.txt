@@ -1,0 +1,43 @@
+######## 5p turn-by-turn script (share of seats; top moves per pick)
+
+## Scientist (32% of seats, rel 1.29, 56.9 pts)
+  Age I  | 1: grey 37% brown 30% | 2: green 31% grey 31% | 3: green 37% grey 20% | 4: green 36% yellow 16% | 5: green 34% yellow 18% | 6: green 24% brown 21%
+  Age II | 1: green 64% yellow 12% | 2: green 54% brown 12% | 3: green 42% brown 13% | 4: green 30% stage 25% | 5: stage 42% green 22% | 6: stage 67% discard 8%
+  Age III| 1: green 47% blue 24% | 2: green 45% blue 21% | 3: green 46% purple 17% | 4: green 45% purple 16% | 5: green 41% stage 15% | 6: green 27% stage 27%
+  cards Age I  | 1: Press 17%, Apothecary 13%, Glassworks 12% | 2: Scriptorium 14%, Apothecary 13%, Press 12% | 3: Scriptorium 15%, Apothecary 13%, Workshop 9% | 4: Scriptorium 14%, Apothecary 12%, Workshop 10% | 5: Scriptorium 13%, Apothecary 11%, Workshop 10% | 6: Clay Pool 10%, Scriptorium 9%, discard 8%
+  cards Age II | 1: Dispensary 21%, Laboratory 15%, School 15% | 2: Laboratory 16%, Dispensary 15%, School 12% | 3: Laboratory 13%, Dispensary 13%, wonder 10% | 4: wonder 25%, Courthouse 10%, Dispensary 9% | 5: wonder 42%, Laboratory 8%, Courthouse 7% | 6: wonder 67%, discard 8%, Courthouse 3%
+  cards Age III| 1: Study 17%, University 12%, Senate 9% | 2: Study 13%, University 10%, Lodge 8% | 3: University 12%, Study 12%, Lodge 9% | 4: Study 12%, Lodge 10%, wonder 9% | 5: wonder 15%, University 9%, Study 8% | 6: wonder 27%, discard 10%, Siege Workshop 7%
+
+## Guild builder (28% of seats, rel 1.11, 56.2 pts)
+  Age I  | 1: brown 85% blue 4% | 2: brown 52% red 24% | 3: brown 34% red 33% | 4: brown 27% red 25% | 5: brown 30% blue 20% | 6: brown 27% blue 17%
+  Age II | 1: yellow 34% brown 23% | 2: red 22% yellow 21% | 3: stage 28% red 17% | 4: stage 39% blue 18% | 5: stage 52% blue 15% | 6: stage 63% grey 9%
+  Age III| 1: purple 39% blue 30% | 2: purple 45% blue 28% | 3: purple 45% blue 23% | 4: purple 40% yellow 21% | 5: purple 39% red 18% | 6: red 22% discard 22%
+  cards Age I  | 1: Timber Yard 22%, Clay Pit 17%, Forest Cave 16% | 2: Barracks 13%, Lumber Yard 10%, Excavation 10% | 3: Barracks 14%, Guard Tower 12%, Altar 10% | 4: Altar 10%, Guard Tower 10%, Barracks 9% | 5: Stone Pit 10%, wonder 8%, Clay Pool 8% | 6: wonder 17%, Clay Pool 10%, Stone Pit 8%
+  cards Age II | 1: Caravansery 27%, Stables 13%, wonder 7% | 2: wonder 19%, Stables 11%, Caravansery 11% | 3: wonder 28%, Stables 8%, Aqueduct 5% | 4: wonder 39%, Courthouse 5%, Aqueduct 5% | 5: wonder 52%, Courthouse 5%, Statue 4% | 6: wonder 63%, discard 5%, Press 4%
+  cards Age III| 1: Arena 16%, Senate 11%, Builders Guild 10% | 2: Arena 9%, Senate 9%, Builders Guild 8% | 3: Gardens 8%, Haven 7%, Decorators Guild 7% | 4: Haven 8%, Gardens 7%, Shipowners Guild 6% | 5: wonder 9%, Haven 7%, Shipowners Guild 7% | 6: discard 22%, wonder 14%, Arsenal 6%
+
+## Civic soldier (26% of seats, rel 0.77, 53.8 pts)
+  Age I  | 1: brown 84% blue 6% | 2: brown 51% red 24% | 3: red 31% brown 30% | 4: blue 28% brown 27% | 5: blue 31% brown 26% | 6: brown 28% blue 25%
+  Age II | 1: yellow 32% brown 26% | 2: red 25% brown 18% | 3: stage 22% red 22% | 4: stage 31% blue 23% | 5: stage 43% blue 19% | 6: stage 58% blue 10%
+  Age III| 1: blue 55% yellow 28% | 2: blue 53% yellow 25% | 3: blue 46% yellow 22% | 4: blue 32% yellow 22% | 5: red 24% yellow 18% | 6: discard 30% red 24%
+  cards Age I  | 1: Timber Yard 22%, Clay Pit 16%, Forest Cave 15% | 2: Altar 13%, Barracks 13%, Lumber Yard 10% | 3: Altar 15%, Barracks 14%, Guard Tower 9% | 4: Altar 12%, Guard Tower 11%, Barracks 9% | 5: Baths 9%, Clay Pool 9%, Well 8% | 6: wonder 12%, Clay Pool 9%, Stone Pit 8%
+  cards Age II | 1: Caravansery 25%, Stables 14%, Brickyard 9% | 2: Stables 14%, wonder 14%, Caravansery 10% | 3: wonder 22%, Stables 8%, Aqueduct 8% | 4: wonder 31%, Courthouse 7%, Statue 7% | 5: wonder 43%, Courthouse 6%, Temple 5% | 6: wonder 58%, discard 7%, Temple 4%
+  cards Age III| 1: Senate 18%, Pantheon 13%, Arena 12% | 2: Senate 16%, Gardens 11%, Palace 10% | 3: Gardens 15%, Senate 12%, Town Hall 9% | 4: Gardens 13%, wonder 13%, Haven 10% | 5: wonder 18%, discard 12%, Haven 8% | 6: discard 30%, wonder 21%, Siege Workshop 7%
+
+## Merchant soldier (15% of seats, rel 0.60, 53.3 pts)
+  Age I  | 1: brown 81% blue 5% | 2: brown 47% red 32% | 3: red 41% brown 26% | 4: red 31% yellow 24% | 5: yellow 29% brown 24% | 6: yellow 27% brown 26%
+  Age II | 1: yellow 47% red 24% | 2: red 31% yellow 27% | 3: red 30% stage 26% | 4: stage 40% red 20% | 5: stage 53% red 12% | 6: stage 65% blue 7%
+  Age III| 1: yellow 54% blue 29% | 2: yellow 47% blue 32% | 3: yellow 42% blue 25% | 4: yellow 38% blue 18% | 5: red 26% yellow 24% | 6: discard 32% red 24%
+  cards Age I  | 1: Forest Cave 18%, Clay Pit 18%, Timber Yard 15% | 2: Barracks 15%, Lumber Yard 11%, Guard Tower 10% | 3: Barracks 18%, Tavern 14%, Guard Tower 14% | 4: Guard Tower 14%, Tavern 13%, Barracks 11% | 5: Tavern 10%, Guard Tower 10%, Stone Pit 7% | 6: wonder 14%, Stone Pit 9%, Marketplace 8%
+  cards Age II | 1: Caravansery 37%, Stables 17%, Vineyard 6% | 2: wonder 19%, Stables 14%, Caravansery 13% | 3: wonder 26%, Stables 14%, Vineyard 7% | 4: wonder 40%, Training Ground 5%, Stables 5% | 5: wonder 53%, Bazar 4%, Training Ground 4% | 6: wonder 65%, discard 6%, Courthouse 3%
+  cards Age III| 1: Arena 25%, Ludus 17%, Senate 12% | 2: Arena 16%, Ludus 14%, Senate 11% | 3: Lighthouse 13%, Ludus 10%, Arena 10% | 4: Lighthouse 12%, Haven 11%, wonder 8% | 5: wonder 15%, discard 12%, Haven 8% | 6: discard 32%, wonder 16%, Haven 8%
+
+## Winners minus non-winners within each style: builds per age by colour (+ means winners build more)
+  Scientist: Age I: brown -0.2, green +0.4, yellow -0.2 | Age II: grey -0.2, green +0.6, stage -0.3 | Age III: green +0.7, yellow -0.3
+     winners: coins 13.3 vs 10.8, shields 2.4 vs 2.1, stages 1.93 vs 2.29, points 65.8 vs 53.8
+  Guild builder: Age I: brown +0.4, grey -0.2, red +0.2, yellow -0.2 | Age II: brown +0.2, grey -0.2 | Age III: blue +0.2, red -0.2
+     winners: coins 19.9 vs 15.4, shields 4.4 vs 4.8, stages 2.74 vs 2.69, points 66.0 vs 53.4
+  Civic soldier: Age I: brown +0.3, yellow -0.2 | Age II: grey -0.2, blue +0.2 | Age III: red -0.2, discard -0.2
+     winners: coins 21.2 vs 15.4, shields 4.9 vs 5.7, stages 2.69 vs 2.54, points 64.6 vs 51.9
+  Merchant soldier: Age I: brown +0.2 | Age II: grey -0.2, red -0.2, yellow +0.2 | Age III: red -0.2, yellow +0.2, purple +0.2
+     winners: coins 28.2 vs 21.0, shields 5.9 vs 6.7, stages 2.86 vs 2.74, points 63.3 vs 52.0

@@ -1,0 +1,5 @@
+bot:CoinHigh vs y5 5p 400 deals: win 4.8% (rel 0.24, ±0.05), points 45.5, mean rank 4.17
+bot:CoinLow vs y5 5p 400 deals: win 4.5% (rel 0.22, ±0.05), points 46.0, mean rank 4.18
+bot:StageHigh vs y5 5p 400 deals: win 3.5% (rel 0.18, ±0.05), points 44.8, mean rank 4.28
+bot:StageLow vs y5 5p 400 deals: win 4.5% (rel 0.22, ±0.05), points 45.9, mean rank 4.17
+bot:Crowded vs y5 5p 400 deals: win 4.2% (rel 0.21, ±0.05), points 45.8, mean rank 4.21

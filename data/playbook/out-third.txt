@@ -1,0 +1,25 @@
+== 3p: 1319 adjacent double pairs; military+military 62%, military+science 28%, military+neither 7%, science+science 2%, neither+science 1%
+  pair military+military: n=818 pair rel 0.86 pts 56.2 milpts +10.9 | outer seats science 98%, outer rel 1.29, outer scientist rel 1.30 pts 58.4
+    shields Age III: 5.8 each, gap 2.3
+  pair military+science: n=368 pair rel 1.26 pts 56.6 milpts +5.1 | outer seats science 27%, outer rel 0.48, outer scientist rel 0.21 pts 50.7
+  all scientists rel 1.16
+== 4p: 2033 adjacent double pairs; military+military 51%, military+science 33%, military+neither 12%, neither+science 2%, science+science 2%, neither+neither 0%
+  pair military+military: n=1034 pair rel 0.58 pts 52.8 milpts +9.5 | outer seats science 60%, outer rel 1.42, outer scientist rel 2.00 pts 58.6
+    shields Age III: 6.4 each, gap 2.7
+  pair military+science: n=669 pair rel 1.24 pts 56.3 milpts +5.4 | outer seats science 31%, outer rel 0.76, outer scientist rel 0.60 pts 54.0
+  all scientists rel 1.42
+== 5p: 3068 adjacent double pairs; military+military 47%, military+science 31%, military+neither 16%, neither+science 3%, science+science 2%, neither+neither 0%
+  pair military+military: n=1449 pair rel 0.51 pts 52.7 milpts +9.1 | outer seats science 51%, outer rel 0.97, outer scientist rel 1.40 pts 57.2
+    shields Age III: 6.7 each, gap 3.1
+  pair military+science: n=940 pair rel 1.28 pts 57.0 milpts +5.2 | outer seats science 27%, outer rel 0.99, outer scientist rel 1.04 pts 55.9
+  all scientists rel 1.29
+== 6p: 4386 adjacent double pairs; military+military 44%, military+science 30%, military+neither 21%, neither+science 4%, science+science 2%, neither+neither 0%
+  pair military+military: n=1908 pair rel 0.57 pts 54.3 milpts +9.5 | outer seats science 54%, outer rel 0.79, outer scientist rel 1.13 pts 56.7
+    shields Age III: 6.6 each, gap 3.0
+  pair military+science: n=1299 pair rel 1.26 pts 57.4 milpts +5.1 | outer seats science 28%, outer rel 0.96, outer scientist rel 0.82 pts 55.5
+  all scientists rel 1.09
+== 7p: 4455 adjacent double pairs; military+military 44%, military+science 32%, military+neither 18%, neither+science 3%, science+science 2%, neither+neither 0%
+  pair military+military: n=1953 pair rel 0.62 pts 54.3 milpts +9.5 | outer seats science 53%, outer rel 0.83, outer scientist rel 1.13 pts 56.5
+    shields Age III: 7.0 each, gap 3.1
+  pair military+science: n=1411 pair rel 1.28 pts 57.6 milpts +5.1 | outer seats science 29%, outer rel 1.03, outer scientist rel 0.97 pts 56.5
+  all scientists rel 1.09

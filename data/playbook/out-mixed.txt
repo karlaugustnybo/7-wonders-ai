@@ -1,0 +1,58 @@
+== 3p mixed tables [3] (field: tuned, heuristic, greedy, champion, y5), y5 seat
+  all              n=3000 wins 64%  62.1 pts (mil +11.1, sci 10.7) | Scientist 29%, Guild builder 33%, Civic soldier 21%, Merchant soldier 16%
+  greedy + strong            n= 600 wins 55%  62.4 pts (mil +11.7, sci 14.2) | Scientist 38%, Guild builder 25%, Civic soldier 19%, Merchant soldier 18%
+  strong + tuned             n= 600 wins 50%  57.6 pts (mil +8.3, sci  9.2) | Scientist 29%, Guild builder 34%, Civic soldier 25%, Merchant soldier 12%
+  greedy + heuristic         n= 400 wins 98%  67.6 pts (mil +15.9, sci  8.1) | Scientist 20%, Guild builder 34%, Civic soldier 19%, Merchant soldier 28%
+  heuristic + tuned          n= 400 wins 92%  66.6 pts (mil +13.9, sci  5.3) | Scientist 15%, Guild builder 50%, Civic soldier 21%, Merchant soldier 14%
+  heuristic + strong         n= 400 wins 50%  62.0 pts (mil +9.8, sci 16.3) | Scientist 42%, Guild builder 31%, Civic soldier 14%, Merchant soldier 14%
+  strong + strong            n= 400 wins 34%  56.5 pts (mil +6.2, sci 13.5) | Scientist 37%, Guild builder 26%, Civic soldier 25%, Merchant soldier 12%
+  greedy + tuned             n= 200 wins 96%  66.8 pts (mil +14.1, sci  4.2) | Scientist 12%, Guild builder 42%, Civic soldier 30%, Merchant soldier 16%
+  y5 as Scientist        n= 877 wins 52%  62.1 pts (mil +5.2, sci 34.2) | Scientist 100%, Guild builder 0%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Guild builder    n= 998 wins 74%  63.9 pts (mil +13.2, sci  1.0) | Scientist 0%, Guild builder 100%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Civic soldier    n= 641 wins 63%  61.1 pts (mil +13.3, sci  1.0) | Scientist 0%, Guild builder 0%, Civic soldier 100%, Merchant soldier 0%
+  y5 as Merchant soldier n= 484 wins 67%  60.1 pts (mil +14.2, sci  1.2) | Scientist 0%, Guild builder 0%, Civic soldier 0%, Merchant soldier 100%
+  the field: heuristic 42.1 pts, sci 22%; greedy 33.0 pts, sci 1%; tuned 47.6 pts, sci 75%; champion 58.0 pts, sci 30%; y5 59.2 pts, sci 38%
+== 5p mixed tables [5] (field: tuned, heuristic, greedy, champion, y5), y5 seat
+  all              n=3000 wins 48%  60.7 pts (mil +9.6, sci  9.9) | Scientist 26%, Guild builder 36%, Civic soldier 17%, Merchant soldier 20%
+  heuristic + strong         n=1200 wins 45%  60.2 pts (mil +8.4, sci 12.0) | Scientist 30%, Guild builder 34%, Civic soldier 16%, Merchant soldier 19%
+  greedy + tuned             n= 600 wins 47%  61.5 pts (mil +11.6, sci  9.3) | Scientist 27%, Guild builder 30%, Civic soldier 24%, Merchant soldier 18%
+  greedy + strong            n= 600 wins 61%  62.4 pts (mil +10.6, sci  6.9) | Scientist 17%, Guild builder 45%, Civic soldier 18%, Merchant soldier 20%
+  strong + tuned             n= 600 wins 40%  59.0 pts (mil +8.8, sci  9.5) | Scientist 26%, Guild builder 38%, Civic soldier 12%, Merchant soldier 25%
+  y5 as Scientist        n= 785 wins 52%  62.9 pts (mil +4.0, sci 35.0) | Scientist 100%, Guild builder 0%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Guild builder    n=1095 wins 55%  61.7 pts (mil +10.8, sci  0.8) | Scientist 0%, Guild builder 100%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Civic soldier    n= 516 wins 39%  58.5 pts (mil +11.8, sci  1.3) | Scientist 0%, Guild builder 0%, Civic soldier 100%, Merchant soldier 0%
+  y5 as Merchant soldier n= 604 wins 37%  57.8 pts (mil +12.8, sci  1.2) | Scientist 0%, Guild builder 0%, Civic soldier 0%, Merchant soldier 100%
+  the field: heuristic 39.7 pts, sci 13%; greedy 30.5 pts, sci 1%; champion 58.4 pts, sci 18%; y5 57.7 pts, sci 31%; tuned 47.3 pts, sci 64%
+== 7p mixed tables [7] (field: tuned, heuristic, greedy, champion, y5), y5 seat
+  all              n=3000 wins 35%  61.1 pts (mil +9.6, sci 10.3) | Scientist 27%, Guild builder 32%, Civic soldier 20%, Merchant soldier 21%
+  heuristic + strong         n= 857 wins 33%  61.0 pts (mil +9.0, sci 10.3) | Scientist 26%, Guild builder 36%, Civic soldier 18%, Merchant soldier 20%
+  greedy + tuned             n= 429 wins 39%  61.9 pts (mil +12.1, sci  9.1) | Scientist 26%, Guild builder 26%, Civic soldier 24%, Merchant soldier 24%
+  strong + tuned             n= 429 wins 26%  59.3 pts (mil +7.4, sci 12.9) | Scientist 33%, Guild builder 30%, Civic soldier 17%, Merchant soldier 20%
+  greedy + strong            n= 428 wins 50%  62.6 pts (mil +11.0, sci  8.3) | Scientist 22%, Guild builder 36%, Civic soldier 20%, Merchant soldier 22%
+  strong + strong            n= 342 wins 14%  56.7 pts (mil +3.4, sci 15.1) | Scientist 41%, Guild builder 25%, Civic soldier 17%, Merchant soldier 18%
+  heuristic + heuristic      n= 172 wins 53%  65.7 pts (mil +13.5, sci  7.7) | Scientist 22%, Guild builder 37%, Civic soldier 18%, Merchant soldier 23%
+  greedy + greedy            n= 172 wins 63%  66.5 pts (mil +16.9, sci  7.6) | Scientist 21%, Guild builder 24%, Civic soldier 27%, Merchant soldier 28%
+  tuned + tuned              n= 171 wins 21%  58.3 pts (mil +9.2, sci  7.3) | Scientist 19%, Guild builder 40%, Civic soldier 23%, Merchant soldier 18%
+  y5 as Scientist        n= 821 wins 36%  62.0 pts (mil +3.2, sci 34.8) | Scientist 100%, Guild builder 0%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Guild builder    n= 960 wins 40%  62.4 pts (mil +11.0, sci  1.1) | Scientist 0%, Guild builder 100%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Civic soldier    n= 589 wins 37%  60.6 pts (mil +12.3, sci  0.8) | Scientist 0%, Guild builder 0%, Civic soldier 100%, Merchant soldier 0%
+  y5 as Merchant soldier n= 630 wins 26%  58.2 pts (mil +13.2, sci  1.1) | Scientist 0%, Guild builder 0%, Civic soldier 0%, Merchant soldier 100%
+  the field: heuristic 38.7 pts, sci 13%; greedy 31.0 pts, sci 1%; champion 59.8 pts, sci 19%; y5 58.4 pts, sci 31%; tuned 47.7 pts, sci 62%
+== 5p mixed tables [r5] (field: tuned, heuristic, greedy, champion, y5), y5 seat
+  all              n=3000 wins 44%  60.2 pts (mil +9.3, sci  9.9) | Scientist 27%, Guild builder 33%, Civic soldier 17%, Merchant soldier 23%
+  strong + strong            n= 511 wins 22%  56.2 pts (mil +5.3, sci 12.9) | Scientist 35%, Guild builder 34%, Civic soldier 14%, Merchant soldier 18%
+  strong + tuned             n= 504 wins 30%  57.1 pts (mil +7.1, sci  8.5) | Scientist 25%, Guild builder 35%, Civic soldier 18%, Merchant soldier 22%
+  heuristic + strong         n= 470 wins 43%  60.1 pts (mil +8.3, sci 12.0) | Scientist 31%, Guild builder 31%, Civic soldier 15%, Merchant soldier 22%
+  greedy + strong            n= 455 wins 43%  60.3 pts (mil +10.4, sci 12.1) | Scientist 31%, Guild builder 27%, Civic soldier 21%, Merchant soldier 21%
+  greedy + tuned             n= 256 wins 64%  62.9 pts (mil +12.2, sci  5.8) | Scientist 18%, Guild builder 34%, Civic soldier 23%, Merchant soldier 25%
+  greedy + heuristic         n= 226 wins 68%  65.4 pts (mil +14.5, sci  7.2) | Scientist 19%, Guild builder 32%, Civic soldier 18%, Merchant soldier 31%
+  heuristic + tuned          n= 220 wins 60%  62.4 pts (mil +9.5, sci  7.7) | Scientist 22%, Guild builder 40%, Civic soldier 15%, Merchant soldier 22%
+  greedy + greedy            n= 128 wins 66%  66.5 pts (mil +17.0, sci  8.1) | Scientist 24%, Guild builder 28%, Civic soldier 19%, Merchant soldier 29%
+  heuristic + heuristic      n= 118 wins 66%  64.3 pts (mil +12.1, sci  9.4) | Scientist 24%, Guild builder 42%, Civic soldier 8%, Merchant soldier 26%
+  tuned + tuned              n= 112 wins 54%  59.4 pts (mil +9.1, sci  5.0) | Scientist 14%, Guild builder 45%, Civic soldier 20%, Merchant soldier 21%
+  y5 as Scientist        n= 806 wins 41%  61.2 pts (mil +3.5, sci 34.0) | Scientist 100%, Guild builder 0%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Guild builder    n=1004 wins 51%  61.4 pts (mil +10.3, sci  1.0) | Scientist 0%, Guild builder 100%, Civic soldier 0%, Merchant soldier 0%
+  y5 as Civic soldier    n= 514 wins 42%  58.7 pts (mil +11.8, sci  0.9) | Scientist 0%, Guild builder 0%, Civic soldier 100%, Merchant soldier 0%
+  y5 as Merchant soldier n= 676 wins 39%  58.3 pts (mil +13.0, sci  1.0) | Scientist 0%, Guild builder 0%, Civic soldier 0%, Merchant soldier 100%
+  the field: champion 57.6 pts, sci 20%; tuned 46.4 pts, sci 61%; greedy 30.5 pts, sci 1%; heuristic 39.4 pts, sci 14%; y5 59.1 pts, sci 29%
+saved 236 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/mixed.json

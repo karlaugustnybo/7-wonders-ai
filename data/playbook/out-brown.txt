@@ -1,0 +1,22 @@
+3p: 4028 decisions, y5 takes the brown 51%, the rule bot 47%
+4p: 5304 decisions, y5 takes the brown 56%, the rule bot 50%
+5p: 6822 decisions, y5 takes the brown 52%, the rule bot 49%
+6p: 6895 decisions, y5 takes the brown 54%, the rule bot 53%
+7p: 6938 decisions, y5 takes the brown 53%, the rule bot 56%
+
+split                                    decisions  y5 brown  bot brown
+ offer.double                                30529      83%      100%
+ offer.first single                          29090      28%      100%
+ owned.no brown yet                           9669      89%      100%
+ owned.no brown yet.double on offer           5987     100%      100%
+ owned.no brown yet.single only               3682      72%      100%
+ owned.one brown                             13279      46%       37%
+ owned.one brown.double on offer              3056      95%      100%
+ owned.one brown.single only                 10223      31%       18%
+ owned.two+ browns                            7039      19%       12%
+ owned.two+ browns.double on offer             473      82%      100%
+ owned.two+ browns.single only                6566      14%        6%
+ red.bought                                  10178      93%       92%
+ red.free                                    19809      33%       31%
+ rest                                        13820      12%        0%
+saved 45 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/brown.json

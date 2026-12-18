@@ -1,0 +1,19 @@
+== 3p   (points per seat: military, treasury, wonder, civilian, science, commercial, total; then the field's own mean total and its military)
+  self      y5:   5.6   3.5   8.0  15.5  13.5  10.2 =  56.3 | field  56.3, military  +5.6 | y5 margin over best other  -3.6
+  champion  y5:   5.5   3.5   7.8  14.6  15.5   9.9 =  56.8 | field  55.3, military  +5.6 | y5 margin over best other  -2.3
+  tuned     y5:  13.1   6.1  10.0  16.7   3.0  15.7 =  64.7 | field  44.7, military  +1.6 | y5 margin over best other +15.2
+  heuristic y5:  15.5   8.8   9.2  12.8   9.1  14.2 =  69.7 | field  44.8, military  +0.6 | y5 margin over best other +20.3
+  greedy    y5:  17.7  10.5   5.8  11.3   7.1   9.2 =  61.6 | field  28.6, military  -2.5 | y5 margin over best other +29.9
+== 5p   (points per seat: military, treasury, wonder, civilian, science, commercial, total; then the field's own mean total and its military)
+  self      y5:   5.6   4.9   8.3  13.7  11.1  11.8 =  55.4 | field  55.4, military  +5.6 | y5 margin over best other  -8.8
+  champion  y5:   5.1   4.6   8.1  13.6  13.2  11.3 =  55.8 | field  54.0, military  +5.7 | y5 margin over best other  -7.1
+  tuned     y5:   9.3   9.8  10.0  11.8   2.4  17.9 =  61.2 | field  45.4, military  +4.2 | y5 margin over best other  +7.3
+  heuristic y5:  12.8  12.8   9.0   9.6   6.7  15.0 =  66.0 | field  41.7, military  +3.2 | y5 margin over best other +15.2
+  greedy    y5:  17.6  14.4   6.9  10.8   4.3  12.4 =  66.5 | field  26.3, military  -1.2 | y5 margin over best other +34.3
+== 7p   (points per seat: military, treasury, wonder, civilian, science, commercial, total; then the field's own mean total and its military)
+  self      y5:   5.7   5.0   7.8  15.2  11.4  11.0 =  56.1 | field  56.1, military  +5.7 | y5 margin over best other -10.4
+  champion  y5:   5.7   5.0   7.5  15.4  12.2  10.8 =  56.5 | field  55.1, military  +5.6 | y5 margin over best other  -9.4
+  tuned     y5:   9.1   9.4   9.4  13.4   2.4  18.1 =  61.8 | field  46.5, military  +4.5 | y5 margin over best other  +4.6
+  heuristic y5:  12.4  11.6   8.6  11.2   7.5  14.9 =  66.3 | field  43.0, military  +3.6 | y5 margin over best other +11.2
+  greedy    y5:  17.2  13.0   6.1  11.9   6.1  10.7 =  64.9 | field  26.0, military  -0.7 | y5 margin over best other +31.6
+saved 50 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/fields.json

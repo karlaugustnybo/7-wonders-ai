@@ -1,0 +1,9 @@
+3p: 1157 discard-pile builds, options median 6; colours blue 51%, green 24%, brown 10%, red 10%, purple 3%, yellow 2%, grey 0%
+   top cards: Baths 10%, Statue 10%, Theater 10%, Aqueduct 9%, Scriptorium 8%, Temple 7%, Workshop 6%, Courthouse 5%
+   green share by final style: Scientist 38% (n=711), Guild builder 2% (n=172), Civic soldier 1% (n=219), Merchant soldier 2% (n=55)
+5p: 976 discard-pile builds, options median 8; colours green 43%, blue 22%, brown 15%, red 13%, yellow 6%, purple 2%, grey 0%
+   top cards: Scriptorium 16%, Workshop 9%, Stone Pit 6%, Laboratory 5%, Courthouse 5%, Quarry 5%, Walls 4%, Apothecary 4%
+   green share by final style: Scientist 54% (n=709), Guild builder 14% (n=109), Civic soldier 11% (n=110), Merchant soldier 4% (n=48)
+7p: 908 discard-pile builds, options median 10; colours green 54%, blue 19%, red 12%, brown 9%, purple 4%, yellow 3%, grey 0%
+   top cards: Workshop 15%, Scriptorium 12%, Laboratory 7%, Training Ground 4%, Apothecary 4%, Stone Pit 4%, Library 4%, School 4%
+   green share by final style: Scientist 68% (n=694), Guild builder 7% (n=82), Civic soldier 4% (n=103), Merchant soldier 7% (n=29)

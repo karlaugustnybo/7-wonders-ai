@@ -1,0 +1,28 @@
+######## 3p on-track checkpoints (winners / rest)
+  Scientist        after Age I : cards 5.8/5.7, brown+grey 2.2/2.2, green 2.3/1.9, red 0.2/0.3, blue 0.5/0.6, yellow 0.6/0.7, stages 0.0/0.0, shields 0.2/0.3, coins 2.7/2.9
+  Scientist        after Age II: cards 10.2/10.0, brown+grey 2.8/2.9, green 4.9/4.0, red 0.4/0.7, blue 1.1/1.3, yellow 1.0/1.2, stages 1.4/1.4, shields 0.6/1.0, coins 5.3/5.3
+  Guild builder    after Age I : cards 5.7/5.6, brown+grey 2.8/2.8, green 0.0/0.1, red 1.5/1.3, blue 0.6/0.7, yellow 0.7/0.7, stages 0.3/0.2, shields 1.5/1.3, coins 2.7/2.9
+  Guild builder    after Age II: cards 9.4/9.4, brown+grey 3.5/3.8, green 0.1/0.2, red 2.5/2.2, blue 1.5/1.5, yellow 1.8/1.7, stages 2.5/2.4, shields 3.9/3.4, coins 6.4/6.1
+  Civic soldier    after Age I : cards 5.7/5.7, brown+grey 2.8/2.6, green 0.0/0.1, red 1.4/1.3, blue 1.0/1.1, yellow 0.6/0.6, stages 0.2/0.2, shields 1.4/1.3, coins 2.7/2.9
+  Civic soldier    after Age II: cards 9.8/9.8, brown+grey 3.6/3.8, green 0.1/0.2, red 2.5/2.3, blue 2.1/2.1, yellow 1.5/1.5, stages 2.1/2.0, shields 3.9/3.5, coins 6.1/5.7
+  Merchant soldier after Age I : cards 5.8/5.7, brown+grey 2.5/2.4, green 0.1/0.1, red 1.5/1.4, blue 0.6/0.6, yellow 1.1/1.2, stages 0.1/0.1, shields 1.5/1.4, coins 2.7/2.9
+  Merchant soldier after Age II: cards 9.5/9.5, brown+grey 3.1/3.1, green 0.1/0.2, red 2.5/2.5, blue 1.1/1.1, yellow 2.6/2.6, stages 2.4/2.3, shields 4.0/3.9, coins 6.5/6.1
+######## 5p on-track checkpoints (winners / rest)
+  Scientist        after Age I : cards 5.8/5.7, brown+grey 2.1/2.2, green 2.2/1.7, red 0.2/0.3, blue 0.6/0.7, yellow 0.6/0.8, stages 0.0/0.1, shields 0.2/0.3, coins 4.4/4.7
+  Scientist        after Age II: cards 10.5/10.1, brown+grey 3.0/3.2, green 4.9/3.9, red 0.6/0.5, blue 1.0/1.2, yellow 1.0/1.3, stages 1.4/1.7, shields 0.9/0.8, coins 7.5/7.2
+  Guild builder    after Age I : cards 5.6/5.6, brown+grey 3.0/2.8, green 0.0/0.1, red 1.2/1.1, blue 0.9/0.9, yellow 0.5/0.7, stages 0.3/0.3, shields 1.2/1.1, coins 4.0/4.4
+  Guild builder    after Age II: cards 9.5/9.4, brown+grey 4.2/4.1, green 0.1/0.2, red 2.0/1.9, blue 1.8/1.6, yellow 1.4/1.6, stages 2.4/2.4, shields 3.1/2.9, coins 8.9/7.8
+  Civic soldier    after Age I : cards 5.8/5.7, brown+grey 2.8/2.7, green 0.1/0.1, red 1.1/1.1, blue 1.4/1.3, yellow 0.3/0.5, stages 0.2/0.2, shields 1.1/1.1, coins 3.8/4.1
+  Civic soldier    after Age II: cards 9.9/9.8, brown+grey 4.1/4.0, green 0.1/0.2, red 2.0/2.1, blue 2.5/2.2, yellow 1.2/1.3, stages 2.0/1.9, shields 3.1/3.3, coins 8.6/6.9
+  Merchant soldier after Age I : cards 5.8/5.7, brown+grey 2.5/2.4, green 0.1/0.1, red 1.5/1.4, blue 0.7/0.6, yellow 1.0/1.1, stages 0.2/0.2, shields 1.5/1.4, coins 4.8/5.2
+  Merchant soldier after Age II: cards 9.6/9.5, brown+grey 3.0/3.2, green 0.2/0.2, red 2.6/2.7, blue 1.3/1.1, yellow 2.5/2.3, stages 2.4/2.3, shields 3.9/4.2, coins 9.0/7.2
+######## 7p on-track checkpoints (winners / rest)
+  Scientist        after Age I : cards 5.8/5.7, brown+grey 2.2/2.2, green 2.1/1.7, red 0.2/0.2, blue 0.5/0.7, yellow 0.7/0.9, stages 0.1/0.1, shields 0.2/0.2, coins 4.9/4.9
+  Scientist        after Age II: cards 10.5/10.1, brown+grey 2.7/2.9, green 5.0/4.0, red 0.6/0.5, blue 1.0/1.2, yellow 1.2/1.5, stages 1.4/1.6, shields 1.0/0.8, coins 7.6/7.7
+  Guild builder    after Age I : cards 5.5/5.6, brown+grey 2.9/2.7, green 0.0/0.1, red 1.0/0.9, blue 1.0/1.1, yellow 0.5/0.8, stages 0.4/0.3, shields 1.0/0.9, coins 4.1/4.5
+  Guild builder    after Age II: cards 9.6/9.6, brown+grey 3.9/3.6, green 0.1/0.3, red 2.0/1.9, blue 2.2/2.0, yellow 1.4/1.9, stages 2.3/2.2, shields 3.2/3.0, coins 9.7/8.5
+  Civic soldier    after Age I : cards 5.6/5.7, brown+grey 2.7/2.5, green 0.0/0.1, red 1.1/1.0, blue 1.4/1.5, yellow 0.5/0.6, stages 0.3/0.2, shields 1.1/1.0, coins 4.1/4.2
+  Civic soldier    after Age II: cards 10.0/10.1, brown+grey 3.6/3.6, green 0.1/0.2, red 2.1/2.0, blue 2.8/2.7, yellow 1.4/1.5, stages 1.9/1.7, shields 3.3/3.3, coins 9.5/7.8
+  Merchant soldier after Age I : cards 5.6/5.6, brown+grey 2.3/2.1, green 0.1/0.1, red 1.3/1.3, blue 0.8/0.8, yellow 1.1/1.3, stages 0.3/0.3, shields 1.3/1.3, coins 5.1/5.1
+  Merchant soldier after Age II: cards 9.7/9.8, brown+grey 2.8/2.7, green 0.1/0.1, red 2.7/2.8, blue 1.5/1.4, yellow 2.6/2.8, stages 2.2/2.0, shields 4.3/4.7, coins 10.2/8.1
+saved 144 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/track.json

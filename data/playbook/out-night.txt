@@ -1,0 +1,61 @@
+######## 3p (style: share (wins, points))
+  day: 1500 deals, mean 56.3 pts | Scientist 36% (39%, 57.0); Guild builder 27% (37%, 57.4); Civic soldier 26% (26%, 55.1); Merchant soldier 11% (24%, 54.1)
+    boards wins/pts/science share: Alexandria 33%/56.9/sci 41%, Babylon 30%/55.7/sci 70%, Ephesos 37%/57.4/sci 58%, Gizah 32%/56.4/sci 8%, Halikarnassos 38%/57.4/sci 65%, Olympia 31%/55.3/sci 5%, Rhodos 32%/55.0/sci 5%
+  night: 1500 deals, mean 57.0 pts | Scientist 37% (44%, 58.6); Guild builder 27% (33%, 57.5); Civic soldier 26% (22%, 55.3); Merchant soldier 10% (23%, 54.5)
+    boards wins/pts/science share: Alexandria 21%/53.9/sci 43%, Babylon 33%/56.9/sci 70%, Ephesos 45%/59.6/sci 59%, Gizah 34%/57.6/sci 8%, Halikarnassos 44%/59.2/sci 66%, Olympia 23%/54.7/sci 5%, Rhodos 34%/57.2/sci 6%
+  y5 vs self: 4500 seats, wins 33%, 56.3 pts | Scientist 36% (39%, 57.0); Guild builder 27% (37%, 57.4); Civic soldier 26% (26%, 55.1); Merchant soldier 11% (24%, 54.1)
+    guilds built: Magistrates 13%, Philosophers 14%, Decorators 13% | opponents: scientists 36%, greens 2.7
+  y5 vs tuned: 2000 seats, wins 96%, 64.7 pts | Scientist 7% (94%, 63.9); Guild builder 53% (97%, 65.8); Civic soldier 26% (96%, 63.6); Merchant soldier 14% (95%, 62.8)
+    guilds built: Magistrates 34%, Philosophers 33%, Decorators 25% | opponents: scientists 63%, greens 4.4
+  y5 vs heuristic: 2000 seats, wins 98%, 69.7 pts | Scientist 23% (99%, 72.3); Guild builder 45% (99%, 70.3); Civic soldier 16% (97%, 67.9); Merchant soldier 16% (98%, 66.1)
+    guilds built: Magistrates 39%, Philosophers 20%, Decorators 24% | opponents: scientists 40%, greens 2.9
+  y5 vs greedy: 2000 seats, wins 100%, 61.6 pts | Scientist 20% (100%, 63.2); Guild builder 19% (100%, 65.7); Civic soldier 25% (100%, 61.0); Merchant soldier 36% (100%, 59.0)
+    guilds built: Magistrates 25%, Philosophers 0%, Decorators 9% | opponents: scientists 0%, greens 0.1
+  y5 vs champion: 2000 seats, wins 40%, 56.8 pts | Scientist 42% (45%, 58.0); Guild builder 24% (40%, 57.1); Civic soldier 22% (34%, 55.5); Merchant soldier 12% (28%, 54.4)
+    guilds built: Magistrates 13%, Philosophers 12%, Decorators 12% | opponents: scientists 31%, greens 2.4
+######## 4p (style: share (wins, points))
+  day: 1500 deals, mean 55.3 pts | Scientist 34% (35%, 56.9); Guild builder 27% (25%, 56.0); Civic soldier 28% (17%, 53.8); Merchant soldier 11% (13%, 52.3)
+    boards wins/pts/science share: Alexandria 25%/54.9/sci 34%, Babylon 27%/55.2/sci 58%, Ephesos 30%/56.6/sci 63%, Gizah 23%/55.7/sci 5%, Halikarnassos 34%/56.7/sci 69%, Olympia 19%/53.9/sci 3%, Rhodos 18%/53.9/sci 6%
+  night: 1500 deals, mean 55.8 pts | Scientist 35% (38%, 58.0); Guild builder 28% (22%, 55.9); Civic soldier 26% (16%, 54.0); Merchant soldier 11% (13%, 52.4)
+    boards wins/pts/science share: Alexandria 16%/52.0/sci 35%, Babylon 29%/56.1/sci 63%, Ephesos 32%/57.8/sci 63%, Gizah 24%/56.8/sci 6%, Halikarnassos 40%/59.0/sci 71%, Olympia 11%/52.1/sci 3%, Rhodos 22%/56.4/sci 6%
+  y5 vs self: 6000 seats, wins 25%, 55.3 pts | Scientist 34% (35%, 56.9); Guild builder 27% (25%, 56.0); Civic soldier 28% (17%, 53.8); Merchant soldier 11% (13%, 52.3)
+    guilds built: Magistrates 12%, Philosophers 14%, Decorators 11% | opponents: scientists 34%, greens 2.5
+######## 5p (style: share (wins, points))
+  day: 1500 deals, mean 55.4 pts | Scientist 32% (26%, 56.9); Guild builder 28% (22%, 56.2); Civic soldier 26% (15%, 53.8); Merchant soldier 15% (12%, 53.3)
+    boards wins/pts/science share: Alexandria 17%/54.3/sci 27%, Babylon 20%/55.0/sci 51%, Ephesos 22%/56.4/sci 60%, Gizah 19%/55.5/sci 2%, Halikarnassos 25%/57.1/sci 75%, Olympia 19%/54.6/sci 2%, Rhodos 18%/54.9/sci 5%
+  night: 1500 deals, mean 55.7 pts | Scientist 33% (30%, 57.9); Guild builder 27% (19%, 56.0); Civic soldier 25% (13%, 53.8); Merchant soldier 15% (10%, 53.2)
+    boards wins/pts/science share: Alexandria 8%/50.7/sci 29%, Babylon 21%/55.2/sci 55%, Ephesos 24%/57.4/sci 62%, Gizah 19%/56.7/sci 3%, Halikarnassos 36%/59.8/sci 76%, Olympia 11%/52.9/sci 2%, Rhodos 21%/57.1/sci 6%
+  y5 vs self: 7500 seats, wins 20%, 55.4 pts | Scientist 32% (26%, 56.9); Guild builder 28% (22%, 56.2); Civic soldier 26% (15%, 53.8); Merchant soldier 15% (12%, 53.3)
+    guilds built: Magistrates 12%, Philosophers 13%, Decorators 11% | opponents: scientists 32%, greens 2.3
+  y5 vs tuned: 2000 seats, wins 82%, 61.2 pts | Scientist 6% (75%, 60.6); Guild builder 54% (84%, 61.8); Civic soldier 16% (81%, 61.2); Merchant soldier 24% (81%, 59.9)
+    guilds built: Magistrates 32%, Philosophers 24%, Decorators 31% | opponents: scientists 48%, greens 3.5
+  y5 vs heuristic: 2000 seats, wins 94%, 66.0 pts | Scientist 17% (94%, 68.0); Guild builder 44% (95%, 67.0); Civic soldier 13% (94%, 65.8); Merchant soldier 26% (91%, 63.1)
+    guilds built: Magistrates 36%, Philosophers 11%, Decorators 26% | opponents: scientists 27%, greens 2.0
+  y5 vs greedy: 2000 seats, wins 100%, 66.5 pts | Scientist 11% (100%, 64.4); Guild builder 26% (100%, 71.7); Civic soldier 24% (100%, 65.3); Merchant soldier 39% (100%, 64.3)
+    guilds built: Magistrates 34%, Philosophers 1%, Decorators 16% | opponents: scientists 0%, greens 0.0
+  y5 vs champion: 2000 seats, wins 25%, 55.8 pts | Scientist 37% (35%, 58.0); Guild builder 26% (26%, 57.0); Civic soldier 23% (16%, 53.1); Merchant soldier 15% (14%, 52.2)
+    guilds built: Magistrates 11%, Philosophers 12%, Decorators 11% | opponents: scientists 28%, greens 2.1
+######## 6p (style: share (wins, points))
+  day: 1500 deals, mean 56.3 pts | Scientist 31% (18%, 56.8); Guild builder 27% (20%, 57.4); Civic soldier 26% (15%, 55.6); Merchant soldier 16% (11%, 54.6)
+    boards wins/pts/science share: Alexandria 12%/54.9/sci 25%, Babylon 17%/56.3/sci 49%, Ephesos 18%/56.5/sci 58%, Gizah 20%/57.2/sci 2%, Halikarnassos 19%/57.3/sci 77%, Olympia 14%/55.6/sci 2%, Rhodos 16%/56.3/sci 5%
+  night: 1500 deals, mean 56.5 pts | Scientist 32% (21%, 57.8); Guild builder 28% (18%, 57.2); Civic soldier 25% (13%, 55.1); Merchant soldier 15% (11%, 54.8)
+    boards wins/pts/science share: Alexandria 6%/50.9/sci 26%, Babylon 14%/55.9/sci 52%, Ephesos 17%/57.6/sci 60%, Gizah 21%/58.7/sci 3%, Halikarnassos 29%/59.7/sci 78%, Olympia 10%/54.3/sci 2%, Rhodos 20%/58.2/sci 5%
+  y5 vs self: 9000 seats, wins 17%, 56.3 pts | Scientist 31% (18%, 56.8); Guild builder 27% (20%, 57.4); Civic soldier 26% (15%, 55.6); Merchant soldier 16% (11%, 54.6)
+    guilds built: Magistrates 12%, Philosophers 12%, Decorators 10% | opponents: scientists 31%, greens 2.3
+######## 7p (style: share (wins, points))
+  day: 1500 deals, mean 56.1 pts | Scientist 32% (16%, 56.8); Guild builder 23% (18%, 57.3); Civic soldier 29% (13%, 55.4); Merchant soldier 16% (9%, 54.1)
+    boards wins/pts/science share: Alexandria 14%/55.7/sci 27%, Babylon 13%/55.9/sci 48%, Ephesos 14%/56.4/sci 63%, Gizah 16%/56.5/sci 3%, Halikarnassos 19%/57.6/sci 78%, Olympia 12%/55.1/sci 3%, Rhodos 11%/55.4/sci 5%
+  night: 1500 deals, mean 56.3 pts | Scientist 34% (20%, 58.0); Guild builder 23% (16%, 57.0); Civic soldier 28% (10%, 55.0); Merchant soldier 15% (7%, 54.1)
+    boards wins/pts/science share: Alexandria 6%/51.4/sci 28%, Babylon 12%/55.7/sci 52%, Ephesos 14%/57.6/sci 62%, Gizah 15%/57.4/sci 4%, Halikarnassos 31%/60.9/sci 80%, Olympia 8%/54.4/sci 3%, Rhodos 14%/56.9/sci 5%
+  y5 vs self: 10500 seats, wins 14%, 56.1 pts | Scientist 32% (16%, 56.8); Guild builder 23% (18%, 57.3); Civic soldier 29% (13%, 55.4); Merchant soldier 16% (9%, 54.1)
+    guilds built: Magistrates 12%, Philosophers 11%, Decorators 10% | opponents: scientists 32%, greens 2.4
+  y5 vs tuned: 2000 seats, wins 72%, 61.8 pts | Scientist 6% (66%, 60.6); Guild builder 57% (75%, 62.6); Civic soldier 18% (74%, 61.6); Merchant soldier 18% (64%, 59.9)
+    guilds built: Magistrates 34%, Philosophers 22%, Decorators 29% | opponents: scientists 44%, greens 3.3
+  y5 vs heuristic: 2000 seats, wins 88%, 66.3 pts | Scientist 19% (90%, 67.9); Guild builder 44% (91%, 67.7); Civic soldier 15% (86%, 64.8); Merchant soldier 22% (80%, 62.9)
+    guilds built: Magistrates 36%, Philosophers 11%, Decorators 24% | opponents: scientists 30%, greens 2.1
+  y5 vs greedy: 2000 seats, wins 100%, 64.9 pts | Scientist 17% (100%, 64.2); Guild builder 20% (100%, 70.1); Civic soldier 26% (100%, 65.3); Merchant soldier 36% (100%, 62.0)
+    guilds built: Magistrates 30%, Philosophers 1%, Decorators 12% | opponents: scientists 0%, greens 0.0
+  y5 vs champion: 2000 seats, wins 18%, 56.5 pts | Scientist 34% (22%, 57.6); Guild builder 24% (19%, 57.6); Civic soldier 28% (14%, 55.5); Merchant soldier 14% (10%, 54.2)
+    guilds built: Magistrates 12%, Philosophers 11%, Decorators 9% | opponents: scientists 30%, greens 2.2
+saved 68 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/night.json
+saved 95 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/vs.json

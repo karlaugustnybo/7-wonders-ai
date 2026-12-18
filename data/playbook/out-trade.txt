@@ -1,0 +1,41 @@
+== 3p
+  Scientist        paid 10.3  received 10.0  net  -0.3
+  Guild builder    paid  9.9  received  9.0  net  -0.8
+  Civic soldier    paid  9.2  received  9.5  net  +0.3
+  Merchant soldier paid  9.0  received 11.2  net  +2.3
+  by net: ≤ −6: 20%, rel 1.17, 57.5 pts; −5…−1: 28%, rel 1.10, 56.8 pts; 0: 7%, rel 1.12, 56.8 pts; +1…+5: 26%, rel 0.96, 55.8 pts; ≥ +6: 19%, rel 0.69, 54.7 pts
+  by browns+greys at the end: 4-5: 36%, wins 31%; 2-3: 52%, wins 36%; 0-1: 6%, wins 38%; 6+: 6%, wins 24%
+  corr(net, points) -0.14
+== 4p
+  Scientist        paid 11.8  received  8.4  net  -3.5
+  Guild builder    paid 10.2  received 10.7  net  +0.5
+  Civic soldier    paid  9.2  received 11.7  net  +2.6
+  Merchant soldier paid  9.6  received 12.8  net  +3.2
+  by net: ≤ −6: 29%, rel 1.47, 58.1 pts; −5…−1: 20%, rel 1.20, 56.4 pts; 0: 5%, rel 1.18, 55.8 pts; +1…+5: 18%, rel 0.85, 54.1 pts; ≥ +6: 27%, rel 0.41, 52.2 pts
+  by browns+greys at the end: 2-3: 41%, wins 27%; 4-5: 45%, wins 24%; 6+: 10%, wins 20%; 0-1: 4%, wins 32%
+  corr(net, points) -0.29
+== 5p
+  Scientist        paid 12.4  received  8.9  net  -3.5
+  Guild builder    paid 10.5  received 10.8  net  +0.3
+  Civic soldier    paid  9.4  received 11.7  net  +2.3
+  Merchant soldier paid 10.0  received 12.9  net  +2.9
+  by net: ≤ −6: 27%, rel 1.41, 58.0 pts; −5…−1: 21%, rel 1.17, 56.2 pts; 0: 7%, rel 1.28, 56.5 pts; +1…+5: 19%, rel 0.84, 54.5 pts; ≥ +6: 26%, rel 0.49, 52.5 pts
+  by browns+greys at the end: 2-3: 44%, wins 21%; 6+: 8%, wins 20%; 4-5: 44%, wins 19%; 0-1: 4%, wins 19%
+  corr(net, points) -0.27
+== 6p
+  Scientist        paid 12.2  received  8.7  net  -3.5
+  Guild builder    paid 10.2  received 10.5  net  +0.3
+  Civic soldier    paid  9.3  received 11.5  net  +2.2
+  Merchant soldier paid  9.3  received 11.9  net  +2.7
+  by net: ≤ −6: 27%, rel 1.37, 58.4 pts; −5…−1: 20%, rel 1.30, 57.4 pts; 0: 7%, rel 1.04, 57.0 pts; +1…+5: 19%, rel 0.83, 55.7 pts; ≥ +6: 26%, rel 0.51, 53.6 pts
+  by browns+greys at the end: 2-3: 47%, wins 18%; 6+: 6%, wins 12%; 4-5: 43%, wins 16%; 0-1: 3%, wins 21%
+  corr(net, points) -0.24
+== 7p
+  Scientist        paid 13.4  received 10.4  net  -2.9
+  Guild builder    paid 11.5  received 11.5  net  +0.0
+  Civic soldier    paid 10.8  received 12.5  net  +1.7
+  Merchant soldier paid 11.0  received 13.7  net  +2.7
+  by net: ≤ −6: 28%, rel 1.42, 58.2 pts; −5…−1: 20%, rel 1.14, 56.9 pts; 0: 7%, rel 1.23, 57.0 pts; +1…+5: 19%, rel 0.80, 55.2 pts; ≥ +6: 26%, rel 0.55, 53.8 pts
+  by browns+greys at the end: 4-5: 36%, wins 15%; 2-3: 53%, wins 14%; 0-1: 7%, wins 11%; 6+: 5%, wins 12%
+  corr(net, points) -0.23
+saved 36 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/trade.json

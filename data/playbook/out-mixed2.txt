@@ -1,0 +1,253 @@
+######## ../data/playbook/mix2-3.pkl: 3p, 4000 tables
+== the field: each agent's result and what it builds (green/red/blue/yellow/purple per seat; style shares S/G/C/M)
+  y5             n=278 wins 49% pts 59.3  cards 2.9 2.4 3.0 2.1 1.2  styles 39%/28%/24%/9%
+  champion       n=261 wins 45% pts 58.3  cards 2.4 2.4 3.1 2.3 1.3  styles 30%/33%/30%/7%
+  s1b-td         n=275 wins 25% pts 53.4  cards 1.3 2.8 3.1 2.4 1.3  styles 15%/35%/39%/12%
+  r1-a           n=277 wins 19% pts 52.1  cards 1.6 2.8 4.0 2.4 1.2  styles 21%/30%/42%/7%
+  ppo-v1         n=282 wins 14% pts 51.2  cards 2.9 2.4 4.5 1.1 1.0  styles 41%/22%/37%/0%
+  science        n=256 wins 6% pts 49.6  cards 7.6 0.7 1.8 1.5 0.5  styles 100%/0%/0%/0%
+  rollout        n=236 wins 14% pts 49.3  cards 3.5 1.9 2.3 1.7 1.0  styles 46%/21%/23%/10%
+  tuned          n=259 wins 8% pts 47.7  cards 4.6 2.0 4.2 1.3 0.6  styles 65%/5%/29%/1%
+  wonder         n=266 wins 6% pts 47.2  cards 3.0 2.3 2.3 2.8 0.9  styles 38%/20%/20%/22%
+  chainer        n=267 wins 5% pts 45.6  cards 3.2 2.1 2.4 3.2 0.7  styles 41%/10%/22%/26%
+  civic          n=253 wins 4% pts 45.5  cards 2.1 1.4 6.2 2.0 0.5  styles 18%/4%/76%/2%
+  denier         n=253 wins 4% pts 45.2  cards 3.5 2.4 2.6 2.8 0.5  styles 48%/7%/27%/18%
+  merchant       n=258 wins 6% pts 43.8  cards 2.8 1.4 1.7 6.8 0.9  styles 33%/17%/1%/49%
+  heuristic      n=284 wins 1% pts 43.1  cards 1.5 1.0 5.9 1.2 0.7  styles 19%/12%/69%/0%
+  guild          n=250 wins 3% pts 42.8  cards 1.1 0.9 1.1 1.1 3.4  styles 4%/93%/3%/0%
+  buyer          n=257 wins 2% pts 41.9  cards 3.2 1.9 3.2 4.1 0.6  styles 40%/9%/23%/28%
+  banker         n=267 wins 2% pts 41.7  cards 2.8 2.0 2.5 2.6 0.4  styles 31%/4%/37%/28%
+  military       n=251 wins 2% pts 40.8  cards 0.0 5.4 2.0 2.8 0.6  styles 0%/10%/39%/51%
+  civic-poor     n=290 wins 0% pts 37.9  cards 1.8 1.2 5.0 1.7 0.5  styles 12%/8%/77%/3%
+  wonder-poor    n=259 wins 0% pts 37.9  cards 2.5 1.8 2.0 2.3 0.9  styles 24%/15%/37%/24%
+  science-poor   n=299 wins 1% pts 37.5  cards 5.8 0.7 1.5 1.4 0.6  styles 92%/0%/6%/2%
+  denier-poor    n=276 wins 0% pts 37.2  cards 3.0 1.9 2.4 2.2 0.6  styles 35%/8%/36%/21%
+  chainer-poor   n=255 wins 1% pts 36.8  cards 2.7 1.6 2.2 2.6 0.7  styles 36%/8%/28%/27%
+  merchant-poor  n=256 wins 1% pts 35.4  cards 2.4 1.3 1.7 5.2 0.8  styles 20%/16%/4%/61%
+  buyer-poor     n=275 wins 0% pts 34.9  cards 2.7 1.7 2.5 2.7 0.6  styles 31%/8%/36%/25%
+  military-poor  n=261 wins 0% pts 34.6  cards 0.5 3.8 1.9 2.1 0.7  styles 0%/12%/52%/36%
+  guild-poor     n=288 wins 0% pts 34.4  cards 1.2 1.0 1.5 1.2 2.5  styles 5%/80%/11%/4%
+  banker-poor    n=271 wins 1% pts 34.1  cards 2.2 1.6 2.1 2.4 0.6  styles 23%/7%/42%/28%
+  greedy         n=265 wins 0% pts 33.7  cards 0.1 0.1 5.9 0.1 0.6  styles 0%/6%/94%/0%
+  random         n=275 wins 0% pts 21.9  cards 1.4 1.1 1.6 1.2 0.7  styles 5%/11%/63%/22%
+== y5: n=4000 wins 85% pts 61.8  styles Scientist 32%, Guild builder 29%, Civic soldier 30%, Merchant soldier 9%
+    y5 as Scientist        n=1264 wins 80% pts 63.1  military 4.5
+    y5 as Guild builder    n=1161 wins 90% pts 62.7  military 12.6
+    y5 as Civic soldier    n=1212 wins 88% pts 60.7  military 13.4
+    y5 as Merchant soldier n=363 wins 84% pts 58.4  military 14.0
+== y5 by one neighbour's agent (wins, points, science share, military points)
+  y5             n=274 wins 48% pts 59.4 science 35% military +7.9
+  champion       n=257 wins 50% pts 58.7 science 39% military +7.4
+  s1b-td         n=271 wins 68% pts 59.5 science 42% military +6.9
+  r1-a           n=272 wins 76% pts 59.5 science 36% military +7.4
+  rollout        n=231 wins 79% pts 59.5 science 26% military +9.6
+  ppo-v1         n=277 wins 79% pts 60.8 science 35% military +8.7
+  denier         n=252 wins 85% pts 59.9 science 40% military +9.2
+  merchant       n=254 wins 85% pts 60.4 science 30% military +12.1
+  tuned          n=254 wins 85% pts 61.7 science 22% military +11.2
+  science        n=253 wins 86% pts 65.1 science 11% military +13.9
+  wonder         n=263 wins 86% pts 61.0 science 38% military +9.8
+  chainer        n=258 wins 87% pts 60.2 science 31% military +10.3
+  civic          n=248 wins 88% pts 62.4 science 29% military +11.7
+  wonder-poor    n=256 wins 89% pts 62.7 science 35% military +10.2
+  random         n=270 wins 90% pts 64.7 science 26% military +12.4
+  banker-poor    n=262 wins 90% pts 61.7 science 34% military +10.6
+  civic-poor     n=285 wins 90% pts 64.2 science 30% military +12.8
+  buyer          n=255 wins 91% pts 60.7 science 25% military +11.3
+  military       n=248 wins 91% pts 61.1 science 46% military +2.5
+  chainer-poor   n=253 wins 91% pts 61.9 science 31% military +10.9
+  merchant-poor  n=254 wins 92% pts 62.4 science 26% military +12.1
+  buyer-poor     n=268 wins 92% pts 62.2 science 24% military +11.5
+  guild          n=246 wins 92% pts 63.3 science 48% military +11.2
+  science-poor   n=290 wins 92% pts 65.5 science 14% military +13.7
+  greedy         n=259 wins 93% pts 63.8 science 30% military +13.8
+  banker         n=264 wins 93% pts 60.0 science 33% military +10.3
+  guild-poor     n=281 wins 93% pts 64.0 science 37% military +12.6
+  denier-poor    n=270 wins 94% pts 62.3 science 31% military +11.0
+  heuristic      n=282 wins 94% pts 64.7 science 29% military +13.2
+  military-poor  n=256 wins 95% pts 61.3 science 37% military +5.7
+== y5 by its two neighbours' final styles
+  Civic soldier + Scientist            n=999 wins 86% pts 61.8 y5 science 12%
+  Civic soldier + Merchant soldier     n=558 wins 91% pts 61.0 y5 science 50%
+  Guild builder + Scientist            n=554 wins 78% pts 61.1 y5 science 19%
+  Civic soldier + Guild builder        n=516 wins 83% pts 62.9 y5 science 61%
+  Merchant soldier + Scientist         n=462 wins 86% pts 61.4 y5 science 12%
+  Civic soldier + Civic soldier        n=340 wins 88% pts 62.1 y5 science 47%
+  Guild builder + Merchant soldier     n=255 wins 80% pts 62.0 y5 science 64%
+  Scientist + Scientist                n=211 wins 92% pts 63.9 y5 science 2%
+  Guild builder + Guild builder        n=58 wins 74% pts 63.1 y5 science 69%
+  Merchant soldier + Merchant soldier  n=47 wins 91% pts 62.1 y5 science 43%
+== y5 by the style of the neighbour on each side
+  Scientist        right: n=1211 wins 86% pts 62.0   left: n=1226 wins 85% pts 61.8
+  Guild builder    right: n=705 wins 78% pts 62.1   left: n=736 wins 82% pts 62.0
+  Civic soldier    right: n=1418 wins 87% pts 61.7   left: n=1335 wins 87% pts 62.1
+  Merchant soldier right: n=666 wins 89% pts 61.6   left: n=703 wins 86% pts 61.2
+######## ../data/playbook/mix2-5.pkl: 5p, 5000 tables
+== the field: each agent's result and what it builds (green/red/blue/yellow/purple per seat; style shares S/G/C/M)
+  y5             n=667 wins 45% pts 60.0  cards 2.2 2.5 2.9 2.4 1.3  styles 28%/31%/26%/14%
+  champion       n=651 wins 36% pts 57.9  cards 1.6 2.7 3.0 2.5 1.2  styles 21%/31%/33%/14%
+  r1-a           n=678 wins 26% pts 53.8  cards 0.8 3.4 3.3 2.8 1.1  styles 9%/28%/42%/20%
+  rollout        n=627 wins 26% pts 53.6  cards 2.2 2.6 2.0 2.0 1.2  styles 28%/29%/26%/17%
+  s1b-td         n=697 wins 20% pts 53.1  cards 1.3 2.9 2.2 2.5 1.3  styles 15%/35%/25%/25%
+  ppo-v1         n=655 wins 19% pts 52.1  cards 1.6 3.3 3.7 2.1 1.0  styles 20%/22%/49%/8%
+  science        n=646 wins 9% pts 49.4  cards 7.2 0.7 1.7 1.9 0.4  styles 99%/0%/1%/0%
+  tuned          n=671 wins 7% pts 46.8  cards 3.9 2.5 4.1 1.6 0.5  styles 52%/3%/43%/2%
+  wonder         n=645 wins 6% pts 46.2  cards 2.8 2.1 2.7 3.2 0.8  styles 36%/12%/25%/27%
+  denier         n=664 wins 8% pts 45.6  cards 3.0 2.3 3.1 3.1 0.6  styles 37%/9%/30%/23%
+  civic          n=674 wins 5% pts 45.3  cards 2.0 1.5 5.8 2.3 0.5  styles 16%/7%/75%/2%
+  chainer        n=654 wins 6% pts 45.0  cards 2.9 2.1 2.7 3.3 0.6  styles 37%/7%/26%/29%
+  heuristic      n=688 wins 1% pts 41.0  cards 0.9 1.7 5.4 2.0 0.6  styles 11%/8%/79%/2%
+  merchant       n=664 wins 2% pts 40.7  cards 2.0 1.3 1.7 8.0 0.7  styles 14%/13%/1%/72%
+  banker         n=688 wins 4% pts 40.5  cards 2.4 1.7 2.6 3.1 0.4  styles 26%/4%/34%/36%
+  guild          n=675 wins 1% pts 40.5  cards 0.8 1.1 1.2 1.2 2.9  styles 2%/90%/6%/3%
+  buyer          n=664 wins 2% pts 40.4  cards 3.0 2.2 3.2 3.6 0.5  styles 37%/8%/29%/26%
+  civic-poor     n=696 wins 0% pts 37.3  cards 1.7 1.4 4.4 1.9 0.5  styles 12%/8%/74%/6%
+  military       n=656 wins 1% pts 37.2  cards 0.0 6.5 1.4 2.1 0.4  styles 0%/3%/45%/52%
+  denier-poor    n=680 wins 1% pts 36.8  cards 2.4 2.0 2.4 2.6 0.7  styles 25%/12%/36%/26%
+  wonder-poor    n=663 wins 0% pts 36.4  cards 2.1 1.9 2.1 2.4 0.8  styles 19%/16%/34%/31%
+  science-poor   n=693 wins 1% pts 35.9  cards 5.0 0.9 1.5 1.7 0.5  styles 80%/3%/11%/6%
+  chainer-poor   n=626 wins 0% pts 35.7  cards 2.3 1.8 2.1 2.6 0.6  styles 21%/10%/32%/37%
+  military-poor  n=686 wins 1% pts 34.3  cards 0.4 4.6 1.4 1.8 0.5  styles 0%/7%/47%/46%
+  guild-poor     n=666 wins 0% pts 34.1  cards 1.0 1.1 1.2 1.2 2.1  styles 2%/71%/18%/9%
+  buyer-poor     n=685 wins 0% pts 34.0  cards 2.3 1.9 2.5 2.7 0.6  styles 22%/8%/39%/31%
+  merchant-poor  n=658 wins 0% pts 33.4  cards 1.8 1.4 1.6 5.7 0.7  styles 11%/12%/2%/74%
+  greedy         n=632 wins 0% pts 33.4  cards 0.1 0.1 5.4 0.7 0.6  styles 0%/8%/91%/0%
+  banker-poor    n=653 wins 0% pts 32.9  cards 1.9 1.5 2.1 2.5 0.5  styles 15%/6%/40%/39%
+  random         n=698 wins 0% pts 23.0  cards 1.2 1.5 1.3 1.4 0.5  styles 3%/8%/52%/37%
+== y5: n=5000 wins 70% pts 61.0  styles Scientist 25%, Guild builder 36%, Civic soldier 27%, Merchant soldier 13%
+    y5 as Scientist        n=1257 wins 65% pts 62.2  military 3.3
+    y5 as Guild builder    n=1783 wins 76% pts 61.9  military 10.6
+    y5 as Civic soldier    n=1333 wins 70% pts 59.7  military 12.0
+    y5 as Merchant soldier n=627 wins 65% pts 58.4  military 13.5
+== y5 by one neighbour's agent (wins, points, science share, military points)
+  y5             n=344 wins 43% pts 59.1 science 32% military +7.0
+  champion       n=331 wins 44% pts 59.0 science 26% military +7.5
+  r1-a           n=351 wins 49% pts 57.2 science 33% military +5.9
+  s1b-td         n=329 wins 56% pts 59.1 science 34% military +7.4
+  rollout        n=301 wins 56% pts 58.6 science 23% military +7.8
+  ppo-v1         n=322 wins 57% pts 57.8 science 34% military +6.2
+  military-poor  n=323 wins 66% pts 58.7 science 31% military +4.0
+  tuned          n=331 wins 67% pts 60.1 science 20% military +9.4
+  military       n=325 wins 69% pts 58.6 science 31% military +3.3
+  chainer        n=335 wins 70% pts 59.9 science 19% military +10.4
+  denier         n=325 wins 71% pts 60.5 science 26% military +9.5
+  wonder         n=305 wins 72% pts 60.6 science 28% military +9.1
+  buyer          n=350 wins 73% pts 60.6 science 20% military +9.7
+  denier-poor    n=342 wins 73% pts 61.8 science 29% military +10.1
+  heuristic      n=319 wins 73% pts 62.5 science 27% military +10.8
+  merchant       n=328 wins 73% pts 61.3 science 21% military +11.8
+  random         n=336 wins 74% pts 62.6 science 26% military +10.4
+  civic          n=305 wins 74% pts 61.5 science 23% military +11.3
+  guild          n=340 wins 75% pts 62.1 science 28% military +11.6
+  guild-poor     n=316 wins 75% pts 62.9 science 27% military +11.5
+  banker         n=333 wins 75% pts 59.6 science 23% military +10.3
+  science        n=318 wins 76% pts 64.8 science 14% military +11.9
+  wonder-poor    n=334 wins 77% pts 61.5 science 25% military +9.8
+  buyer-poor     n=336 wins 78% pts 61.9 science 24% military +9.6
+  banker-poor    n=350 wins 78% pts 61.6 science 24% military +10.8
+  chainer-poor   n=302 wins 78% pts 61.6 science 22% military +11.3
+  greedy         n=307 wins 79% pts 63.1 science 25% military +12.4
+  merchant-poor  n=330 wins 80% pts 62.1 science 22% military +11.2
+  science-poor   n=337 wins 81% pts 64.5 science 17% military +12.1
+  civic-poor     n=342 wins 85% pts 63.3 science 21% military +11.6
+== y5 by its two neighbours' final styles
+  Civic soldier + Scientist            n=952 wins 70% pts 61.6 y5 science 15%
+  Civic soldier + Merchant soldier     n=924 wins 70% pts 60.0 y5 science 31%
+  Civic soldier + Guild builder        n=657 wins 68% pts 61.3 y5 science 35%
+  Merchant soldier + Scientist         n=634 wins 75% pts 61.0 y5 science 14%
+  Guild builder + Scientist            n=498 wins 69% pts 61.9 y5 science 19%
+  Civic soldier + Civic soldier        n=474 wins 72% pts 60.7 y5 science 31%
+  Guild builder + Merchant soldier     n=424 wins 62% pts 60.0 y5 science 37%
+  Merchant soldier + Merchant soldier  n=197 wins 70% pts 59.2 y5 science 34%
+  Scientist + Scientist                n=150 wins 78% pts 63.9 y5 science 5%
+  Guild builder + Guild builder        n=90 wins 66% pts 61.0 y5 science 39%
+== y5 by the style of the neighbour on each side
+  Scientist        right: n=1127 wins 73% pts 62.2   left: n=1257 wins 71% pts 61.4
+  Guild builder    right: n=929 wins 66% pts 61.0   left: n=830 wins 67% pts 61.3
+  Civic soldier    right: n=1744 wins 69% pts 60.6   left: n=1737 wins 72% pts 61.1
+  Merchant soldier right: n=1200 wins 72% pts 60.2   left: n=1176 wins 68% pts 60.1
+######## ../data/playbook/mix2-7.pkl: 7p, 4000 tables
+== the field: each agent's result and what it builds (green/red/blue/yellow/purple per seat; style shares S/G/C/M)
+  y5             n=825 wins 41% pts 61.0  cards 2.0 2.7 3.0 2.5 1.3  styles 27%/33%/26%/13%
+  champion       n=800 wins 34% pts 59.3  cards 1.6 2.6 3.2 2.5 1.3  styles 22%/31%/33%/14%
+  rollout        n=741 wins 27% pts 56.5  cards 2.2 2.5 2.4 2.3 1.2  styles 26%/27%/28%/19%
+  r1-a           n=838 wins 20% pts 54.3  cards 0.6 3.6 3.4 3.3 1.0  styles 5%/24%/44%/26%
+  s1b-td         n=865 wins 18% pts 53.9  cards 1.5 2.7 2.7 2.8 1.2  styles 19%/30%/31%/20%
+  ppo-v1         n=804 wins 19% pts 53.7  cards 1.3 3.5 3.5 2.5 0.9  styles 15%/21%/48%/15%
+  science        n=749 wins 7% pts 48.9  cards 6.9 0.8 1.5 2.3 0.4  styles 98%/1%/1%/0%
+  tuned          n=791 wins 8% pts 48.2  cards 3.9 2.5 4.3 1.9 0.4  styles 54%/3%/41%/2%
+  wonder         n=762 wins 5% pts 46.2  cards 2.9 2.1 3.1 3.5 0.7  styles 37%/13%/27%/23%
+  denier         n=789 wins 4% pts 46.2  cards 2.9 2.2 3.5 3.7 0.6  styles 36%/7%/32%/25%
+  civic          n=813 wins 4% pts 45.9  cards 2.2 1.5 5.8 2.7 0.5  styles 22%/6%/69%/4%
+  chainer        n=801 wins 4% pts 44.8  cards 2.7 1.7 3.4 3.8 0.5  styles 31%/6%/32%/31%
+  guild          n=756 wins 2% pts 41.5  cards 1.1 1.1 1.4 1.4 2.9  styles 4%/86%/7%/3%
+  heuristic      n=794 wins 1% pts 41.3  cards 0.8 1.6 5.5 2.3 0.5  styles 9%/8%/79%/5%
+  merchant       n=785 wins 1% pts 40.9  cards 1.9 1.2 1.9 8.6 0.7  styles 16%/14%/0%/70%
+  buyer          n=796 wins 2% pts 40.7  cards 2.9 2.1 3.3 3.9 0.5  styles 37%/7%/29%/28%
+  banker         n=791 wins 2% pts 40.0  cards 2.3 1.4 3.2 3.3 0.3  styles 23%/4%/43%/30%
+  military       n=754 wins 1% pts 39.6  cards 0.0 6.5 1.8 2.3 0.5  styles 0%/6%/45%/49%
+  civic-poor     n=837 wins 1% pts 37.3  cards 1.8 1.4 4.4 2.3 0.5  styles 14%/5%/72%/9%
+  denier-poor    n=799 wins 1% pts 36.9  cards 2.3 2.0 2.7 3.1 0.6  styles 22%/9%/35%/34%
+  science-poor   n=864 wins 1% pts 36.8  cards 4.9 0.9 1.4 2.1 0.5  styles 77%/3%/9%/11%
+  wonder-poor    n=809 wins 0% pts 36.4  cards 2.2 1.7 2.4 2.9 0.7  styles 19%/12%/37%/33%
+  chainer-poor   n=789 wins 1% pts 36.0  cards 2.1 1.6 2.5 3.0 0.5  styles 19%/6%/39%/35%
+  guild-poor     n=816 wins 1% pts 35.2  cards 1.2 1.2 1.4 1.5 2.0  styles 3%/66%/18%/14%
+  buyer-poor     n=786 wins 1% pts 35.1  cards 2.4 1.8 2.6 3.1 0.5  styles 24%/7%/34%/35%
+  military-poor  n=813 wins 0% pts 34.7  cards 0.4 4.7 1.6 2.1 0.5  styles 0%/7%/44%/48%
+  merchant-poor  n=815 wins 0% pts 33.6  cards 1.7 1.4 1.6 6.4 0.6  styles 8%/10%/3%/79%
+  banker-poor    n=797 wins 0% pts 33.0  cards 1.9 1.4 2.4 2.8 0.4  styles 17%/5%/42%/36%
+  greedy         n=787 wins 0% pts 32.4  cards 0.1 0.1 5.1 0.6 0.5  styles 0%/6%/94%/0%
+  random         n=834 wins 0% pts 23.0  cards 1.3 1.3 1.3 1.6 0.5  styles 4%/7%/48%/41%
+== y5: n=4000 wins 58% pts 61.4  styles Scientist 27%, Guild builder 32%, Civic soldier 28%, Merchant soldier 12%
+    y5 as Scientist        n=1083 wins 56% pts 62.4  military 3.4
+    y5 as Guild builder    n=1288 wins 68% pts 63.4  military 11.2
+    y5 as Civic soldier    n=1136 wins 55% pts 60.0  military 12.3
+    y5 as Merchant soldier n=493 wins 46% pts 57.5  military 13.6
+== y5 by one neighbour's agent (wins, points, science share, military points)
+  y5             n=249 wins 34% pts 59.2 science 34% military +5.9
+  r1-a           n=294 wins 40% pts 57.9 science 36% military +6.1
+  champion       n=277 wins 44% pts 59.9 science 36% military +7.2
+  rollout        n=252 wins 46% pts 60.3 science 31% military +7.5
+  ppo-v1         n=249 wins 46% pts 58.3 science 36% military +6.6
+  s1b-td         n=281 wins 47% pts 59.1 science 30% military +7.7
+  military       n=247 wins 49% pts 58.0 science 33% military +2.8
+  military-poor  n=248 wins 52% pts 58.6 science 32% military +4.4
+  chainer        n=273 wins 56% pts 59.8 science 25% military +10.6
+  buyer          n=263 wins 59% pts 60.4 science 22% military +9.4
+  denier         n=257 wins 60% pts 61.5 science 28% military +9.6
+  wonder-poor    n=258 wins 60% pts 62.8 science 28% military +10.4
+  tuned          n=285 wins 60% pts 61.2 science 25% military +8.8
+  chainer-poor   n=242 wins 61% pts 61.7 science 25% military +10.4
+  merchant-poor  n=268 wins 61% pts 61.9 science 25% military +11.5
+  wonder         n=260 wins 62% pts 61.0 science 25% military +10.1
+  civic          n=258 wins 62% pts 63.0 science 28% military +10.8
+  banker         n=253 wins 62% pts 59.9 science 26% military +11.3
+  denier-poor    n=250 wins 62% pts 61.8 science 24% military +10.6
+  merchant       n=249 wins 62% pts 62.2 science 28% military +11.4
+  science        n=245 wins 62% pts 64.5 science 13% military +12.9
+  buyer-poor     n=261 wins 64% pts 62.2 science 22% military +10.5
+  heuristic      n=268 wins 64% pts 63.2 science 22% military +11.5
+  greedy         n=251 wins 65% pts 63.3 science 27% military +12.9
+  guild-poor     n=284 wins 67% pts 63.2 science 30% military +11.0
+  science-poor   n=286 wins 68% pts 64.8 science 16% military +12.7
+  guild          n=242 wins 68% pts 62.9 science 32% military +11.9
+  civic-poor     n=287 wins 68% pts 63.4 science 25% military +11.4
+  banker-poor    n=259 wins 68% pts 62.0 science 26% military +10.6
+  random         n=265 wins 69% pts 63.6 science 23% military +11.4
+== y5 by its two neighbours' final styles
+  Civic soldier + Merchant soldier     n=783 wins 55% pts 59.9 y5 science 28%
+  Civic soldier + Scientist            n=711 wins 64% pts 62.4 y5 science 18%
+  Civic soldier + Civic soldier        n=500 wins 60% pts 61.3 y5 science 31%
+  Merchant soldier + Scientist         n=481 wins 57% pts 61.3 y5 science 21%
+  Civic soldier + Guild builder        n=453 wins 59% pts 61.8 y5 science 40%
+  Guild builder + Scientist            n=364 wins 57% pts 62.2 y5 science 23%
+  Guild builder + Merchant soldier     n=308 wins 55% pts 60.9 y5 science 37%
+  Merchant soldier + Merchant soldier  n=186 wins 55% pts 59.7 y5 science 33%
+  Scientist + Scientist                n=139 wins 71% pts 66.1 y5 science 10%
+  Guild builder + Guild builder        n=75 wins 41% pts 61.4 y5 science 43%
+== y5 by the style of the neighbour on each side
+  Scientist        right: n=893 wins 64% pts 63.1   left: n=941 wins 60% pts 62.2
+  Guild builder    right: n=668 wins 54% pts 61.1   left: n=607 wins 57% pts 62.3
+  Civic soldier    right: n=1464 wins 57% pts 61.1   left: n=1483 wins 62% pts 61.4
+  Merchant soldier right: n=975 wins 58% pts 60.6   left: n=969 wins 53% pts 60.1
+saved 254 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/mixed2.json

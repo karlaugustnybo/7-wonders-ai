@@ -1,0 +1,6 @@
+3 tied top score 6.2%, won on coins 175/187; margin 0:6% 1:12% 2:11% 3-5:28% 6+:43%
+4 tied top score 5.5%, won on coins 106/110; margin 0:6% 1:12% 2:10% 3-5:26% 6+:47%
+5 tied top score 6.1%, won on coins 89/92; margin 0:6% 1:12% 2:11% 3-5:27% 6+:44%
+6 tied top score 6.7%, won on coins 78/80; margin 0:7% 1:14% 2:12% 3-5:27% 6+:40%
+7 tied top score 8.2%, won on coins 78/82; margin 0:8% 1:14% 2:11% 3-5:31% 6+:36%
+saved 3 facts to /Users/karlaugustnybo/Code/7-wonders/data/playbook/facts/ties.json

@@ -1,0 +1,15 @@
+== 3p
+  Scientist        blue 4.85  green 5.05  red -3.15  stage 2.66  avg pts 57.0  cards blue 2.3 green 7.1 red 0.9
+  Guild builder    blue 5.13  green 3.67  red 3.32  stage 3.42  avg pts 57.2  cards blue 3.0 green 0.2 red 2.9
+  Civic soldier    blue 5.12  green 3.69  red 3.45  stage 3.50  avg pts 55.2  cards blue 4.4 green 0.2 red 3.1
+  Merchant soldier blue 5.31  green 4.03  red 3.58  stage 3.62  avg pts 54.2  cards blue 2.6 green 0.2 red 3.2
+== 5p
+  Scientist        blue 4.59  green 4.93  red -0.96  stage 2.81  avg pts 56.9  cards blue 2.0 green 6.7 red 1.0
+  Guild builder    blue 4.65  green 3.38  red 2.89  stage 3.43  avg pts 56.2  cards blue 2.8 green 0.3 red 2.5
+  Civic soldier    blue 4.80  green 3.37  red 3.14  stage 3.47  avg pts 53.8  cards blue 4.4 green 0.3 red 2.8
+  Merchant soldier blue 4.88  green 3.73  red 3.22  stage 3.56  avg pts 53.3  cards blue 2.3 green 0.3 red 3.4
+== 7p
+  Scientist        blue 4.68  green 4.91  red -2.03  stage 2.80  avg pts 57.0  cards blue 2.0 green 6.8 red 0.8
+  Guild builder    blue 4.66  green 3.70  red 2.91  stage 3.37  avg pts 57.2  cards blue 3.3 green 0.3 red 2.5
+  Civic soldier    blue 4.81  green 3.26  red 3.27  stage 3.36  avg pts 55.3  cards blue 4.8 green 0.3 red 2.8
+  Merchant soldier blue 4.83  green 4.00  red 3.29  stage 3.47  avg pts 54.3  cards blue 2.6 green 0.2 red 3.6

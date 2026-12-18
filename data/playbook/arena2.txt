@@ -1,0 +1,6 @@
+bot vs y5 5p 400 deals: win 4.2% (rel 0.21, ±0.05), points 46.0, mean rank 4.20
+bot:NoLane vs y5 5p 400 deals: win 1.5% (rel 0.07, ±0.03), points 42.0, mean rank 4.53
+bot:NoMilitary vs y5 5p 400 deals: win 6.5% (rel 0.33, ±0.06), points 45.9, mean rank 4.16
+bot:NoCost vs y5 5p 400 deals: win 3.2% (rel 0.16, ±0.04), points 44.6, mean rank 4.34
+bot:NoChain vs y5 5p 400 deals: win 5.2% (rel 0.26, ±0.06), points 46.1, mean rank 4.17
+bot:NoStage vs y5 5p 400 deals: win 3.8% (rel 0.19, ±0.05), points 44.5, mean rank 4.29
