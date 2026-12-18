@@ -1624,3 +1624,30 @@ shard 00:
 - So the fix is not a per-kind correction but coherence across a game
   (rating or style conditioning, tested by pf3), or an anchor that keeps
   the mix (an anchor trained on people's kinds of move).
+
+## 2026-12-18: Hypothesis 5, which arena field predicts the real results? (molab, f1-f3)
+
+The app's agent (y5, top 4 moves x 256 worlds, z = 1, people-a@0.3
+rollouts) at 4p, 320 tables, random sides, against three candidate
+fields. Real: the user's 31 finished 4p tracker games (win rate about
+±9 points at one standard error).
+
+| field (every opponent seat) | win | points | opponents | science | military | civilian | wonder |
+|---|---|---|---|---|---|---|---|
+| **real tables** | **39%** | **57.1** | **50.8** | **14.4** | 7.4 | 13.7 | 7.1 |
+| people-b@0.3 (q18, the arena field) | 70.1% | 60.6 | 49.6 | 23.9 | 4.2 | 11.7 | 6.9 |
+| f1: people-b@1 | 85.0% | 61.2 | 46.0 | 20.7 | 6.1 | 14.2 | 6.7 |
+| f2: big-ppo-shaping-2 (strong net) | **46.6%** | **57.6** | 52.7 | 17.0 | 4.1 | 13.7 | 7.3 |
+| f3: mix people-b@0.3, big-ppo-shaping-2, people-b@1 | 66.2% | 60.1 | 49.2 | 19.1 | 6.3 | 13.4 | 7.1 |
+
+- Only the strong field puts the agent's win rate within one standard
+  error of the real one, and it gets the agent's points (57.6 against
+  57.1) and civilian points right. Its opponents score 2 points too many.
+- Science tracks field strength: 20.7 against the weakest field, 17.0
+  against the strongest, 14.4 for real. Weak opponents leave green cards
+  to the agent; real ones do not.
+- People at T = 1 are too weak: the agent wins 85%. A mix of seats is
+  mostly as soft as its softest seats (66%).
+- So real tables play the agent like a strong field, though their own
+  score (50.8) is a people field's. The piKL field (f4, 51.35 points in
+  fidelity) is the candidate with both; f4-f6 started 20:31 CET.
