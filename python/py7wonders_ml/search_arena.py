@@ -63,6 +63,7 @@ import argparse  # noqa: E402
 import hashlib  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
+from typing import NamedTuple  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -118,7 +119,8 @@ def main(argv: list[str] | None = None) -> None:
         assert not mine & opponents, "a rollout persona plays an opponent's own network"
     for players in args.players:
         start = time.perf_counter()
-        rank, points, others, breakdown = play(args, model, field, players, rng)
+        outcome = play(args, model, field, players, rng)
+        rank, points, others, breakdown = outcome.rank, outcome.points, outcome.others, outcome.breakdown
         n = len(rank)
         half_width = 196 * rank.std(ddof=1) / np.sqrt(n)
         print(
@@ -128,8 +130,18 @@ def main(argv: list[str] | None = None) -> None:
             flush=True,
         )
         print("    points by category: " + "  ".join(f"{name} {breakdown[:, i].mean():.1f}" for i, name in enumerate(BREAKDOWN[:-1])), flush=True)
+        # What each opponent earns for itself: does a hostile seat pay for its spite?
+        for style_index, name in enumerate(field.names):
+            mine = outcome.roles == style_index
+            if mine.any():
+                seat_rank = outcome.seat_rank[mine]
+                print(
+                    f"    {name}: seats={mine.sum()}  strength={100 * seat_rank.mean():.1f}"
+                    f"  win={100 * (seat_rank == 1.0).mean():.1f}%  points={outcome.seat_points[mine].mean():.1f}",
+                    flush=True,
+                )
         if args.out:
-            np.savez(f"{args.out}-{players}p.npz", rank=rank, points=points, others=others, breakdown=breakdown)
+            np.savez(f"{args.out}-{players}p.npz", **outcome._asdict())
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -261,12 +273,15 @@ class Planner:
 class Field:
     """``--opponent`` parsed: the distinct opponents (``styles``: a
     ``Persona``, or a built-in's name) and the mix's entries as style
-    indices (``seats``, handed out by ``seat_roles``)."""
+    indices (``seats``, handed out by ``seat_roles``), and each style's
+    name in the spec (``names``, ``#n`` for its nth drawn latent)."""
 
-    def __init__(self, styles: list, seats: list[int]):
+    def __init__(self, styles: list, seats: list[int], names: list[str]):
         assert len(seats) > 0, "no opponent named"
+        assert len(names) == len(styles), "one name per style"
         self.styles = styles
         self.seats = np.array(seats)
+        self.names = names
 
     def networks(self) -> list:
         out = []
@@ -324,8 +339,9 @@ def load_field(spec: str, device, models: dict | None = None) -> Field:
     lists = [entries[key] for key in keys]
     rounds = max(len(entry) for entry in lists)
     assert rounds == 1 or not any(isinstance(style, Spoiler) for style in styles), "a mix with spoilers places them by position; draw no latents in it"
+    styled = {index: key if len(entry) == 1 else f"{key}#{n}" for key, entry in entries.items() for n, index in enumerate(entry)}
     # Each entry keeps an equal share of seats; one with draws cycles through them.
-    return Field(styles, [entry[turn % len(entry)] for turn in range(rounds) for entry in lists])
+    return Field(styles, [entry[turn % len(entry)] for turn in range(rounds) for entry in lists], [styled[index] for index in range(len(styles))])
 
 
 def network_personas(key: str, device, models: dict) -> list[Persona]:
@@ -360,10 +376,20 @@ def draw_latents(network, draws: int) -> np.ndarray:
     return bank[rows]
 
 
-def play(args, model, field: Field, players: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """One game per table; returns the searcher's rank score and points, the
-    mean points of its opponents, and the searcher's points by category
-    (``BREAKDOWN``), per table.
+class Outcome(NamedTuple):
+    """``play``'s results, one row per table."""
+
+    rank: np.ndarray  # the searcher's rank score
+    points: np.ndarray  # the searcher's points
+    others: np.ndarray  # its opponents' mean points
+    breakdown: np.ndarray  # the searcher's points by category (BREAKDOWN) [tables, categories]
+    roles: np.ndarray  # who sat where [tables, players]: -1 the searcher, else a style index (seat_roles)
+    seat_rank: np.ndarray  # every seat's rank score [tables, players]
+    seat_points: np.ndarray  # every seat's points [tables, players]
+
+
+def play(args, model, field: Field, players: int, rng) -> Outcome:
+    """One game per table, with the searcher's results and every seat's.
 
     ``VecEnv`` holds at most ``ROUND_TABLES_MAX`` tables, so larger counts
     play in rounds. Table ``t`` always gets deal ``DEAL_BASE + t`` and seat
@@ -372,13 +398,16 @@ def play(args, model, field: Field, players: int, rng) -> tuple[np.ndarray, np.n
         play_round(args, model, field, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
         for start in range(0, args.tables, ROUND_TABLES_MAX)
     ]
-    rank, points, others, breakdown = (np.concatenate(parts) for parts in zip(*rounds))
-    assert len(rank) == args.tables
-    assert (breakdown[:, -1] == points).all(), "breakdown total disagrees with the score"
-    return rank, points, others, breakdown
+    outcome = Outcome(*(np.concatenate(parts) for parts in zip(*rounds)))
+    assert len(outcome.rank) == args.tables
+    assert (outcome.breakdown[:, -1] == outcome.points).all(), "breakdown total disagrees with the score"
+    searcher = outcome.roles == -1
+    assert (searcher.sum(1) == 1).all(), "one searcher per table"
+    assert (outcome.seat_rank[searcher] == outcome.rank).all(), "the searcher's seat disagrees with its rank"
+    return outcome
 
 
-def play_round(args, model, field: Field, players: int, start: int, count: int, rng) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def play_round(args, model, field: Field, players: int, start: int, count: int, rng) -> Outcome:
     canonical = action_net.plays_canonical(model)
     networks = [model, *field.networks()]
     assert all(action_net.plays_canonical(network) == canonical for network in networks), "every network must match --model's payments"
@@ -403,6 +432,8 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
     points = np.full(tables, np.nan)
     others = np.full(tables, np.nan)
     breakdown = np.zeros((tables, len(BREAKDOWN)), np.float32)
+    seat_rank = np.full((tables, players), np.nan)
+    seat_points = np.full((tables, players), np.nan)
     # Every table plays one deal; tables re-dealt after finishing are ignored.
     for _ in range(64):
         if not np.isnan(rank).any():
@@ -430,8 +461,10 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
             points[e] = scores[e, seat]
             others[e] = (scores[e].sum() - scores[e, seat]) / (players - 1)
             breakdown[e] = finished[e, seat]
+            seat_rank[e] = rank_score[e]
+            seat_points[e] = scores[e]
     assert not np.isnan(rank).any(), "a table did not finish"
-    return rank, points, others, breakdown
+    return Outcome(rank, points, others, breakdown, roles.reshape(tables, players), seat_rank, seat_points)
 
 
 def seat_roles(field: Field, players: int, table_index: np.ndarray, seat: np.ndarray) -> np.ndarray:

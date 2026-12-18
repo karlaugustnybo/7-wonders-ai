@@ -164,5 +164,9 @@ def test_pikl_seats_plan_and_finish_their_games():
         load_field(f"pikl@0:{CHAMPION}@1", "cpu")
     args = parse_args(["--model", CHAMPION, "--opponent", "unused", "--players", "3", "--tables", "2", "--candidates", "1", "--pikl-worlds", "2", "--device", "cpu"])
     model = action_net.load(CHAMPION)
-    rank, points, _, _ = play(args, model, field, 3, np.random.default_rng(0))
-    assert len(rank) == 2 and np.isfinite(points).all()
+    outcome = play(args, model, field, 3, np.random.default_rng(0))
+    assert len(outcome.rank) == 2 and np.isfinite(outcome.points).all()
+    # Every seat's own result is kept: the searcher once per table, the planner in the rest.
+    assert sorted(outcome.roles[0].tolist()) == [-1, 0, 0]
+    assert np.isfinite(outcome.seat_rank).all() and np.isfinite(outcome.seat_points).all()
+    assert field.names == [f"pikl@0.1:{CHAMPION}@1"]

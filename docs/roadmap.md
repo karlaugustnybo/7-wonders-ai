@@ -446,10 +446,22 @@ What the data can change for the agent:
 - **Initialise from people.** Behaviour-clone people (all ratings, or
   1600+), then PPO, against the tuned-imitation init at equal compute.
   Human play may be a richer start than the tuned bot.
-- **Play-time search.**
-  - Rerun the rollout-model choice (people model vs people mix vs y5@T=5)
-    with the new people models.
-  - Check the gate (z = 1) against the real-regret metric on validation.
+- **Play-time search, tuned on validation.** The app's search settings are
+  the most valuable thing to tune on validation, more than the people
+  models: they decide every move the user is advised.
+  - What to tune: the rollout model (people model, people mix, piKL field,
+    y5@T=5, the strong net), its temperature, the z gate, and the number of
+    candidate moves and worlds.
+  - How: `real_regret` on validation games, which scores the search's
+    choices against what happened at real tables. Fit the transfer slope
+    (predicted gain against realised gain) per setting. c1-c3 are the first
+    round: T=0.3 people, piKL people, and the strong net as rollouts.
+  - Acting on the slopes: all near 0, the search's gains don't transfer, so
+    make the app conservative and put the effort into the network; one near
+    1, switch the rollouts to that model and re-tune z; between 0.3 and 0.6,
+    set the gate to about 1/slope and calibrate the displayed win chances.
+  - Each setting is chosen on validation and confirmed once on test, at
+    the phase's end.
 - **Calibrated win chances.** The search's win chance for each move
   should mean what it says on real tables: 30% should win about 30% of the
   time.
