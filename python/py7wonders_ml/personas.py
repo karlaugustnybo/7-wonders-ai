@@ -74,6 +74,7 @@ class Persona:
         style: np.ndarray | None = None,
         anchor=None,
         anchor_weight: float = 0.0,
+        rating: float | None = None,
     ):
         assert temperature >= 0, "a temperature is not negative"
         assert (anchor is None) == (anchor_weight == 0), "an anchor comes with a nonzero weight"
@@ -92,10 +93,15 @@ class Persona:
         if self.style is not None:
             assert model.config.get("style") == len(action_net.STYLE_TERMS), "this network reads no style"
             assert self.style.shape == (len(action_net.STYLE_TERMS),), "one weight per style term"
+        # A BGA rating the network reads (action_net.add_rating_input).
+        self.rating = None if rating is None else float(rating)
+        if self.rating is not None:
+            assert model.config.get("rating"), "this network reads no rating"
+            assert self.rating > 0, "a rating is positive"
 
     def plain(self) -> bool:
         """Whether this persona plays exactly as its greedy network."""
-        return self.temperature == 0 and not self.bias.any() and (self.style is None or not self.style.any()) and self.anchor is None
+        return self.temperature == 0 and not self.bias.any() and (self.style is None or not self.style.any()) and self.anchor is None and self.rating is None
 
     def networks(self) -> list:
         """Every network this persona plays with: its own, then its anchor."""
@@ -103,12 +109,22 @@ class Persona:
 
     def logits(self, rows: Rows) -> np.ndarray:
         """Pre-temperature logits [M] for ``rows``' moves."""
-        logits = root_heads(self.model, rows if self.style is None else styled(rows, self.style))[0]
+        logits = root_heads(self.model, self.inputs(rows))[0]
         if self.bias.any():
             logits = logits + descriptors(rows.action_features.float().numpy()) @ self.bias
         if self.anchor is not None:
             logits = logits + self.anchor_weight * root_heads(self.anchor, rows)[0]
         return logits
+
+    def inputs(self, rows: Rows) -> Rows:
+        """``rows`` as this persona's network reads them: plain, or with
+        the style columns and then the rating column appended."""
+        if self.style is None and self.rating is None:
+            return rows
+        style = self.style if self.style is not None else np.zeros(self.model.config.get("style", 0), np.float32)
+        if self.rating is None:
+            return styled(rows, style)
+        return styled(rows, np.concatenate([style, action_net.rating_column(np.array([self.rating]))[0]]))
 
     def act(self, rows: Rows, rng: np.random.Generator) -> np.ndarray:
         """One move per row, as an index among its legal moves."""
@@ -134,7 +150,7 @@ def descriptors(features: np.ndarray) -> np.ndarray:
 
 
 def styled(rows: Rows, style: np.ndarray) -> Rows:
-    """``rows`` with ``style`` appended to every observation."""
+    """``rows`` with ``style`` (style and rating columns) appended to every observation."""
     rows = rows.select(torch.arange(len(rows)))
     rows.obs = torch.cat([rows.obs, torch.from_numpy(style).expand(len(rows), -1)], 1)
     return rows
@@ -177,6 +193,7 @@ def from_spec(spec: dict, model) -> Persona:
 def to_spec(persona: Persona, model_path: str, note: str = "") -> dict:
     """``persona`` as JSON fields, dropping zero biases and style weights."""
     assert persona.anchor is None, "a persona JSON has no anchor field"
+    assert persona.rating is None, "a persona JSON has no rating field"
     spec: dict = {"model": model_path, "temperature": round(persona.temperature, 4)}
     if persona.style is not None:
         spec["style"] = {t: round(float(w), 4) for t, w in zip(action_net.STYLE_TERMS, persona.style) if w}

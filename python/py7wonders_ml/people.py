@@ -30,7 +30,9 @@ epoch; the other half is the clean test. Shards hold no names or table ids.
 Each row carries the BGA rating of the player behind it. ``--elo-min``
 trains and picks the epoch on stronger players only (fine-tune a people
 model with it to imitate them); the test then also reports the other
-half's rows at that rating ("other-strong").
+half's rows at that rating ("other-strong"). ``--rating`` instead feeds the
+rating to the network (``action_net.add_rating_input``), so one model plays
+any rating; validation is reported per rating band either way.
 
 ``people_baselines`` scores simpler models (card popularity, a conditional
 logit, gradient-boosted trees) on the same shards, to show what a network buys.
@@ -56,6 +58,8 @@ from .trainer import Rows, concat, device_of, width_groups
 
 SHARD_VERSION = 3  # 2: rows carry the player's BGA rating ("elo"); 3: turn, side, outcome, split
 SHARD_VERSIONS_READ = (2, 3)  # version 3 only adds columns
+# Rating bands [low, high) for reports, shared with bga_eda's fidelity targets.
+RATING_BANDS = ((0, 1400), (1400, 1500), (1500, 1600), (1600, 1700), (1700, 10_000))
 TEMPERATURES = np.geomspace(0.5, 50.0, 70)  # the grid calibrate searches; below 1 sharpens a fine-tuned people model
 
 
@@ -77,6 +81,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--half", type=int, choices=[0, 1], default=0, help="the tables to train on")
     ap.add_argument("--heldout-every", type=int, default=10, help="every Nth game of the half picks the epoch")
     ap.add_argument("--elo-min", type=int, default=0, help="train and pick the epoch on players rated at least this")
+    ap.add_argument("--rating", action="store_true", help="feed each row's BGA rating to the network (zero-initialised)")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--minutes", type=float, default=60.0, help="wall-clock budget")
     ap.add_argument("--lr", type=float, default=1e-4)
@@ -97,6 +102,11 @@ def fit(args) -> None:
     assert int(labels["pass_gain"]) == action_net.uses_pass_gain(model), "the shards were labelled for other action columns"
     assert rows.hands.shape[1] >= action_net.hand_slots(model), "the shards lack the hands the network reads"
     rows.hands = rows.hands[:, : action_net.hand_slots(model)]
+    if args.rating:
+        action_net.add_rating_input(model)
+        if anchor is not None:
+            action_net.add_rating_input(anchor)  # zero weights: the same moves, and it reads the same rows
+        rows.obs = with_rating(rows.obs, labels["elo"])
     mine = labels["half"] == args.half
     heldout = labels["game_key"] % args.heldout_every == 0
     strong = labels["elo"] >= args.elo_min
@@ -110,6 +120,12 @@ def fit(args) -> None:
         splits["val"], val_labels = load_shards(args.val, expect_split="val")
         assert int(val_labels["canonical"]) == int(labels["canonical"]), "the validation shards were labelled for other payments"
         splits["val"].hands = splits["val"].hands[:, : action_net.hand_slots(model)]
+        if args.rating:
+            splits["val"].obs = with_rating(splits["val"].obs, val_labels["elo"])
+        for low, high in RATING_BANDS:
+            band = (val_labels["elo"] >= low) & (val_labels["elo"] < high)
+            if band.any():
+                splits[f"val/elo{low}-{high}"] = splits["val"].select(torch.from_numpy(np.nonzero(band)[0]))
     assert len(splits["train"]) > 0 and len(splits["heldout"]) > 0, "no rows at that rating"
     print("fit: " + ", ".join(f"{len(r)} {name} rows" for name, r in splits.items()) + f" from {len(args.data)} shards; device={args.device}", flush=True)
     for name in tests(splits):
@@ -138,6 +154,12 @@ def fit(args) -> None:
         if time.time() - start >= args.minutes * 60:
             break
     print(f"done; best held-out log-loss {best:.4f}; checkpoints in {out}", flush=True)
+
+
+def with_rating(obs: torch.Tensor, elo: np.ndarray) -> torch.Tensor:
+    """``obs`` [N, D] with each row's rating column appended."""
+    assert len(obs) == len(elo), "one rating per row"
+    return torch.cat([obs, torch.from_numpy(action_net.rating_column(elo)).to(obs.dtype)], 1)
 
 
 def calibrate(model, rows: Rows) -> float:

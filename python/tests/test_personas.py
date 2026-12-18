@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import py7wonders
 import pytest
+import torch
 
 from py7wonders_ml import action_net
 from py7wonders_ml.personas import Persona
@@ -47,3 +48,37 @@ def test_field_spec_reads_the_anchor():
     assert len(field.networks()) == 2
     with pytest.raises(AssertionError):
         load_field(f"{CHAMPION}@1^0.05", "cpu")
+
+
+def test_rating_column_centres_clips_and_reads_missing_as_centre():
+    column = action_net.rating_column(np.array([-1, 1500, 1700, 1300, 9000, 0]))
+    assert column.shape == (6, 1)
+    np.testing.assert_allclose(column[:, 0], [0.0, 0.0, 1.0, -1.0, action_net.RATING_CLIP, -action_net.RATING_CLIP])
+
+
+def test_rating_input_starts_silent_then_conditions():
+    model = action_net.load(CHAMPION)
+    rows = rows_of(model)
+    plain = Persona(model, 1.0).logits(rows)
+    action_net.add_rating_input(model)
+    # Zero weights: the rated network plays as before, at any rating, and plain rows still fit.
+    np.testing.assert_allclose(Persona(model, 1.0, rating=1800).logits(rows), plain, rtol=1e-6)
+    np.testing.assert_allclose(Persona(model, 1.0).logits(rows), plain, rtol=1e-6)
+    first = model.state_encoder[0][0]
+    with torch.no_grad():
+        first.weight[:, -1] = 0.5
+    strong, centre = Persona(model, 1.0, rating=1800).logits(rows), Persona(model, 1.0, rating=1500).logits(rows)
+    assert not np.allclose(strong, plain)
+    np.testing.assert_allclose(centre, Persona(model, 1.0).logits(rows), rtol=1e-6)  # a missing rating is the centre
+
+
+def test_rating_needs_a_network_that_reads_it(tmp_path):
+    model = action_net.load(CHAMPION)
+    with pytest.raises(AssertionError):
+        Persona(model, 1.0, rating=1600)
+    action_net.add_rating_input(model)
+    path = tmp_path / "rated.pt"
+    action_net.save(model, path)
+    field = load_field(f"{path}@1~1650^0.05:{CHAMPION}", "cpu")
+    persona = field.styles[0]
+    assert persona.rating == 1650 and persona.temperature == 1 and persona.anchor_weight == 0.05

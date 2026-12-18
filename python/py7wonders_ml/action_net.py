@@ -27,6 +27,11 @@ network plays many personas. A zero style is the plain objective, and an
 observation without the style columns counts as zero, so a styled network
 plays anywhere a plain one does.
 
+A people model can also read the player's BGA rating (``add_rating_input``):
+one column after the style's, ``rating_column`` of the rating. A missing
+column counts as zero, which is a player rated ``RATING_CENTER``, so one
+model plays a 1400 or a 1700 table and still plays anywhere a plain one does.
+
 Either network can carry an auxiliary head (``aux_outputs``) that predicts
 final points of the viewer and both neighbours. It only shapes training
 (points are a denser signal than rank); acting ignores it.
@@ -52,6 +57,11 @@ HAND_CARDS = 7  # card slots per hand
 # A style's columns: weights on these final points, then on the margin over
 # the two neighbours. The categories are VecEnv.finished_breakdowns' first six.
 STYLE_TERMS = ("civilian", "military", "treasury", "science", "commercial", "wonder", "margin")
+# The rating column is (rating - RATING_CENTER) / RATING_SCALE, clipped to
+# RATING_CLIP; BGA ratings mostly sit between 1300 and 1800.
+RATING_CENTER = 1500.0
+RATING_SCALE = 200.0
+RATING_CLIP = 3.0
 
 
 def _mlp(sizes: list[int]) -> nn.Sequential:
@@ -78,6 +88,7 @@ class ActionScoringNet(nn.Module):
         oracle: bool = False,
         belief: bool = False,
         style: int = 0,
+        rating: int = 0,
     ):
         super().__init__()
         # ``canonical_payments``: the policy is offered one payment per play
@@ -92,11 +103,12 @@ class ActionScoringNet(nn.Module):
             "canonical_payments": canonical_payments,
             "aux_outputs": aux_outputs,
             "style": style,
+            "rating": rating,
         }
         assert depth >= 1
         # ``depth`` linear layers per encoder. Checkpoints from before the
         # option have no "depth" key and load as the default 2.
-        self.state_encoder = nn.Sequential(_mlp([obs_size + style] + [hidden] * depth), nn.ReLU())
+        self.state_encoder = nn.Sequential(_mlp([obs_size + style + rating] + [hidden] * depth), nn.ReLU())
         self.card_embedding = nn.Embedding(card_vocab, card_dim, padding_idx=0)
         self.action_encoder = nn.Sequential(_mlp([action_size + card_dim] + [hidden] * depth), nn.ReLU())
         self.scorer = _mlp([3 * hidden, hidden, 1])
@@ -182,13 +194,15 @@ def flat_heads(
 
 
 def _encode_state(model, obs: torch.Tensor) -> torch.Tensor:
-    """``state_encoder`` on ``obs`` [B, D], which may leave off the style
-    columns (see ``add_style_input``): missing ones count as zero."""
+    """``state_encoder`` on ``obs`` [B, D], which may leave off the rating
+    column, or the style and the rating (see ``add_style_input`` and
+    ``add_rating_input``): missing ones count as zero."""
     first = model.state_encoder[0][0]
     width = obs.shape[1]
     if width == first.in_features:
         return model.state_encoder(obs)
-    assert width == model.config["obs_size"], "obs is neither the plain nor the styled width"
+    plain = model.config["obs_size"]
+    assert width in (plain, plain + model.config.get("style", 0)), "obs is not a width this network reads"
     x = nn.functional.linear(obs, first.weight[:, :width], first.bias)
     for layer in model.state_encoder[0][1:]:
         x = layer(x)
@@ -212,6 +226,32 @@ def add_style_input(model) -> None:
         grown.bias.copy_(old.bias)
     model.state_encoder[0][0] = grown
     model.config["style"] = len(STYLE_TERMS)
+
+
+def add_rating_input(model) -> None:
+    """Widen ``model``'s observation by the rating column, after any style
+    columns, with zero weights, so a trained checkpoint plays exactly as
+    before until it learns."""
+    assert isinstance(model, ActionScoringNet), "only ActionScoringNet reads a rating"
+    if model.config.get("rating"):
+        return
+    old = model.state_encoder[0][0]
+    assert old.in_features == model.config["obs_size"] + model.config.get("style", 0), "unexpected observation width"
+    grown = nn.Linear(old.in_features + 1, old.out_features)
+    with torch.no_grad():
+        grown.weight.zero_()
+        grown.weight[:, : old.in_features] = old.weight
+        grown.bias.copy_(old.bias)
+    model.state_encoder[0][0] = grown.to(old.weight.device)
+    model.config["rating"] = 1
+
+
+def rating_column(rating: np.ndarray) -> np.ndarray:
+    """The rating input [N, 1] float32 for BGA ratings [N]; a missing
+    rating (negative) reads as ``RATING_CENTER``."""
+    rating = np.asarray(rating, np.float64)
+    column = np.where(rating < 0, 0.0, (rating - RATING_CENTER) / RATING_SCALE)
+    return np.clip(column, -RATING_CLIP, RATING_CLIP).astype(np.float32)[:, None]
 
 
 def _linear_relu_chain(layers: nn.Sequential, x: torch.Tensor) -> torch.Tensor:

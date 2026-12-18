@@ -28,12 +28,12 @@ import numpy as np
 import py7wonders
 
 from . import bga_games, bga_watch, people_label, split
+from .people import RATING_BANDS
 
 CATEGORIES = ("civilian", "military", "treasury", "science", "commercial", "guild", "wonder")
 COLOURS = ("brown", "grey", "blue", "yellow", "red", "green", "purple")
 AGES = (1, 2, 3)
 QUANTILES = np.linspace(0.0, 1.0, 21)
-RATING_BANDS = ((0, 1400), (1400, 1500), (1500, 1600), (1600, 1700), (1700, 10_000))
 CARD_COLOUR = {index: colour for index, _name, _age, colour, _effects in py7wonders.catalog()[0]}
 CARD_AGE = {index: age for index, _name, age, _colour, _effects in py7wonders.catalog()[0]}
 

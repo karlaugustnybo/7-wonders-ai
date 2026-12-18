@@ -253,10 +253,11 @@ class Field:
 
 def load_field(spec: str, device, models: dict | None = None) -> Field:
     """Each name is a bot, ``persona:FILE.json``, a hostile seat, or
-    ``PATH[@TEMPERATURE][+COLOUR...][^WEIGHT:ANCHOR]``: a network, sampled
-    at that temperature, building every card of those colours, with the
-    network at ``ANCHOR`` added at ``WEIGHT`` (``Persona``'s anchor), e.g.
-    ``hf:people/best.pt@1^0.05:hf:strong/best.pt``. ``models`` caches
+    ``PATH[@TEMPERATURE][+COLOUR...][~RATING][^WEIGHT:ANCHOR]``: a network,
+    sampled at that temperature, building every card of those colours,
+    playing a player of that BGA rating (a people model that reads one),
+    with the network at ``ANCHOR`` added at ``WEIGHT`` (``Persona``'s
+    anchor), e.g. ``hf:people/best.pt@1~1650^0.05:hf:strong/best.pt``. ``models`` caches
     networks by path, so one file loads once across fields."""
     names = spec.removeprefix(MIX).split("|") if spec.startswith(MIX) else [spec]
     keys = [name if name in BOTS else name.removeprefix("ckpt:") for name in names]
@@ -284,12 +285,13 @@ def load_field(spec: str, device, models: dict | None = None) -> Field:
         weight, _, anchor_path = anchored.partition(":")
         assert bool(weight) == bool(anchor_path), f"an anchor is WEIGHT:PATH in {key}^{anchored}"
         anchor = personas.network(anchor_path, device, models) if anchor_path else None
+        key, _, rating = key.partition("~")
         path, *colours = key.split("+")
         path, _, temperature = path.partition("@")
         unknown = set(colours) - set(personas.COLOURS)
         assert not unknown, f"unknown colours {sorted(unknown)} in {key}"
         bias = personas.named_vector({f"build_{colour}": personas.HOARD_BONUS for colour in colours}, personas.DESCRIPTORS)
-        styles.append(Persona(personas.network(path, device, models), float(temperature or 0), bias, anchor=anchor, anchor_weight=float(weight or 0)))
+        styles.append(Persona(personas.network(path, device, models), float(temperature or 0), bias, anchor=anchor, anchor_weight=float(weight or 0), rating=float(rating) if rating else None))
     return Field(styles, [distinct.index(key) for key in keys])
 
 
