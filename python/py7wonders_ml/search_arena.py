@@ -27,6 +27,14 @@ hostility. ``rival:PATH`` plays to finish ahead of the searcher (1 ahead,
 ``mix:spoil:A|B`` at 3p, or with six entries at 7p the entry's position
 is its distance from the searcher.
 
+``pikl@LAMBDA:SPEC`` seats a people model that plans one move ahead
+(piKL, Jacob et al. 2022): ``SPEC`` is a sampled network name as above
+(``PATH@T...``, ``&DRAWS`` included). Its top ``--pikl-candidates`` moves
+are each played to the end in ``--pikl-worlds`` worlds by its own network,
+greedy in every seat, and it draws a move with probability proportional to
+exp(logit / T + value / LAMBDA): the people policy tilted toward moves that
+pay off. A large LAMBDA plays ``SPEC``; a small one, its search's best move.
+
 The search is ``trainer.search``: the top ``--candidates`` policy moves,
 each played to the end in ``--worlds`` determinized worlds by the network,
 gated by ``--search-z``. ``--candidates 1`` turns it off and gives the
@@ -68,8 +76,11 @@ from .trainer import (  # noqa: E402
     acting_hand_slots,
     observe_threads,
     observe_rows,
+    candidate_means,
     policy_act,
+    sample_moves,
     search,
+    search_worlds,
     step,
 )
 
@@ -82,6 +93,7 @@ MIX = "mix:"
 PERSONA = "persona:"
 SPOIL = "spoil:"
 RIVAL = "rival:"
+PIKL = "pikl@"
 # Columns of VecEnv.finished_breakdowns; guild points count as commercial.
 BREAKDOWN = ("civilian", "military", "treasury", "science", "commercial", "wonder", "total")
 
@@ -154,6 +166,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     ap.add_argument("--spoiler-candidates", type=int, default=4, help="a hostile seat's candidate moves")
     ap.add_argument("--spoiler-worlds", type=int, default=256, help="a hostile seat's worlds per candidate")
+    ap.add_argument("--pikl-candidates", type=int, default=4, help="a pikl@ seat's candidate moves")
+    ap.add_argument("--pikl-worlds", type=int, default=64, help="a pikl@ seat's worlds per candidate")
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for compare")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -167,6 +181,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     assert args.rollout_robust == 0 or args.rollout_personas, "--rollout-robust scores a move per persona"
     assert args.spoiler_candidates >= 2, "a hostile seat searches between moves"
     assert args.spoiler_candidates * args.spoiler_worlds <= BRANCH_TABLES_MAX, "one hostile decision forks too many worlds"
+    assert args.pikl_candidates >= 2, "a pikl@ seat searches between moves"
+    assert args.pikl_candidates * args.pikl_worlds <= BRANCH_TABLES_MAX, "one pikl@ decision forks too many worlds"
     # trainer.search also reads the trainer's experimental rollout flags; the
     # arena plays the play-time search, full network rollouts on fixed worlds.
     args.rollout, args.rollout_depth, args.value_model, args.rollout_sample = "network", 0, None, False
@@ -231,6 +247,17 @@ class Spoiler:
         self.spite = spite
 
 
+class Planner:
+    """A ``pikl@LAMBDA:`` seat: ``persona`` (a sampled people model)
+    tilted toward the moves its search values, by ``kl`` (LAMBDA)."""
+
+    def __init__(self, persona: Persona, kl: float):
+        assert kl > 0, "piKL's lambda is positive"
+        assert persona.temperature > 0, "piKL tilts a sampled people policy: PATH@T"
+        self.persona = persona
+        self.kl = kl
+
+
 class Field:
     """``--opponent`` parsed: the distinct opponents (``styles``: a
     ``Persona``, or a built-in's name) and the mix's entries as style
@@ -248,6 +275,8 @@ class Field:
                 out.extend(style.networks())
             elif isinstance(style, Spoiler):
                 out.append(style.model)
+            elif isinstance(style, Planner):
+                out.extend(style.persona.networks())
         return out
 
 
@@ -284,7 +313,12 @@ def load_field(spec: str, device, models: dict | None = None) -> Field:
             assert head in ("spoil", f"spoil@{head.removeprefix('spoil@')}"), f"unknown spoiler {head}"
             styles.append(Spoiler(personas.network(path, device, models), rival=False, spite=spite))
             continue
-        drawn = network_personas(key, device, models)
+        if key.startswith(PIKL):
+            # pikl@LAMBDA:SPEC; SPEC may hold its own ":" (an anchor).
+            head, _, spec = key.partition(":")
+            drawn = [Planner(persona, float(head.removeprefix(PIKL))) for persona in network_personas(spec, device, models)]
+        else:
+            drawn = network_personas(key, device, models)
         entries[key] = list(range(len(styles), len(styles) + len(drawn)))
         styles.extend(drawn)
     lists = [entries[key] for key in keys]
@@ -383,6 +417,8 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
             if isinstance(style, Spoiler):
                 target = (start + seat_index[theirs] // players) % players  # the searcher's seat
                 choices[seat_index[theirs]] = spoil(args, style, venv, rows, seat_index, theirs, target, bot_rng)
+            elif isinstance(style, Planner):
+                choices[seat_index[theirs]] = plan(args, style, venv, rows, seat_index, theirs, bot_rng)
             else:
                 choices[seat_index[theirs]] = opponent_act(style, venv, rows, seat_index, theirs, bot_rng)
         choices[seat_index[mine]] = choose(args, model, venv, rows, seat_index, np.nonzero(mine)[0], rng)
@@ -413,7 +449,7 @@ def opponent_act(style, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, 
     """Moves for rows ``theirs``, all played by one opponent ``style``.
     Sampled personas draw from ``bot_rng`` like the random bot, so their
     draws do not depend on the search's randomness."""
-    assert not isinstance(style, Spoiler), "a spoiler searches; search_arena's play_round seats it"
+    assert not isinstance(style, (Spoiler, Planner)), "a searching seat is seated by search_arena's play_round"
     if isinstance(style, Persona):
         return style.act(rows.select(torch.from_numpy(theirs)), bot_rng)
     if style == RANDOM:
@@ -452,6 +488,44 @@ def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np
         picked = rows.select(torch.from_numpy(theirs[part]))
         choice[part] = search(model, venv, picked, seat_index[theirs[part]], budget, rng, target=target[part], rival=spoiler.rival, spite=spoiler.spite)[0]
     return choice
+
+
+def plan(args, planner: Planner, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, rng) -> np.ndarray:
+    """A ``pikl@`` seat's moves for rows ``theirs``: among its persona's top
+    ``--pikl-candidates`` moves, one drawn with probability proportional to
+    exp(logit / T + mean rank score / lambda), the means over
+    ``--pikl-worlds`` shared worlds played out by the persona's network,
+    greedy (without its anchor or inputs). Rows with one move play it.
+    It draws from ``rng``, the deal-seeded generator."""
+    persona = planner.persona
+    picked = rows.select(torch.from_numpy(theirs))
+    counts, offsets = picked.counts.numpy(), picked.offsets.numpy()
+    logits = persona.logits(picked)
+    choice = sample_moves(logits, counts, offsets, persona.temperature, rng)
+    candidates, prior = top_logits(logits, counts, offsets, args.pikl_candidates)
+    valid = np.isfinite(prior)
+    budget = argparse.Namespace(**{**vars(args), "candidates": args.pikl_candidates, "worlds": args.pikl_worlds, "search_worlds_max": 0})
+    open_rows = np.nonzero(counts > 1)[0]
+    chunk = BRANCH_TABLES_MAX // (budget.candidates * budget.worlds)
+    for start in range(0, len(open_rows), chunk):
+        part = open_rows[start : start + chunk]
+        chosen = (candidates[part], valid[part])
+        _, _, per_world = search_worlds(persona.model, venv, picked.select(torch.from_numpy(part)), seat_index[theirs[part]], budget, rng, chosen=chosen)
+        value = candidate_means(per_world, valid[part])
+        # Gumbel-max over exp(logit / T + value / lambda); invalid candidates stay -inf.
+        score = prior[part] / persona.temperature + value / planner.kl + rng.gumbel(size=value.shape)
+        choice[part] = candidates[part][np.arange(len(part)), score.argmax(1)]
+    return choice
+
+
+def top_logits(logits: np.ndarray, counts: np.ndarray, offsets: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+    """Per row of the flat ``logits``: its ``k`` highest-scored moves, best
+    first, and their logits [N, k], -inf where a row has fewer moves."""
+    slots = np.arange(max(int(counts.max()), k))
+    legal = slots[None, :] < counts[:, None]
+    scores = np.where(legal, logits[np.minimum(offsets[:, None] + slots[None, :], len(logits) - 1)], -np.inf)
+    candidates = np.argsort(-scores, axis=1, kind="stable")[:, :k]
+    return candidates, np.take_along_axis(scores, candidates, 1)
 
 
 if __name__ == "__main__":

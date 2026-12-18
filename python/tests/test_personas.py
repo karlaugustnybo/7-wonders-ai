@@ -139,3 +139,30 @@ def test_ppo_opponents_read_field_specs(tmp_path):
     assert league.names == [f"field:{path}@1&3#{n}" for n in range(3)] + [CHAMPION]
     assert all(member.latent is not None for member in league.members[:3])
     assert league.members[3].plain()
+
+
+def test_top_logits_ranks_moves_and_marks_missing_ones():
+    from py7wonders_ml.search_arena import top_logits
+
+    # Row 0 has three moves, row 1 one.
+    logits = np.array([0.5, 2.0, 1.0, 7.0])
+    candidates, prior = top_logits(logits, np.array([3, 1]), np.array([0, 3]), 2)
+    assert candidates[0].tolist() == [1, 2]
+    assert prior[0].tolist() == [2.0, 1.0]
+    assert candidates[1, 0] == 0 and prior[1, 0] == 7.0
+    assert prior[1, 1] == -np.inf
+
+
+def test_pikl_seats_plan_and_finish_their_games():
+    from py7wonders_ml.search_arena import Planner, parse_args, play
+
+    field = load_field(f"pikl@0.1:{CHAMPION}@1", "cpu")
+    assert isinstance(field.styles[0], Planner) and field.styles[0].kl == 0.1
+    with pytest.raises(AssertionError):
+        load_field(f"pikl@0.1:{CHAMPION}", "cpu")  # greedy: nothing to tilt
+    with pytest.raises(AssertionError):
+        load_field(f"pikl@0:{CHAMPION}@1", "cpu")
+    args = parse_args(["--model", CHAMPION, "--opponent", "unused", "--players", "3", "--tables", "2", "--candidates", "1", "--pikl-worlds", "2", "--device", "cpu"])
+    model = action_net.load(CHAMPION)
+    rank, points, _, _ = play(args, model, field, 3, np.random.default_rng(0))
+    assert len(rank) == 2 and np.isfinite(points).all()

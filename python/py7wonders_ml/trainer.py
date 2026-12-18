@@ -1758,17 +1758,20 @@ def search_worlds(
     target: np.ndarray | None = None,
     rival: bool = False,
     spite: float = 1.0,
+    chosen: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``search``'s rollouts: per row its candidates (the policy's top
-    ``--candidates`` moves, best first) [N, K], which exist [N, K], and the
+    ``--candidates`` moves, best first, or ``chosen``: candidates and which
+    exist, from another prior) [N, K], which exist [N, K], and the
     root's rank score in each world for each candidate [N, worlds_max, K],
     NaN where not played. With ``target`` (a seat per row), the target
     seat's rank score negated (blended with the root's by ``spite``), or
     with ``rival`` whether the root finished ahead of it, in place of the
     root's rank score."""
     players = venv.players
-    candidates, valid = top_moves(model, rows, args.candidates)
+    candidates, valid = top_moves(model, rows, args.candidates) if chosen is None else chosen
     n, k = candidates.shape
+    assert n == len(rows), "one row of candidates per row"
     assert k >= 2, "search needs an alternative to the policy's top move"
     counts = rows.counts.numpy()
     worlds_max = max(args.worlds, args.search_worlds_max)
