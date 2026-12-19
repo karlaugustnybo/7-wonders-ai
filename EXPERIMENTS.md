@@ -2311,6 +2311,21 @@ finished tables per iteration, split over the counts). Control:
 bref1-ppo-a. Judged on the 4p half-A planning field and the standard
 suite; a forks stage follows if it leads.
 
+Result (finished 15:08 CET, 22,000 iterations): best quick-random strength
+30.2 against bref1-ppo-a's 54.0, behind from the first eval (18.9 against
+42.6 at 2,000). The counts suite (network alone, Day sides) shows it loses
+at every count, including the 4-6p it was meant to gain:
+
+| vs champion, rank score | 3p | 4p | 5p | 6p | 7p | counts strength |
+|---|---|---|---|---|---|---|
+| bref1-ppo-a (3p and 7p) | 48.3 | 50.5 | 52.4 | 49.3 | 51.1 | 50.3 ± 1.3 |
+| bref2-counts (3-7p) | 22.3 | 33.2 | 33.0 | 32.8 | 31.8 | 30.6 ± 1.3 |
+
+Points at 4p against the champion: 49.7 against 53.8 (wins 10.5% against
+26.0%). Rejected without the planning-field arena; no forks stage. Training
+on 3p and 7p already carries over to the counts in between, and spreading
+the same tables over five counts only slows learning.
+
 ## 2026-12-19: The z gate on the planning field (f10, molab, queued)
 
 The app's planned search (y5, piKL rollouts) at z = 2 (f10-pikl-z2) and
