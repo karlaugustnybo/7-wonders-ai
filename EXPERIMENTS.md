@@ -2310,3 +2310,12 @@ bref2-counts is bref1-ppo-a with `--players 3,4,5,6,7` (the same 1,024
 finished tables per iteration, split over the counts). Control:
 bref1-ppo-a. Judged on the 4p half-A planning field and the standard
 suite; a forks stage follows if it leads.
+
+## 2026-12-19: The z gate on the planning field (f10, molab, queued)
+
+The app's planned search (y5, piKL rollouts) at z = 2 (f10-pikl-z2) and
+z = 0.5 (f10-pikl-z05) against f7-l003's field, paired with
+f9-pikl-rollouts (z = 1). c1-c3 found that the search's gain over the
+network's top move transfers to real tables at only 0.09-0.17; this asks
+whether the arena itself prefers a different gate on the field that
+matches real results.
