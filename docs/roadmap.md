@@ -462,6 +462,14 @@ What the data can change for the agent:
     set the gate to about 1/slope and calibrate the displayed win chances.
   - Each setting is chosen on validation and confirmed once on test, at
     the phase's end.
+  - Round 1 (c1-c3, 2026-12-19; EXPERIMENTS.md "Do the search's gains
+    show up at real tables?"): slopes 0.25-0.36, and the part the z gate
+    controls, the search's gain over the network's top move, transfers at
+    only 0.09-0.17. Still positive, so z = 1 stays. Chosen: piKL rollouts
+    (pf2-a-e120@1^0.05:y5, c2), best on every measure and +6 points of win
+    in the arena (f6 against f4). The app needs `^WEIGHT:ANCHOR` rollouts
+    (tracker_api and the Settings picker) before it can use them. Next:
+    an isotonic map for the displayed win chances, fitted on val.
 - **Calibrated win chances.** The search's win chance for each move
   should mean what it says on real tables: 30% should win about 30% of the
   time.
