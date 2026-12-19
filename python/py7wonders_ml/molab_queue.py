@@ -17,7 +17,10 @@ server, is skipped. At most ``--slots`` runs train at once; the rest wait in
 queue order. An entry with an argument ``hf:RUN/...`` naming another queued
 run waits until RUN has exited cleanly, so a recipe's stages can be queued
 together; if RUN fails, its dependents are never started. Events go to
-``queue/worker.log`` in the repo.
+``queue/worker.log`` in the repo, with a health line (sandbox memory, load,
+each run's resident memory) every ``HEALTH_S`` seconds. No run starts while
+the sandbox uses more than ``START_MEMORY_SHARE_MAX`` of its memory: molab
+reclaims the whole sandbox, every run with it, when memory runs out.
 
     python -m py7wonders_ml.molab_queue --repo USER/7-wonders-checkpoints
 """
@@ -51,6 +54,8 @@ class Entry:
 
 
 SLOTS_DEFAULT = 4  # molab's CPU allotment; one trainer per core
+HEALTH_S = 300  # seconds between memory and load lines in the worker log
+START_MEMORY_SHARE_MAX = 0.6  # no new run while the sandbox uses more of its memory
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -65,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     failed: set[str] = set()
     refused: set[str] = set()  # entries never started because a dependency failed
     last_error: str | None = None
+    health_next = 0.0
+    memory_held = False
     deadline = time.monotonic() + args.hours * 3600
     log(api, args, log_path, f"worker up at {git('log', '-1', '--format=%h %s')}, slots={args.slots}")
     # Bounded on purpose: molab ends every session after 12 hours anyway.
@@ -98,7 +105,20 @@ def main(argv: list[str] | None = None) -> int:
             if entry.name not in refused:
                 refused.add(entry.name)
                 log(api, args, log_path, f"{entry.name} not started: it reads a run that failed ({', '.join(sorted(dependencies(entry) & failed))})")
-        for entry in ready[: max(0, args.slots - len(live))]:
+        if time.monotonic() >= health_next:
+            health_next = time.monotonic() + HEALTH_S
+            log(api, args, log_path, health(live))
+        free = max(0, args.slots - len(live))
+        if ready[:free] and memory_share() > START_MEMORY_SHARE_MAX:
+            # Two sessions died within minutes of a run starting beside label
+            # runs; a start waits for room rather than risking every run.
+            if not memory_held:
+                log(api, args, log_path, f"start held: memory {memory_share():.0%} used; {health(live)}")
+            memory_held = True
+            free = 0
+        else:
+            memory_held = False
+        for entry in ready[:free]:
             try:
                 live[entry.name] = start(api, args, entry)
                 log(api, args, log_path, f"{entry.name} started: {entry.ref} {entry.mode} {' '.join(entry.args)}")
@@ -248,6 +268,54 @@ def log(api: HfApi, args: argparse.Namespace, log_path: Path, message: str) -> N
         api.upload_file(path_or_fileobj=str(log_path), path_in_repo=WORKER_LOG, repo_id=args.repo)
     except Exception as error:  # noqa: BLE001 - the local log keeps the line
         print(f"worker log upload failed: {error!r}", file=sys.stderr, flush=True)
+
+
+def memory_bytes() -> tuple[int, int] | None:
+    """(used, limit) of the sandbox: its cgroup when it has a limit, else the
+    machine. None where neither is readable (not Linux)."""
+    cgroup = Path("/sys/fs/cgroup")
+    # cgroup v2 names, then v1's; a v1 "no limit" is a huge number, not "max".
+    for used_file, limit_file in (("memory.current", "memory.max"), ("memory/memory.usage_in_bytes", "memory/memory.limit_in_bytes")):
+        try:
+            limit = (cgroup / limit_file).read_text().strip()
+            if limit != "max" and int(limit) < 2**50:
+                return int((cgroup / used_file).read_text()), int(limit)
+        except (OSError, ValueError):
+            continue
+    try:
+        fields = {
+            line.split(":")[0]: int(line.split()[1]) * 1024
+            for line in Path("/proc/meminfo").read_text().splitlines()
+        }
+    except OSError:
+        return None
+    return fields["MemTotal"] - fields["MemAvailable"], fields["MemTotal"]
+
+
+def memory_share() -> float:
+    usage = memory_bytes()
+    return 0.0 if usage is None else usage[0] / usage[1]
+
+
+def health(live: dict[str, subprocess.Popen]) -> str:
+    """One line: sandbox memory, load, and each run's resident memory (its
+    process group, since every run leads its own session)."""
+    usage = memory_bytes()
+    memory = "memory ?" if usage is None else f"memory {usage[0] / 2**30:.1f}/{usage[1] / 2**30:.1f} GB"
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else float("nan")
+    groups = {p.pid: name for name, p in live.items()}
+    rss: dict[str, int] = dict.fromkeys(live, 0)
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # Fields after the parenthesised command: state ppid pgrp ...; rss is field 24 (pages).
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue  # the process ended while we read
+        name = groups.get(int(fields[2]))
+        if name is not None:
+            rss[name] += int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+    runs = " ".join(f"{name}={size / 2**30:.1f}G" for name, size in rss.items())
+    return f"health: {memory}, load {load:.1f}; {runs}"
 
 
 def git(*args: str, cwd: Path = REPO) -> str:
