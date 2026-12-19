@@ -550,6 +550,12 @@ y5 (256871d). Commands are in each run's `command.txt` on the hub.
   (see "How models are judged"). If it falls short, the dropped
   steps are the first suspects: rerun the faithful chain from the point
   where B-ref falls behind y5's lineage, not the whole of it.
+- **Accepted 2026-12-19** (`bref1-forks-a/best.pt`; EXPERIMENTS.md,
+  "B-ref and the people learning curve"): level with y5 on the people
+  field greedy (73.6 against 70.5) and with search (83.4 against 85.9),
+  and on random and Night boards (+0.9 ± 2.1). One exception: -2.6 ± 2.2
+  on Day-only boards, just past noise, taken as the price of random sides
+  (5 of 313 real tables are all Day).
 
 ### New ideas against B-ref
 
