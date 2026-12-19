@@ -2404,3 +2404,26 @@ y5 greedy against each field (4p, random sides, 320 tables, same deals):
   held-out rollout personas for the app's search; the searched y5 against
   the distilled field, compared with f9-pikl-rollouts (44.4%, 58.1), checks
   that the match holds with search too.
+
+## 2026-12-19: Search more when unsure, and personas per count (f11, molab)
+
+The app's search (y5, top 4 moves, z = 1) against f7-l003's planning
+field, 320 tables, random sides, paired with f9-pikl-rollouts (256 fixed
+worlds, 44.4% / 58.1). f11-adapt-2k keeps adding worlds, up to 2048, while
+the top two moves are within the gate; this is the "search more when it
+isn't confident" idea from real games. f11-3p/5p/7p ask, per count,
+whether pf2-a planning-free people (with a pinch of y5) or people-a at
+T = 0.3 make the better rollout personas.
+
+| run | AI wins | points | vs 256 fixed (paired) |
+|---|---|---|---|
+| 256 fixed worlds (f9-pikl-rollouts) | 44.4% | 58.1 | |
+| adaptive to 2048 (f11-adapt-2k) | 45.9% | 58.2 | +0.8 ± 4.4 |
+
+- Searching on until confident does not measurably help: +0.8 ± 4.4 is
+  noise and the points match. The app keeps 256 fixed worlds.
+  f11-fixed-1k-r (1024 fixed worlds, rerun after the molab session died)
+  checks whether more worlds help at all.
+- 3p, pf2-a personas (f11-3p-pikl): 56.2% wins, 58.3 points, opponents
+  52.4. Its people-a twin (f11-3p-ppl) and the 5p and 7p pairs were lost
+  with the session and are queued again.
