@@ -1368,6 +1368,22 @@ suspect if the people-field test also falls short. That test (b1-*, queued
 at 219813f) plays both on f4's field, 4p, random sides, 320 tables, with
 the app's search (4 x 256, z = 1, people-a@0.3 rollouts) and without.
 
+b1 results (people field pf2-b-e120@1^0.05:big-ppo-shaping-2, 4p, random
+sides, the same 320 deals; strength / win / points):
+
+| | B-ref | y5 |
+|---|---|---|
+| greedy | 73.6 / 49.4% / 58.1 | 70.5 / 46.2% / 57.5 |
+| app's search | 83.4 / 65.6% / 59.9 | 85.9 / 69.1% / 59.6 |
+
+Each gap is inside the ±2.6-3.6 intervals, and they point opposite ways
+(the runs saved no per-table files, so no paired test). y5 with search
+reproduces f4 exactly (69.1%, 59.6), as the same code and deals should.
+**B-ref is accepted as the reference** with one exception to the rule:
+it loses the Day-only standard suite by 2.6 ± 2.2, just past noise. Day
+tables are 5 of 313 real BGA tables, and B-ref gains as much on random and
+Night boards, so the gap reads as the price of training on random sides.
+
 **People-model learning curve** (pf2-curve-NNN): y5 fine-tuned on half A
 of base-v2 train, limited to the first N games, 30 epochs, judged on val.
 Uniform play scores 2.044 val log-loss.
@@ -2018,3 +2034,32 @@ holds:
   net's; f8-pplsearch (pikl@0.45 on pf2-b-e120@1.3) is the fitted model.
 - By rating (c2): lambda 1.11 at 1300-1488, 0.49 at 1488-1582, 0.35 at
   1582-1871; the same order with c1 and c3 playouts.
+
+## 2026-12-19: Train against people, 25-minute screens (p1, molab)
+
+PPO from y5 for 25 minutes with B-ref's settings (random sides, shaping
+0.5, a quarter self-play), a share of the opponents piKL people seats from
+half B (pf2-b-e120@1^0.05:y5): p1-ctrl none, p1-ppl25 and p1-ppl50.
+Judged greedy against the held-out half-A field
+(pf2-a-e120@1^0.05:big-ppo-shaping-2, 4p, random sides, 320 tables,
+local) and on the standard suite:
+
+| model | half-A field | vs p1-ctrl (paired) | standard |
+|---|---|---|---|
+| y5 (the init) | 76.1 / 53.1% / 58.0 | +6.0 ± 4.2 | 56.5 |
+| p1-ctrl | 70.2 / 47.2% / 57.3 | | 52.8 |
+| p1-ppl25 | 72.9 / 48.4% / 56.9 | +2.8 ± 3.9 | 50.8 |
+| p1-ppl50 | 72.8 / 48.4% / 57.2 | +2.7 ± 3.9 | 53.2 |
+
+- 25 minutes of PPO from y5 costs strength on both measures, as pp0/pp1
+  found: fine-tuning y5 with fresh optimiser state drifts before it gains.
+- People opponents lean ahead of the control on the people field (+2.7 to
+  +2.8, both short of significance) and not on the standard suite. Not a
+  Phase 1 winner; the idea stays a B2 candidate (B-ref plus people seats,
+  full length), where a long run can get past the drift.
+
+**pf5 failed by design**: a training player's latent learned from the same
+later moves it was scored on, so it memorised them (train log-loss 0.45
+and 0.13 at 8 and 32 numbers; best val-late 1.04 and 1.06 at epoch 5,
+against pf3-b-rating's 0.955). c3097de fits training vectors on age-I rows
+only, as validation does; pf6-b-lat8 and pf6-b-lat32 rerun it.
