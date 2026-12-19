@@ -165,6 +165,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     # only half the time, so the search overrides it only where worlds agree.
     ap.add_argument("--search-z", type=float, default=1.0, help="keep the policy's top move unless the best candidate beats it by this paired z-score")
     ap.add_argument(
+        "--search-worlds-max",
+        type=int,
+        default=0,
+        help="search more when unsure: a decision still undecided after --worlds worlds plays --worlds more, up to this many (trainer.SEARCH_STOP_Z)",
+    )
+    ap.add_argument(
         "--rollout-opponent-temperature",
         type=float,
         default=0.0,
@@ -192,6 +198,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args.players = [int(p) for p in args.players.split(",")]
     assert args.candidates >= 1, "--candidates 1 is no search"
     assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one decision forks too many worlds"
+    if args.search_worlds_max:
+        assert args.search_worlds_max > args.worlds, "--search-worlds-max is above --worlds"
+        assert args.search_worlds_max % args.worlds == 0, "worlds are added --worlds at a time"
     assert args.rollout_opponent_temperature >= 0, "a temperature is not negative"
     if args.rollout_personas:
         assert args.rollout_opponent_temperature == 0, "personas carry their own temperatures"
@@ -201,9 +210,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     assert args.pikl_candidates >= 2, "a pikl@ seat searches between moves"
     assert args.pikl_candidates * args.pikl_worlds <= BRANCH_TABLES_MAX, "one pikl@ decision forks too many worlds"
     # trainer.search also reads the trainer's experimental rollout flags; the
-    # arena plays the play-time search, full network rollouts on fixed worlds.
+    # arena plays the play-time search: full network rollouts, fixed worlds
+    # unless --search-worlds-max.
     args.rollout, args.rollout_depth, args.value_model, args.rollout_sample = "network", 0, None, False
-    args.search_oracle, args.search_worlds_max = False, 0
+    args.search_oracle = False
     return args
 
 
