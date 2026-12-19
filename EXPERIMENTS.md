@@ -2284,3 +2284,13 @@ people net, same deals: the AI 34.1% wins / 56.3 points, opponents 53.3
 1.1 points. Stronger playouts barely sharpen the planners; at lambda 0.03
 the field is already as strong as the playouts can make it. f7-l003 stays
 the judging field (cheaper, same answer).
+
+## 2026-12-19: B2, B-ref trained on every player count (bref2-counts, molab, queued)
+
+B-ref trains at 3 and 7 players only; the user's real tables are mostly
+4p. Wave 3's 25-minute all-counts screen lost 7.1, but a short screen
+mostly measures drift, so the roadmap asked for a full-length rerun.
+bref2-counts is bref1-ppo-a with `--players 3,4,5,6,7` (the same 1,024
+finished tables per iteration, split over the counts). Control:
+bref1-ppo-a. Judged on the 4p half-A planning field and the standard
+suite; a forks stage follows if it leads.
