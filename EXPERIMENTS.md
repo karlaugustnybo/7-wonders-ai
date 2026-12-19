@@ -1969,6 +1969,16 @@ points**.
   points of win). Together with c1-c3 (best transfer and calibration on
   real val games), all three measures now choose piKL rollouts.
 
+f9-bref-r, B-ref (bref1-forks-a) advising in y5's place, people-a@0.3
+rollouts as the app, same field and deals: 38.8% wins / 57.6 points
+(opponents 53.1, science 14.5). Against f7-l003: **+3.0 ± 4.5 strength,
++1.1 ± 0.9 points**.
+
+- B-ref leans ahead of y5 as the advising network, short of significance,
+  and by half of what the rollout switch gives. Not enough alone to swap
+  the app's network. f9-bref-pikl (queued) runs B-ref with piKL rollouts
+  anchored to itself, the combination the app would ship.
+
 ## 2026-12-18: Initialise from people (Phase 1b, p2, queued)
 
 Is human play a better PPO start than the tuned-bot clone? p2-init-people
