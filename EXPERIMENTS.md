@@ -2363,3 +2363,44 @@ matches real results.
   worse, just short of significance, giving back most of what the search
   adds over the network's top move. z = 1 stays. With c1-c3's low
   transfer at real tables, nothing argues for moving it either way.
+
+## 2026-12-19: Distilling the planning field into one network (planner-b, molab + local)
+
+The planning field (piKL people that play out their top 4 moves in 64
+worlds, f7-l003) matches real 4p tables but costs 256 rollouts per
+opponent decision, too slow for PPO opponents. planner-b-label
+(0a65260) seats the half-B planner (pikl@0.03:pf2-b-e120@1^0.05:
+big-ppo-shaping-2) at every seat of 256 tables per count, 3-7p, random
+sides, and stores each decision's candidates, means and prior; `fit`
+trains toward softmax(prior + mean / λ) over the candidates. A game cycle
+takes 89 minutes on the shared GPU (rows settle when their game ends):
+shard 0 is 107,597 rows (3p 13,400 ... 7p 29,397).
+
+Fit on shard 0 alone (local, CPU, 20 epochs in a minute, init pf2-b-e120):
+held-out policy loss 0.965 → 0.796, agreement with the planner's draw
+0.674 → 0.746, still falling at epoch 20 with train and held-out close.
+
+y5 greedy against each field (4p, random sides, 320 tables, same deals):
+
+| field | y5 wins | y5 points | opponents | y5 science |
+|---|---|---|---|---|
+| people, no planning (pf2-b@1^0.05) | 46.2% | 57.5 | 51.0 | 15.8 |
+| the same at T = 0.2 | 32.8% | 55.6 | 53.4 | 15.7 |
+| distilled, 1 shard, T = 1 | 42.5% | 57.7 | 51.9 | 12.9 |
+| distilled, 1 shard, T = 0.5 | 29.7% | 56.8 | 54.2 | 12.5 |
+| **distilled, 1 shard, T = 0.2** | **24.1%** | 56.0 | **55.0** | **11.1** |
+| **planning field (f9-greedy)** | **23.4%** | 54.4 | **54.3** | **11.4** |
+
+- At T = 0.2 the distilled network plays like the planning field against
+  greedy y5: wins, opponents' points and the science it lets y5 reach all
+  match. Sharpening the undistilled people net does not get there (32.8%,
+  science 15.7): denying science is what the planners learned to do, and
+  the distillation carries it.
+- The fit's distribution is flatter than its targets (it underfits one
+  shard), which T = 0.2 compensates. More shards should need less.
+- Next: fit on more shards, then B-ref PPO against the distilled field
+  (half B) at opponent shares 0.33 and 0.67, judged on half A. A half-A
+  distilled field (planner-a-label) gives held-out judging in seconds and
+  held-out rollout personas for the app's search; the searched y5 against
+  the distilled field, compared with f9-pikl-rollouts (44.4%, 58.1), checks
+  that the match holds with search too.
