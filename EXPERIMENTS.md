@@ -2269,3 +2269,11 @@ planners. Real tables: 39% wins, 57.1 points, opponents 50.8.
   seats win 8.8% and score 46.9. Both fits share T 1.3, which flattens the
   people net; that, not the playouts, is what weakens the field. f7-l003's
   sharp planners (lambda 0.03, T 1) stay the judging field.
+
+f8-plan-strong-l003, f7-l003's planners playing out their candidates
+with the strong net (`--pikl-rollout big-ppo-shaping-2`) in place of the
+people net, same deals: the AI 34.1% wins / 56.3 points, opponents 53.3
+(planners win 21.8% each). Against f7-l003: -2.9 ± 5.0 strength, -0.2 ±
+1.1 points. Stronger playouts barely sharpen the planners; at lambda 0.03
+the field is already as strong as the playouts can make it. f7-l003 stays
+the judging field (cheaper, same answer).
