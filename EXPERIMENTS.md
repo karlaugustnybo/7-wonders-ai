@@ -1985,6 +1985,26 @@ random sides, 320 tables, local):
   iterations from the people clone; bref1-ppo-a's log is its control. If it
   ends above ~53, a B-ref built on the people clone (B2) is next.
 
+p3-ppo-people (8,000 iterations, 86 minutes) against bref1-ppo-a:
+
+| iterations | 2,000 | 4,000 | 6,000 | 8,000 |
+|---|---|---|---|---|
+| p3 (people clone) quick | 47.1 | 47.8 | 50.2 | 52.1 |
+| bref1-ppo-a (tuned clone) quick | 42.6 | 44.7 | 45.7 | 52.9 |
+
+| model | standard | half-B field (greedy, 4p) |
+|---|---|---|
+| p3 best (8,000) | 47.4 | 69.5 / 45.9% / 56.1 |
+| bref1-ppo-a best (of 22,000) | 49.8 | 67.4 / 41.6% / 56.1 |
+
+Paired: standard -2.4 ± 2.5, field +2.1 ± 4.4, both not significant.
+
+- The people start leads for the first 6,000 iterations, then the tuned
+  start catches up: both reach the same plateau. Human play is a faster
+  start, not a higher ceiling.
+- Not worth a B2 rebuild on its own. It stays an option if a later recipe
+  needs a quicker first stage.
+
 ## 2026-12-18: Does sabotage pay the saboteur? (h1-h3)
 
 k1/k7/k8 showed one hostile searching seat sinks the AI (77% -> 10-25%
