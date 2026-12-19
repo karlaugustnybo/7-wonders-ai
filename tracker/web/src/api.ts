@@ -197,7 +197,7 @@ export type SidesEvent =
   | { type: "progress"; worlds: number; results: [SearchResult, SearchResult] };
 
 export type SearchEvent =
-  | { type: "start"; value: number | null; actions: Move[]; worlds: number; rollouts: string }
+  | { type: "start"; value: number | null; actions: Move[]; worlds: number; moves: number; rollouts: string }
   | { type: "progress"; worlds: number; results: (SearchResult | null)[] };
 
 /** The app's one choice. The server picks the network and how the search

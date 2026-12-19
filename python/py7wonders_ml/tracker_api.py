@@ -551,7 +551,8 @@ class Advisor:
         moves_max = body.get("moves", settings.moves)
         if moves_max is not None:
             moves_max = checked_int(moves_max, "moves", 1, MOVES_MAX)
-        yield {"type": "start", "value": value, "actions": actions, "worlds": worlds, "rollouts": rollouts}
+        searched_count = min(moves_max or len(actions), len(actions))
+        yield {"type": "start", "value": value, "actions": actions, "worlds": worlds, "moves": searched_count, "rollouts": rollouts}
         if not actions:
             return
         last: list[dict] = []  # the latest progress event, kept however the search ends
