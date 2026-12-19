@@ -454,9 +454,12 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
     seat_rank = np.full((tables, players), np.nan)
     seat_points = np.full((tables, players), np.nan)
     # Every table plays one deal; tables re-dealt after finishing are ignored.
-    for _ in range(64):
+    started = time.perf_counter()
+    for turn in range(64):
         if not np.isnan(rank).any():
             break
+        # A long arena prints nothing else until it ends; this line shows it is alive.
+        print(f"    turn {turn}  tables finished {tables - np.isnan(rank).sum()}/{tables}  ({time.perf_counter() - started:.0f} s)", flush=True)
         rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
         choices = np.full(tables * players, -1, np.int32)
         mine = searcher[seat_index]
