@@ -482,7 +482,8 @@ What the data can change for the agent:
     rollouts (`--rollouts` and requests); the Settings picker and the
     default switch wait for the user's OK. f9 (2026-12-19) confirms the
     choice on the planning field that matches real tables: +1.6 ± 1.0
-    points, 44% against 35% wins.
+    points, 44% against 35% wins. B-ref in y5's place adds nothing once
+    the rollouts are piKL (-0.9 ± 4.4), so the app keeps y5.
   - Calibration (2026-12-19, EXPERIMENTS.md "Calibrated win chances"):
     every setting is overconfident. A two-number map, sigmoid(a logit(p)
     + b), matches isotonic regression; for piKL rollouts at 256 worlds
