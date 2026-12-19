@@ -1979,6 +1979,16 @@ rollouts as the app, same field and deals: 38.8% wins / 57.6 points
   the app's network. f9-bref-pikl (queued) runs B-ref with piKL rollouts
   anchored to itself, the combination the app would ship.
 
+f9-bref-pikl, B-ref advising with piKL rollouts anchored to itself
+(pf2-a-e120@1^0.05:bref1-forks-a), same deals: 42.8% wins / 57.5 points
+(opponents 52.9). Against y5 with piKL rollouts (f9-pikl-rollouts):
+**-0.9 ± 4.4 strength, -0.6 ± 0.9 points**.
+
+- The two gains don't add: with piKL rollouts the advising network makes
+  no measurable difference. The app keeps y5 and changes only its
+  rollouts (pending the user's OK). B-ref replaces y5 only if a B2 model
+  beats it.
+
 ## 2026-12-18: Initialise from people (Phase 1b, p2, queued)
 
 Is human play a better PPO start than the tuned-bot clone? p2-init-people
