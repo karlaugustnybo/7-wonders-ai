@@ -42,7 +42,11 @@ and game by (game, rating, final score, side), which collide only when two
 seats tie on all three. To judge it honestly, a held-out player's vector
 is fitted from their age-I moves alone, with the network frozen, and the
 log-loss is scored on their ages II-III ("-late" splits, which a run
-without the latent also reports). The checkpoint keeps a bank of the
+without the latent also reports). Training matches that: a training
+vector learns from its player's age-I rows only, and their later rows read
+it without passing gradient back, so it cannot store the moves it is then
+asked to predict (pf5, which let it, memorised them: train log-loss 0.13,
+val-late worse every epoch after the fifth). The checkpoint keeps a bank of the
 fitted training vectors; ``search_arena``'s ``&DRAWS`` seats them.
 
 ``people_baselines`` scores simpler models (card popularity, a conditional
@@ -198,14 +202,20 @@ def run_epochs(args, model, anchor, splits: dict[str, Rows], late: dict, latent:
 
 class TrainLatent:
     """The training players' vectors, one per player in a game, fitted with
-    the network. The unit Gaussian prior is spread over a player's rows, so
+    the network on the player's age-I rows, as ``fit_latents`` fits a
+    held-out player's. The unit Gaussian prior is spread over those rows, so
     a minibatch's mean loss stays an unbiased share of the whole objective."""
 
     def __init__(self, size: int, labels: dict[str, np.ndarray], lr: float, device: str):
         player, rows_per_player = player_games(labels)
+        early = labels["turn"] < LATE_TURN
+        early_rows_per_player = np.bincount(player[early], minlength=len(rows_per_player))
         self.players = len(rows_per_player)
         self.player = torch.from_numpy(player).to(device)
-        self.prior_weight = torch.from_numpy(0.5 / rows_per_player[player]).float().to(device)
+        self.early = torch.from_numpy(early).to(device)
+        # Late rows carry no prior: their vector gets no gradient from them.
+        prior_weight = np.where(early, 0.5 / np.maximum(1, early_rows_per_player[player]), 0.0)
+        self.prior_weight = torch.from_numpy(prior_weight).float().to(device)
         generator = torch.Generator().manual_seed(0)
         # Small and random: the network's latent weights start at zero, so
         # the vectors must differ for those weights to learn anything.
@@ -216,9 +226,15 @@ class TrainLatent:
         self.optimizer = torch.optim.SparseAdam(self.table.parameters(), lr=lr)
 
     def rows(self, index: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """The vectors [B, K] of rows ``index`` and their prior loss [B]."""
+        """The vectors [B, K] of rows ``index`` and their prior loss [B]; a
+        late row reads its vector outside autograd, so only age-I rows fit
+        it (a zero gradient would still move it through SparseAdam's momentum)."""
         index = index.to(self.player.device)
-        z = self.table(self.player[index])
+        player = self.player[index]
+        early = torch.nonzero(self.early[index], as_tuple=True)[0]
+        z = self.table.weight.detach()[player]
+        if len(early):
+            z = z.index_put((early,), self.table(player[early]))
         return z, self.prior_weight[index] * z.pow(2).sum(1)
 
     def bank(self) -> torch.Tensor:

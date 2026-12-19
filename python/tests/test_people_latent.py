@@ -99,3 +99,29 @@ def test_fitted_vectors_lower_the_age_one_loss():
     fitted = people.evaluate(model, split.early, 16_384, vectors[split.early_player])
     assert fitted["log_loss"] < zero["log_loss"]
     assert all(p.requires_grad for p in model.parameters()), "the network thaws afterwards"
+
+
+def test_training_vectors_learn_from_age_one_rows_only():
+    # Player 0 has an age-I row (0) and a later row (1); player 1 only a later row (2).
+    labels = {
+        "game_index": np.array([0, 0, 0]),
+        "elo": np.array([1500, 1500, 1600]),
+        "score": np.array([50, 50, 50]),
+        "night": np.array([0, 0, 0]),
+        "turn": np.array([2, 9, 9]),
+    }
+    latent = people.TrainLatent(2, labels, 0.1, "cpu")
+    before = latent.table.weight.detach().clone()
+
+    z, prior = latent.rows(torch.tensor([1, 2]))
+    assert not z.requires_grad and not prior.requires_grad, "later rows give their vectors no gradient"
+    latent.optimizer.zero_grad()
+    z, prior = latent.rows(torch.tensor([0, 1, 2]))
+    (z.sum() + prior.sum()).backward()
+    latent.optimizer.step()
+    moved = (latent.table.weight.detach() - before).abs().sum(1)
+    player = latent.player
+    assert moved[player[0]] > 0, "an age-I row fits its player's vector"
+    assert moved[player[2]] == 0, "the other player's vector stays"
+    _, prior = latent.rows(torch.tensor([0, 1, 2]))
+    assert prior[0] > 0 and prior[1] == 0 and prior[2] == 0, "the prior sits on age-I rows"
