@@ -134,6 +134,28 @@ reliability = 2 * r_ab / (1 + r_ab)
 top_slope = slope([s["regret_top_points_rel"] for s in all_seats], [s["final_rel"] for s in all_seats])
 print(f"  reliability of a seat's top-move regret {reliability:.2f}: noise-corrected top-move slope {top_slope / reliability:+.3f}")
 
+
+def split_slopes(ss):
+    """Real points against the network-top regret and the search's extra regret, fitted together.
+
+    Both are measured on the second half of the worlds. The second coefficient
+    is what the z gate controls: how much of the gain the search claims over
+    the network's top move turns up at real tables.
+    """
+    top = np.array([s["regret_top_b_rel"] for s in ss])
+    extra = np.array([s["regret_points_rel"] - s["regret_top_b_rel"] for s in ss])
+    y = np.array([s["final_rel"] for s in ss])
+    x = np.stack([top - top.mean(), extra - extra.mean()], 1)
+    return np.linalg.lstsq(x, y - y.mean(), rcond=None)[0]
+
+
+coef = split_slopes(all_seats)
+gs = list(by_game)
+draws = np.array([split_slopes([s for i in rng.choice(len(gs), len(gs)) for s in by_game[gs[i]]]) for _ in range(args.boot)])
+lo, hi = np.percentile(draws, [2.5, 97.5], axis=0)
+print(f"  fitted together: network-top regret {coef[0]:+.3f} [{lo[0]:+.3f}, {hi[0]:+.3f}], "
+      f"search's extra regret {coef[1]:+.3f} [{lo[1]:+.3f}, {hi[1]:+.3f}]")
+
 print("\nseats by regret relative to the table (quintiles):")
 xs = np.array([s["regret_points_rel"] for s in all_seats])
 edges = np.quantile(xs, [0, 0.2, 0.4, 0.6, 0.8, 1])

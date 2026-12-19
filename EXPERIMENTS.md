@@ -1964,3 +1964,57 @@ over 64 worlds; c2's playouts (piKL people), c1 and c3 alike within 0.002.
   search, to see whether they also match real 4p results. Also f8-plan-strong
   and f8-plan-k8 (lambda 0.03 with strong playouts or 8 candidates) and
   h4-allsearch4 (every opponent searches with the strong net).
+
+## 2026-12-19: Do the search's gains show up at real tables? (c1-c3, val)
+
+`real_regret judge` on base-v2 val, 6 hours each on molab: y5's top 4 moves
+and the person's move played out in 64 worlds per decision, every seat
+(the judged one too, after its move: `--continuation people`) played by the
+rollout model named below. Advice is
+the app's choice (z = 1) picked on the first 32 worlds and scored on the
+other 32. A seat's regret sums its decisions; the slope is the seat's real
+points relative to its table against its regret relative to the table
+(-1: the search's numbers turn up in full). New in `real_regret_analysis`:
+the regret is split into the network's top move and the search's extra
+over it, fitted together, the second being what the z gate controls.
+
+| rollouts | games | advice slope | network top | search's extra | search calibration r |
+|---|---|---|---|---|---|
+| c1: pf2-a-e120@0.3 (as the app, people-a@0.3) | 995 | -0.25 [-0.28, -0.22] | -0.32 | -0.09 [-0.13, -0.05] | 0.61 |
+| c2: piKL, pf2-a-e120@1^0.05:y5 | 956 | -0.36 [-0.39, -0.32] | -0.41 | -0.17 [-0.22, -0.12] | 0.63 |
+| c3: big-ppo-shaping-2 (strong) | 976 | -0.26 [-0.28, -0.23] | -0.31 | -0.13 [-0.17, -0.10] | 0.58 |
+
+- All slopes sit in the 0.3-0.6 band or under it. Of the gain the search
+  claims over the network's top move, 9-17% turns up at real tables; the
+  network's top move itself transfers at 0.3-0.4.
+- The extra is still positive in expectation (cross-fitted, the slope is
+  negative), so deviating at z = 1 does not cost points; it is worth far
+  less than the app shows. A higher gate trades few points either way.
+- piKL rollouts (c2) transfer best on every measure; the app's setting
+  (c1) is the worst on the search's extra. Switching the app's rollouts to
+  c2's is the indicated change.
+- Displayed win chances are too extreme for all three: a move the search
+  rates 8-12% really scores 18-21%, one rated 87-90% scores 82-85%
+  (rank score). The network's value is better centred (0.82 -> 0.77). An
+  isotonic map fitted on val would fix the display.
+- Caveat: observational. People who already play like the search may
+  differ in ways the table-relative score does not remove.
+
+**People with search, refit on all of c1-c3** (03:59 CET: 72,444 decisions
+judged by all three, 64,241 with the person's move in y5's top 4; fitted on
+31,915 odd-game decisions, scored on 32,326 even-game ones). The first fit
+holds:
+
+| model (c2 playouts) | NLL | top-1 |
+|---|---|---|
+| people (T = 1) | 0.949 | 60.9% |
+| piKL prior, people + 0.05 x strong | 1.079 | 60.1% |
+| fit: people at T = 1.24 | 0.934 | 60.9% |
+| fit: 0.77 people + Q/0.51 | 0.930 | 61.1% |
+| fit: 0.74 people + 0.006 strong + 1.6 Q | 0.928 | 61.3% |
+| search alone, softmax(Q/0.12) | 1.244 | 45.9% |
+
+- Lambda 0.51 with piKL playouts, 0.63 with c1's, 0.81 with the strong
+  net's; f8-pplsearch (pikl@0.45 on pf2-b-e120@1.3) is the fitted model.
+- By rating (c2): lambda 1.11 at 1300-1488, 0.49 at 1488-1582, 0.35 at
+  1582-1871; the same order with c1 and c3 playouts.
