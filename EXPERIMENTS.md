@@ -2226,3 +2226,15 @@ games and scored on even games (`real_regret_analysis`, last section):
   e.g. 5% -> 9%, 20% -> 25%, 50% -> 49%, 80% -> 74%, 95% -> 90%. It ships
   with the piKL switch, which needs the user's OK. Check once on test at
   the phase's end.
+
+## 2026-12-19: B2, B-ref trained against people (bref2, molab, queued)
+
+The first B2 candidate is p1-ppl25 at full length. p1's 25-minute screen
+leaned +2.8 ± 3.9 on the people field, short of significance, with drift
+from y5's fresh optimiser in the way. bref2-ppl-ppo reruns B-ref's PPO
+stage (from bref1-imitate, 22,000 iterations, the same flags) and changes
+one thing: a third of the non-self-play tables seat the held-out half-B
+people field (pf2-b-e120@1^0.05:y5) in place of tuned bots. Its control is
+bref1-ppo-a. If it leads at stage 2, a forks stage like bref1-forks-a
+follows. The result is judged on the half-A planning field and the
+standard suite against B-ref.
