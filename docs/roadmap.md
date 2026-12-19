@@ -109,8 +109,17 @@ Hypotheses, with the check that decides each one:
      stop the search: it wins 69% against piKL. What is left to measure
      is whether the search's choices gain anything on real tables: c1/c2
      (real-regret on val).
+   - *Third result (2026-12-19, f7):* opponents that plan close the gap.
+     The same people field, each seat searching its top 4 people moves
+     over 64 worlds and picking by prior x exp(value / λ), brings the
+     app's agent to 35% wins / 56.5 points (λ 0.03) and 43% / 57.6
+     (λ 0.1), bracketing the real 39% / 57.1. The arena was optimistic
+     because its people never looked ahead. f9 measures what the search
+     and the piKL rollouts gain against this field.
 
-**Success measure.** Build an arena field whose predicted win rate and
+**Success measure.** *Met within noise on 2026-12-19 by f7's planning
+field (31 real 4p games, so ± 17 points of win); confirm as real games
+come in.* Build an arena field whose predicted win rate and
 points for the app's agent match the user's real results, within noise.
 From then on, that field is the one models are chosen on. The user's own
 games keep coming in: they are the field's check, never training data.

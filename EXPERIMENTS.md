@@ -1923,12 +1923,16 @@ LAMBDA 0.03 and 0.1 (rank-score differences between top moves are mostly
 | f4: piKL people, no planning | 69.1% | 59.6 | 49.6 | 19.3 |
 | f2: big-ppo-shaping-2 | 46.6% | 57.6 | 52.7 | 17.0 |
 | f7-l003: f4's people, planning at λ 0.03 | 35.0% | 56.5 | 52.9 | 15.2 |
+| f7-l01: planning at λ 0.1 | 43.4% | 57.6 | 52.4 | 17.2 |
 
-- f7-l003 (88 minutes on molab) is the first people field that brings the
-  arena down to the user's real results: wins and points inside the real
-  games' noise, science 15.2 against 14.4. Its seats are strong: 45.8
+- f7-l003 (88 minutes on molab) and f7-l01 bracket the user's real
+  results (l01 minus l003, same deals: +5.2 ± 4.9 strength, +1.2 ± 1.1
+  points). They are the first people fields that bring the arena down to
+  them. f7-l003 lands inside the real games' noise on wins and points,
+  with science 15.2 against 14.4. Its seats are strong: 45.8
   strength, 21.7% wins and 52.9 points each, so the opponents score about
-  2 points more than real ones.
+  2 points more than real ones. l01's seats: 44.1 strength, 18.8% wins,
+  52.4 points.
 - f2 (a strong network, no people model) also lands near the real line,
   so with 31 real games the two can't be told apart on results. f7's
   advantage is that each move is a people move: the prior is fitted to
@@ -1936,6 +1940,9 @@ LAMBDA 0.03 and 0.1 (rank-score differences between top moves are mostly
 - So the arena's optimism comes from opponents that don't look ahead.
   Real players plan; the people model alone imitates their moves but not
   the lookahead behind them.
+- Next (f9, queued): decide on this field. The app's proposed piKL
+  rollouts against f7-l003's field, and y5 without search, both paired
+  with f7-l003.
 
 ## 2026-12-18: Initialise from people (Phase 1b, p2, queued)
 
