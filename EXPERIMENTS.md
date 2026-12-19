@@ -1924,6 +1924,26 @@ starts from pf4-a-scratch128 (people only, half A, never saw y5's weights),
 p2-init-tuned from bref1-imitate. Both run B-ref's PPO settings for 25
 minutes. Judged by quick strength and against the half-B people field.
 
+Result (greedy, half-B field pf2-b-e120@1^0.05:big-ppo-shaping-2, 4p,
+random sides, 320 tables, local):
+
+| model | quick (best) | standard | half-B field | vs p2-init-people (paired) |
+|---|---|---|---|---|
+| p2-init-people | 45.7 | 43.5 | 63.8 / 39.1% / 55.5 | |
+| p2-init-tuned | 41.6 | 38.0 | 57.0 / 28.4% / 53.3 | -6.8 ± 4.6, pts -2.2 ± 1.1 |
+| y5 | | 56.5 | 70.5 / 46.2% / 57.5 | +6.7 ± 4.5, pts +2.1 ± 1.1 |
+| B-ref | | 53.9 | 73.6 / 49.4% / 58.1 | +9.8 ± 4.5, pts +2.6 ± 1.0 |
+
+- The people clone is the better start: +5.5 ± 2.2 on the standard suite
+  (`compare`: A stronger) and +6.8 ± 4.6 against held-out people after
+  the same 25 minutes (~2,000 iterations). p2-init-tuned matches
+  bref1-ppo-a at 2,000 iterations (41.6 against 42.6), so the screen
+  reproduces B-ref's first stage.
+- 25 minutes is far from the plateau (bref1-ppo-a: 52.9 by 8,000).
+  p3-ppo-people runs bref1-ppo-a's settings and eval cadence for 8,000
+  iterations from the people clone; bref1-ppo-a's log is its control. If it
+  ends above ~53, a B-ref built on the people clone (B2) is next.
+
 ## 2026-12-18: Does sabotage pay the saboteur? (h1-h3, queued)
 
 k1/k7/k8 showed one hostile searching seat sinks the AI (77% -> 10-25%
