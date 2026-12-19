@@ -1352,6 +1352,22 @@ So bref1-ppo-b (the same for 22,000 more) was stopped after 25 minutes and
 bref1-forks-a starts from ppo-a's best instead; judge B-ref against y5 with
 the standard suite and `compare` after it.
 
+bref1-forks-a finished at 02:35 CET on 2026-12-19 (2,300 iterations, best quick-random
+strength 56.9 at iteration ~1,700). Against y5, greedy, paired on the same
+deals:
+
+| suite | B-ref | y5 | `compare` B-ref - y5 |
+|---|---|---|---|
+| standard (Day boards) | 53.9 ± 1.8 | 56.5 ± 1.6 | -2.6 ± 2.2, y5 stronger |
+| sides (random and Night boards) | 55.8 ± 1.7 | 54.9 ± 1.7 | +0.9 ± 2.1, not significant |
+
+B-ref ties y5 on the boards people pick and loses a little on Day-only
+tables, the boards y5 trained on: about what random sides should cost.
+The Day loss is just past noise, so the missing PPO stage stays the first
+suspect if the people-field test also falls short. That test (b1-*, queued
+at 219813f) plays both on f4's field, 4p, random sides, 320 tables, with
+the app's search (4 x 256, z = 1, people-a@0.3 rollouts) and without.
+
 **People-model learning curve** (pf2-curve-NNN): y5 fine-tuned on half A
 of base-v2 train, limited to the first N games, 30 epochs, judged on val.
 Uniform play scores 2.044 val log-loss.
