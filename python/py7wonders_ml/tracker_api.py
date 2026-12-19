@@ -176,9 +176,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises (an action-scoring checkpoint)")
     ap.add_argument("--rollouts", help=f"who plays the other seats in the search's rollouts at every player count, in place of SEARCH_SETTINGS: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
     ap.add_argument("--web", default=str(REPO / "tracker" / "web" / "dist"), help="built app to serve, if present")
+    ap.add_argument("--no-save", action="store_true", help="save no games (a second server for tests, beside the real one)")
     args = ap.parse_args(argv)
     global saving
-    saving = True
+    saving = not args.no_save
     model = Path(args.model).resolve()
     assert model.is_file(), f"{model} is missing; fetch it from the hub (AGENTS.md) or pass --model"
     Handler.advisor = Advisor(str(model.relative_to(REPO)) if model.is_relative_to(REPO) else str(model), args.rollouts)

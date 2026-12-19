@@ -248,6 +248,12 @@ afresh (`VecEnv.branch(deal=True)`; BGA deals the first hand after the pick),
 the other seats' sides drawn from how often people pick Night on BGA's
 base game, by board and player count (`night_share`, 67% overall).
 
+A terminal version, `tracker_cli`, is a client of the same server: it
+finds the BGA table the user sits at, brings its tab forward in Ardia and
+follows it; `--seek` first joins the smallest open base-game table (3 to
+7 seats, any sides or speed; expansions and unknown options are skipped).
+It never plays a move on BGA.
+
 The user's own BGA games stay out of every dataset built from BGA: their
 moves there follow the app's advice. Following a table records the user's
 player id and the table in `data/bga-own/own.json` (`bga_own`, gitignored),
