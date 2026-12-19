@@ -480,7 +480,9 @@ What the data can change for the agent:
     (pf2-a-e120@1^0.05:y5, c2), best on every measure and +6 points of win
     in the arena (f6 against f4). tracker_api accepts `^WEIGHT:ANCHOR`
     rollouts (`--rollouts` and requests); the Settings picker and the
-    default switch wait for the user's OK.
+    default switch wait for the user's OK. f9 (2026-12-19) confirms the
+    choice on the planning field that matches real tables: +1.6 ± 1.0
+    points, 44% against 35% wins.
   - Calibration (2026-12-19, EXPERIMENTS.md "Calibrated win chances"):
     every setting is overconfident. A two-number map, sigmoid(a logit(p)
     + b), matches isotonic regression; for piKL rollouts at 256 worlds

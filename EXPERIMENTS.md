@@ -1958,6 +1958,17 @@ f9-greedy, y5 without search against f7-l003's field (same deals):
   the real line. The c1-c3 slopes (search's extra gain transfers at
   0.09-0.17) remain the direct measure on real games.
 
+f9-pikl-rollouts, the app's search with piKL rollouts
+(pf2-a-e120@1^0.05:y5, c2's choice) against f7-l003's field, same deals:
+44.4% wins / 58.1 points (opponents 52.5, science 14.6), against 35.0% /
+56.5 with people-a@0.3 rollouts: **+6.2 ± 4.2 strength, +1.6 ± 1.0
+points**.
+
+- The switch to piKL rollouts holds on the field that matches real
+  tables, by as much as on the non-planning field (f6 against f4, +6
+  points of win). Together with c1-c3 (best transfer and calibration on
+  real val games), all three measures now choose piKL rollouts.
+
 ## 2026-12-18: Initialise from people (Phase 1b, p2, queued)
 
 Is human play a better PPO start than the tuned-bot clone? p2-init-people
