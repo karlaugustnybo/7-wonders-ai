@@ -1985,7 +1985,7 @@ random sides, 320 tables, local):
   iterations from the people clone; bref1-ppo-a's log is its control. If it
   ends above ~53, a B-ref built on the people clone (B2) is next.
 
-## 2026-12-18: Does sabotage pay the saboteur? (h1-h3, queued)
+## 2026-12-18: Does sabotage pay the saboteur? (h1-h3)
 
 k1/k7/k8 showed one hostile searching seat sinks the AI (77% -> 10-25%
 wins at 3p), but the arena reported only the AI's side, so whether the
@@ -2008,6 +2008,7 @@ results too.
 | f4 (no hostile seat) | 69.1% / 59.6 | | 49.6 |
 | h1: strong net searches for itself | 49.4% / 58.0 | 70.5 / 36.9% / 56.7 | 47.8 |
 | h2: half for itself, half against the AI | 37.5% / 54.8 | 63.1 / 33.4% / 54.3 | 49.6 |
+| h3: plays to finish above the AI | 39.7% / 55.9 | 66.8 / 37.8% / 55.7 | 48.9 |
 
 Paired, h2 minus h1 on the same deals: the AI loses 3.2 ± 0.9 points
 (-12.8 ± 4.3 strength), and the saboteur loses 2.4 ± 1.0 points and
@@ -2019,9 +2020,18 @@ Paired, h2 minus h1 on the same deals: the AI loses 3.2 ± 0.9 points
   explain the real gap.
 - One strong seat that only plays for itself already takes the AI from
   69% to 49% wins, mostly by winning itself (36.9%).
-- f7's planning people (35-43% wins, 56.5-57.6 points) match the real
-  results without any spite, and its seats score like real opponents. So
-  planning, not hostility, explains the gap.
+- h3 minus h1, same deals: the AI loses 2.1 ± 1.0 points, the rival
+  only 1.1 ± 1.0 (not significant), and the rival finishes above the AI
+  46% of the time against 40%. Playing for place against the AI is
+  cheap, unlike spite.
+- So two fields fit the 31 real games on results: f7's planning people
+  (35-43% wins, 56.5-57.6 points) and h3's one rival among non-planning
+  people (39.7%, 55.9). Results alone can't separate them. f7 is the
+  simpler story (every real player looks ahead; no one needs to target
+  the AI), and its seats score like real opponents, so it stays the
+  field to decide on. Whether real players target the AI could be read
+  from the user's own games (who finishes just above them, and how), but
+  31 games is thin.
 
 ## 2026-12-18: Does a people model with search predict real moves better?
 
