@@ -114,8 +114,10 @@ Hypotheses, with the check that decides each one:
      over 64 worlds and picking by prior x exp(value / λ), brings the
      app's agent to 35% wins / 56.5 points (λ 0.03) and 43% / 57.6
      (λ 0.1), bracketing the real 39% / 57.1. The arena was optimistic
-     because its people never looked ahead. f9 measures what the search
-     and the piKL rollouts gain against this field.
+     because its people never looked ahead. Against it the search still
+     adds +2.1 ± 1.1 points (35% against 23% wins without search, f9),
+     so the second result's "none of the search's gain shows" held only
+     for a field that never plans.
 
 **Success measure.** *Met within noise on 2026-12-19 by f7's planning
 field (31 real 4p games, so ± 17 points of win); confirm as real games

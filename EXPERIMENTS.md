@@ -1944,6 +1944,20 @@ LAMBDA 0.03 and 0.1 (rank-score differences between top moves are mostly
   rollouts against f7-l003's field, and y5 without search, both paired
   with f7-l003.
 
+f9-greedy, y5 without search against f7-l003's field (same deals):
+23.4% wins / 54.4 points, opponents 54.3, science 11.4; the planners win
+25.5% each. The search adds +15.0 ± 4.9 strength and +2.1 ± 1.1 points
+(35.0% against 23.4% wins).
+
+- Against people who plan, the search still pays, about a third of what
+  it adds against the non-planning field (f4: +20-25 points of win).
+- This revises the 2026-12-18 reading that "y5 without search matches the
+  real results, so none of the search's gain shows": that match was
+  against a field that never looks ahead. Against the planning field,
+  greedy y5 lands well below the real 39%, and the search brings it up to
+  the real line. The c1-c3 slopes (search's extra gain transfers at
+  0.09-0.17) remain the direct measure on real games.
+
 ## 2026-12-18: Initialise from people (Phase 1b, p2, queued)
 
 Is human play a better PPO start than the tuned-bot clone? p2-init-people
