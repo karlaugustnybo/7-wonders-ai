@@ -18,7 +18,8 @@ editing the log. Endpoints (JSON):
                                   the moves, then running results after each
                                   chunk of worlds for the network's top
                                   ``moves``; ``rollouts`` is who plays the
-                                  other seats (``PATH@T`` or ``self@T``)
+                                  other seats (``PATH@T`` or ``self@T``,
+                                  optionally ``^WEIGHT:ANCHOR``)
     POST /api/sides   {game, model, worlds, rollouts}   JSON lines: the
                                   viewer's board's Day and Night ids, then
                                   running results per side, before turn one
@@ -76,6 +77,7 @@ import sys  # noqa: E402
 from http import HTTPStatus  # noqa: E402
 from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: E402
 from pathlib import Path  # noqa: E402
+from typing import NamedTuple  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -96,6 +98,9 @@ MODEL_DEFAULT = REPO / "checkpoints_hub" / "y5-heavy-forks" / "best.pt"
 ROLLOUTS_DEFAULT = "checkpoints_hub/people-a/best.pt@0.3"
 SELF = "self"  # in a rollouts spec: the advising network itself
 TEMPERATURE_MAX = 100.0  # beyond it a softmax is uniform; above it the request is broken
+# An anchor nudges the rollout network (piKL, ``Persona``); past 1 it would
+# outweigh it, and then that network should play instead.
+ANCHOR_WEIGHT_MAX = 1.0
 GAMES_DIR = REPO / "data" / "tracker-games"  # every logged game; private (friends' names), gitignored
 BODY_BYTES_MAX = 1 << 20  # a whole game log is a few kilobytes
 PLAYERS_MIN, PLAYERS_MAX = 3, 7
@@ -144,7 +149,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises (an action-scoring checkpoint)")
-    ap.add_argument("--rollouts", default=ROLLOUTS_DEFAULT, help=f"who plays the other seats in the search's rollouts: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network")
+    ap.add_argument("--rollouts", default=ROLLOUTS_DEFAULT, help=f"who plays the other seats in the search's rollouts: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
     ap.add_argument("--web", default=str(REPO / "tracker" / "web" / "dist"), help="built app to serve, if present")
     args = ap.parse_args(argv)
     global saving
@@ -152,8 +157,9 @@ def main(argv: list[str] | None = None) -> None:
     model = Path(args.model).resolve()
     assert model.is_file(), f"{model} is missing; fetch it from the hub (AGENTS.md) or pass --model"
     Handler.advisor = Advisor(str(model.relative_to(REPO)) if model.is_relative_to(REPO) else str(model), args.rollouts)
-    rollout_path = args.rollouts.rpartition("@")[0]
-    assert rollout_path == SELF or (REPO / rollout_path).is_file(), f"{rollout_path} is missing; fetch it from the hub (AGENTS.md) or pass --rollouts"
+    rollouts = parse_rollouts(args.rollouts)
+    for path in rollouts_files(rollouts):
+        assert (REPO / path).is_file(), f"{path} is missing; fetch it from the hub (AGENTS.md) or pass --rollouts"
     web = Path(args.web)
     Handler.web = web if (web / "index.html").is_file() else None
     server = HTTPServer((args.host, args.port), Handler)
@@ -409,23 +415,28 @@ class Advisor:
     def rollout_opponents(self, body: dict, model) -> tuple[str, Persona]:
         """The spec of who plays the other seats in the rollouts and that
         persona: a listed network (or ``self``, the advising one) at a
-        softmax temperature, 0 for greedy."""
+        softmax temperature, 0 for greedy, optionally anchored to another
+        listed network (``parse_rollouts``)."""
         spec = body.get("rollouts") or self.rollouts_default
-        if not isinstance(spec, str):
-            raise BadGame(None, "rollouts must be PATH@TEMPERATURE")
-        path, at, temperature_text = spec.rpartition("@")
-        try:
-            temperature = float(temperature_text)
-        except ValueError:
-            raise BadGame(None, f"rollouts {spec!r} must be PATH@TEMPERATURE") from None
-        if not at or not 0 <= temperature <= TEMPERATURE_MAX:
-            raise BadGame(None, f"rollouts {spec!r} must be PATH@TEMPERATURE, the temperature 0 to {TEMPERATURE_MAX:g}")
-        network = model if path == SELF else self.load(path)
-        if action_net.plays_canonical(network) != action_net.plays_canonical(model):
-            raise BadGame(None, f"{path} and the advising network describe payments differently")
-        if action_net.uses_pass_gain(network) and not action_net.uses_pass_gain(model):
-            raise BadGame(None, f"{path} reads pass gain, which the advising network's tables do not carry")
-        return spec, Persona(network, temperature)
+        rollouts = parse_rollouts(spec)
+        network = model if rollouts.path == SELF else self.load(rollouts.path)
+        anchor = None
+        if rollouts.anchor_path:
+            anchor = model if rollouts.anchor_path == SELF else self.load(rollouts.anchor_path)
+        for path, other in ((rollouts.path, network), (rollouts.anchor_path, anchor)):
+            if other is None:
+                continue
+            if action_net.plays_canonical(other) != action_net.plays_canonical(model):
+                raise BadGame(None, f"{path} and the advising network describe payments differently")
+            if action_net.uses_pass_gain(other) and not action_net.uses_pass_gain(model):
+                raise BadGame(None, f"{path} reads pass gain, which the advising network's tables do not carry")
+        if anchor is not None:
+            # Persona asserts these; a request that breaks them is the app's error.
+            if action_net.uses_pass_gain(anchor) != action_net.uses_pass_gain(network):
+                raise BadGame(None, f"{rollouts.anchor_path} and {rollouts.path} read the actions differently")
+            if anchor.config.get("style"):
+                raise BadGame(None, f"{rollouts.anchor_path} reads a style, which an anchor is not given")
+        return spec, Persona(network, rollouts.temperature, anchor=anchor, anchor_weight=rollouts.anchor_weight)
 
     def load(self, path: str):
         if path not in (self.default, *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_default)["models"]}:
@@ -441,8 +452,7 @@ class Advisor:
         return self.loaded[path]
 
     def rollouts_paths(self) -> list[str]:
-        path = self.rollouts_default.rpartition("@")[0]
-        return [] if path == SELF else [path]
+        return rollouts_files(parse_rollouts(self.rollouts_default))
 
     def prepare(self, body: dict):
         """The model, the rebuilt table in a one-table VecEnv, and the
@@ -754,6 +764,48 @@ def models(default: str, rollouts: str) -> dict:
         "rollouts": rollouts,
         "models": [{"path": str(p.relative_to(REPO))} for p in networks[:MODELS_LISTED_MAX]],
     }
+
+
+class Rollouts(NamedTuple):
+    """A parsed rollouts spec: ``PATH@TEMPERATURE[^WEIGHT:ANCHOR]``."""
+
+    path: str  # a listed network, or SELF
+    temperature: float
+    anchor_weight: float  # 0 without an anchor
+    anchor_path: str  # "" without an anchor
+
+
+def parse_rollouts(spec) -> Rollouts:
+    """Parse who plays the other seats in the rollouts; a broken spec is the
+    request's error (``BadGame``). The anchor's logits are added at WEIGHT
+    to the network's before the temperature, as ``search_arena``'s
+    ``^WEIGHT:ANCHOR`` (piKL, ``Persona``)."""
+    form = "PATH@TEMPERATURE, optionally ^WEIGHT:ANCHOR"
+    if not isinstance(spec, str):
+        raise BadGame(None, f"rollouts must be {form}")
+    head, caret, anchored = spec.partition("^")
+    weight_text, colon, anchor_path = anchored.partition(":")
+    path, at, temperature_text = head.rpartition("@")
+    try:
+        temperature = float(temperature_text)
+        anchor_weight = float(weight_text) if caret else 0.0
+    except ValueError:
+        raise BadGame(None, f"rollouts {spec!r} must be {form}") from None
+    if not at or not path:
+        raise BadGame(None, f"rollouts {spec!r} must be {form}")
+    if not 0 <= temperature <= TEMPERATURE_MAX:
+        raise BadGame(None, f"rollouts {spec!r}: the temperature is 0 to {TEMPERATURE_MAX:g}")
+    if caret:
+        if not colon or not anchor_path:
+            raise BadGame(None, f"rollouts {spec!r}: an anchor is ^WEIGHT:PATH")
+        if not 0 < anchor_weight <= ANCHOR_WEIGHT_MAX:
+            raise BadGame(None, f"rollouts {spec!r}: an anchor's weight is above 0 and at most {ANCHOR_WEIGHT_MAX:g}")
+    return Rollouts(path, temperature, anchor_weight, anchor_path)
+
+
+def rollouts_files(rollouts: Rollouts) -> list[str]:
+    """The checkpoint files a rollouts spec plays with, ``self`` left out."""
+    return [path for path in (rollouts.path, rollouts.anchor_path) if path and path != SELF]
 
 
 def is_action_network(path: Path) -> bool:
