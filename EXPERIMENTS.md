@@ -2266,6 +2266,24 @@ bref1-ppo-a. If it leads at stage 2, a forks stage like bref1-forks-a
 follows. The result is judged on the half-A planning field and the
 standard suite against B-ref.
 
+Result (finished 16:08 CET, 22,000 iterations): best quick-random strength
+55.0 against bref1-ppo-a's 54.0. Judged greedy, as p1 was, against the
+held-out half-A field (pf2-a-e120@1^0.05:big-ppo-shaping-2, 4p, random
+sides, 320 tables, local) and on the standard suite:
+
+| model | half-A field | standard |
+|---|---|---|
+| bref1-ppo-a (tuned bots) | 68.9 / 46.6% / 56.3 | 49.8 ± 1.8 |
+| bref2-ppl-ppo (a third people seats) | 67.6 / 41.9% / 55.9 | 50.7 ± 1.7 |
+
+Paired: field -1.2 ± 4.7 (points -0.3 ± 1.1), standard +0.9 ± 2.3, neither
+significant. p1's lean (+2.8 ± 3.9 at 25 minutes) was drift, not a gain:
+at full length, people opponents in PPO neither help against people nor
+cost against the champion. No forks stage. With p3 (a people start reaches
+the same plateau), training against the greedy people networks is
+settled as no gain; the planning field, which plays like real tables, is
+the remaining lead (planner-b-label, a distilled field for PPO).
+
 ## 2026-12-19: The fitted people with search as a field (f8, molab)
 
 f4's setup (y5, 4 x 256, z = 1, people-a@0.3 rollouts, 4p, 320 tables)
