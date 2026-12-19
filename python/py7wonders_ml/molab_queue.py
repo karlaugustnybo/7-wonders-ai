@@ -56,6 +56,9 @@ class Entry:
 SLOTS_DEFAULT = 4  # molab's CPU allotment; one trainer per core
 HEALTH_S = 300  # seconds between memory and load lines in the worker log
 START_MEMORY_SHARE_MAX = 0.6  # no new run while the sandbox uses more of its memory
+# molab's sandbox ("4 CPU · 32 GiB"). Its cgroup shows no limit and
+# /proc/meminfo shows the host's 160 GB, so the real limit is this constant.
+SANDBOX_MEMORY_BYTES_MAX = 32 * 2**30
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -272,14 +275,15 @@ def log(api: HfApi, args: argparse.Namespace, log_path: Path, message: str) -> N
 
 def memory_bytes() -> tuple[int, int] | None:
     """(used, limit) of the sandbox: its cgroup when it has a limit, else the
-    machine. None where neither is readable (not Linux)."""
+    machine, with the limit capped at ``SANDBOX_MEMORY_BYTES_MAX``. None where
+    neither is readable (not Linux)."""
     cgroup = Path("/sys/fs/cgroup")
     # cgroup v2 names, then v1's; a v1 "no limit" is a huge number, not "max".
     for used_file, limit_file in (("memory.current", "memory.max"), ("memory/memory.usage_in_bytes", "memory/memory.limit_in_bytes")):
         try:
             limit = (cgroup / limit_file).read_text().strip()
             if limit != "max" and int(limit) < 2**50:
-                return int((cgroup / used_file).read_text()), int(limit)
+                return int((cgroup / used_file).read_text()), min(int(limit), SANDBOX_MEMORY_BYTES_MAX)
         except (OSError, ValueError):
             continue
     try:
@@ -289,7 +293,7 @@ def memory_bytes() -> tuple[int, int] | None:
         }
     except OSError:
         return None
-    return fields["MemTotal"] - fields["MemAvailable"], fields["MemTotal"]
+    return fields["MemTotal"] - fields["MemAvailable"], min(fields["MemTotal"], SANDBOX_MEMORY_BYTES_MAX)
 
 
 def memory_share() -> float:

@@ -71,6 +71,17 @@ found for key" until then), then Build and Start queue worker. The new
 worker reruns only queue entries without a folder, so re-queue interrupted
 runs under fresh names; their last synced `best.pt` stays usable.
 
+After a relaunch a button click may not run the cell that reads it: the
+cell stays stale (yellow ▷) and still shows the dead server's output, such
+as "Built …" or "Queue worker started (pid …)". Run the button's cell (▷ or
+Shift+Enter), then the dependent cell's ▷ until it shows "Press **Build**"
+or "Press **Start queue worker**", and only then click the button.
+
+Several runs at once can also run the sandbox out of memory (a PPO run
+holds about 5 GB, a label run about 83 MB per table at 7 players), and
+molab then reclaims it. The worker logs `health:` lines with memory use
+every five minutes and holds new starts while more than 60% is used.
+
 ## Running a job by hand
 
 The notebook's cells, top to bottom: setup, intro, **Git ref + Build**, the
