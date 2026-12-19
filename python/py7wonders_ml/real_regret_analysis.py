@@ -60,6 +60,7 @@ for d in decisions:
         "regret_top_b": 0.0 if top_played else top_gap[half:].mean(),
         "agree": agree, "agree_top": d["top"] in d["played_set"],
         "value": d["value"], "search_rank_human": rank[h].mean(), "search_points_human": points[h].mean(),
+        "search_win_human": (rank[h] == 1.0).mean(),
         "final_rel": d["final_rel"], "final_rank": d["final_rank"], "final_points": d["final_points"],
     })
 
@@ -110,7 +111,9 @@ def boot_by_game(fn):
 
 def report(name, key, ykey, ss_filter=lambda s: True):
     ss = [s for g in by_game for s in by_game[g] if ss_filter(s)]
-    fn = lambda sub: slope([s[key] for s in sub if ss_filter(s)], [s[ykey] for s in sub if ss_filter(s)])
+    def fn(sub):
+        return slope([s[key] for s in sub if ss_filter(s)], [s[ykey] for s in sub if ss_filter(s)])
+
     lo, hi = boot_by_game(fn)
     r = np.corrcoef([s[key] for s in ss], [s[ykey] for s in ss])[0, 1]
     print(f"  {name:44s} slope {fn(ss):+.3f} [{lo:+.3f}, {hi:+.3f}]  r {r:+.3f}  seats {len(ss)}")
@@ -186,3 +189,39 @@ for name, key in (("network value", "value"), ("search rank (human move)", "sear
     for lo, hi in itertools.pairwise(edges):
         m = (xs >= lo) & (xs <= hi)
         print(f"    predicted {lo:.2f}-{hi:.2f}: mean predicted {xs[m].mean():.3f}  real {ys[m].mean():.3f}")
+
+
+def platt_fit(p, y, worlds, steps=4000):
+    """Fit win = sigmoid(a * logit(p) + b) by gradient descent on log-loss.
+
+    p is a share of worlds, so it is clipped half a world from 0 and 1
+    before the logit.
+    """
+    p = np.clip(p, 0.5 / worlds, 1 - 0.5 / worlds)
+    x = np.log(p / (1 - p))
+    a, b = 1.0, 0.0
+    for _ in range(steps):
+        q = 1 / (1 + np.exp(-(a * x + b)))
+        a -= 0.5 * np.mean((q - y) * x)
+        b -= 0.5 * np.mean(q - y)
+    return a, b
+
+
+def log_loss(p, y):
+    p = np.clip(p, 1e-4, 1 - 1e-4)
+    return -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+
+# The app shows each move's win chance: the share of worlds it finished first.
+# Fit a two-number map on odd games and score it on even games.
+print("\nwin chance shown for the move played, against whether that seat won")
+worlds = len(decisions[0]["rank"][0])
+shown = np.array([r["search_win_human"] for r in rows])
+won = np.array([float(r["final_rank"] == 1.0) for r in rows])
+odd = np.array([r["game"] % 2 == 1 for r in rows])
+a, b = platt_fit(shown[odd], won[odd], worlds)
+clipped = np.clip(shown[~odd], 0.5 / worlds, 1 - 0.5 / worlds)
+mapped = 1 / (1 + np.exp(-(a * np.log(clipped / (1 - clipped)) + b)))
+print(f"  mean shown {shown.mean():.3f}, real win rate {won.mean():.3f}")
+print(f"  fitted on odd games: win = sigmoid({a:.3f} logit(shown) {b:+.3f}); "
+      f"even games log-loss {log_loss(shown[~odd], won[~odd]):.4f} raw, {log_loss(mapped, won[~odd]):.4f} mapped")

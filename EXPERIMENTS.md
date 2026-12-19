@@ -2091,3 +2091,35 @@ and 0.981 (32), against pf3-b-rating's 0.955. A player's age-I moves, held
 as a vector, do not predict their later moves beyond their rating; the
 vector costs about 0.02 nats. The latent line stops here; `&DRAWS` fields
 keep working for any later latent model.
+
+## 2026-12-19: Calibrated win chances (val, c1-c3)
+
+Does the win chance the search shows for a move mean what it says at real
+tables? For every val decision in c1-c3 (64 worlds), the share of worlds
+where the human's actual move finished first, against whether that seat
+won. A two-number map, win = sigmoid(a logit(shown) + b), fitted on odd
+games and scored on even games (`real_regret_analysis`, last section):
+
+| rollouts | mean shown / real | a | b | log-loss raw | mapped | isotonic |
+|---|---|---|---|---|---|---|
+| c1 pf2-a@0.3 | 0.235 / 0.257 | 0.667 | -0.158 | 0.503 | 0.433 | 0.441 |
+| c2 piKL pf2-a@1^0.05:y5 | 0.233 / 0.256 | 0.786 | -0.030 | 0.451 | 0.418 | 0.420 |
+| c3 big-ppo-shaping-2 | 0.225 / 0.256 | 0.488 | -0.291 | 0.691 | 0.456 | 0.459 |
+
+- Every setting is too sure of itself (a < 1): people's games are less
+  decided than the rollouts think. Shown 0-3% wins 2-4% of the time, shown
+  5% wins 11%, shown 86% wins 78% (c2).
+- piKL rollouts are the best calibrated before and after the map, which
+  agrees with c1-c3's choice of them. The strong net is the worst raw.
+- The two-number map does as well as isotonic regression, so the app
+  needs only (a, b) per rollout setting.
+- Part of the overconfidence is sampling noise. Fitted on the first 16,
+  32 and all 64 worlds, a rises 0.63, 0.70, 0.74 (c2, all games) and 0.55,
+  0.61, 0.63 (c1), each doubling adding half the last step. At the app's
+  256 worlds a is about 0.77 for piKL and 0.67 for c1's setting.
+- By age (c2): a is 0.66 in age I and about 0.8 in II and III. One map is
+  enough for now.
+- For the app, with piKL rollouts: shown p -> sigmoid(0.77 logit(p) - 0.04),
+  e.g. 5% -> 9%, 20% -> 25%, 50% -> 49%, 80% -> 74%, 95% -> 90%. It ships
+  with the piKL switch, which needs the user's OK. Check once on test at
+  the phase's end.

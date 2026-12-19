@@ -468,8 +468,12 @@ What the data can change for the agent:
     only 0.09-0.17. Still positive, so z = 1 stays. Chosen: piKL rollouts
     (pf2-a-e120@1^0.05:y5, c2), best on every measure and +6 points of win
     in the arena (f6 against f4). The app needs `^WEIGHT:ANCHOR` rollouts
-    (tracker_api and the Settings picker) before it can use them. Next:
-    an isotonic map for the displayed win chances, fitted on val.
+    (tracker_api and the Settings picker) before it can use them.
+  - Calibration (2026-12-19, EXPERIMENTS.md "Calibrated win chances"):
+    every setting is overconfident. A two-number map, sigmoid(a logit(p)
+    + b), matches isotonic regression; for piKL rollouts at 256 worlds
+    a = 0.77, b = -0.04 (val log-loss 0.451 -> 0.418). It ships with the
+    piKL switch.
 - **Calibrated win chances.** The search's win chance for each move
   should mean what it says on real tables: 30% should win about 30% of the
   time.
