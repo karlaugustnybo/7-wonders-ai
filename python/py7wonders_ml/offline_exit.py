@@ -100,6 +100,7 @@ from .trainer import (  # noqa: E402
 
 Z_LIMIT = 8.0  # |z| beyond this is certain; a constant difference reports 1e9
 PRIOR_CHUNK_ROWS = 4096  # rows per forward pass when computing the prior
+PROGRESS_SECONDS = 300  # label: a progress line at most this often
 LABEL_SEED_BASE = 700_000_000  # label deals: away from the trainer's and the arenas'
 LABEL_SEED_STRIDE = 10_000_000  # deal seeds per label run (per --seed)
 LABEL_SEED_GROUP_STRIDE = 1_000_000  # per player count within a run; each finished table uses one
@@ -206,11 +207,19 @@ def label(args) -> None:
         f" worlds_max={max(args.worlds, args.search_worlds_max)} depth={args.rollout_depth} sides={args.wonder_sides} device={args.device}",
         flush=True,
     )
+    steps = 0
+    last_progress = start
     while time.time() - start < args.minutes * 60:
         for group in groups:
             labelled += label_step(args, model, hand_slots, group, games, rng, planner)
             ready += [w for w in group.waiting if not torch.isnan(w[0].value_target).any()]
             group.waiting = [w for w in group.waiting if torch.isnan(w[0].value_target).any()]
+        steps += 1
+        # Rows wait for their game to end, so a planner run can go an hour
+        # without a shard; this line shows it is moving.
+        if time.time() - last_progress >= PROGRESS_SECONDS:
+            print(f"{time.time() - start:6.0f}s  step {steps}: {labelled} labelled, {len(ready)} steps ready", flush=True)
+            last_progress = time.time()
         if time.time() - last_shard >= args.shard_minutes * 60 and ready:
             write_shard(out / f"labels-{shard:03d}.pt", ready, args, planner)
             print(f"{time.time() - start:6.0f}s  shard {shard}: {shard_summary(ready, args)}; {labelled} labelled", flush=True)
