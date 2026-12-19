@@ -2258,11 +2258,14 @@ planners. Real tables: 39% wins, 57.1 points, opponents 50.8.
 | field | AI wins | AI points | opponents | AI science |
 |---|---|---|---|---|
 | f8-pplsearch-strong: pikl@0.8 on pf2-b-e120@1.3, strong playouts | 80.3% | 60.7 | 46.2 | 18.6 |
+| f8-pplsearch: pikl@0.45 on pf2-b-e120@1.3, people playouts | 73.8% | 60.7 | 46.9 | 18.7 |
 
 - The move-level fit is a weak field: its seats win 6.6% and score 46.2,
   well under real opponents' 50.8. A gentle tilt on a people net flattened
   to T 1.3 predicts single moves best but plays far below real players,
   which matches the earlier finding that the aggregate-matching anchor and
   the move-level fit disagree.
-- f8-pplsearch (lambda 0.45, people playouts) is still running; it should
-  land in the same place if the temperature is what weakens the field.
+- f8-pplsearch (lambda 0.45, people playouts) lands in the same place: its
+  seats win 8.8% and score 46.9. Both fits share T 1.3, which flattens the
+  people net; that, not the playouts, is what weakens the field. f7-l003's
+  sharp planners (lambda 0.03, T 1) stay the judging field.
