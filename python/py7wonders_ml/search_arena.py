@@ -550,25 +550,48 @@ def plan(args, planner: Planner, venv, rows, seat_index: np.ndarray, theirs: np.
     (the persona's network unless ``--pikl-rollout``), greedy, without the
     persona's anchor or inputs. Rows with one move play it.
     It draws from ``rng``, the deal-seeded generator."""
-    persona = planner.persona
     picked = rows.select(torch.from_numpy(theirs))
-    counts, offsets = picked.counts.numpy(), picked.offsets.numpy()
-    logits = persona.logits(picked)
+    return planned(args, planner, venv, picked, seat_index[theirs], args.pikl_candidates, args.pikl_worlds, rng).choice
+
+
+class Planned(NamedTuple):
+    """``planned``'s result per row: the move drawn, and for the rows with a
+    choice (``open_rows``) the candidates [N, K] (best prior first), which
+    exist, their prior scores (logit / T, -inf where missing) and the rank
+    score of each in each world [N, worlds, K]."""
+
+    choice: np.ndarray
+    open_rows: np.ndarray
+    candidates: np.ndarray
+    valid: np.ndarray
+    prior: np.ndarray
+    per_world: np.ndarray
+
+
+def planned(args, planner: Planner, venv, rows, seat_index: np.ndarray, candidates_count: int, worlds: int, rng) -> Planned:
+    """``plan`` for every row of ``rows``, keeping what the planner saw, so
+    ``offline_exit`` can label positions with the planner's distribution:
+    softmax(prior + mean / lambda) over the candidates."""
+    persona = planner.persona
+    counts, offsets = rows.counts.numpy(), rows.offsets.numpy()
+    logits = persona.logits(rows)
     choice = sample_moves(logits, counts, offsets, persona.temperature, rng)
-    candidates, prior = top_logits(logits, counts, offsets, args.pikl_candidates)
-    valid = np.isfinite(prior)
-    budget = argparse.Namespace(**{**vars(args), "candidates": args.pikl_candidates, "worlds": args.pikl_worlds, "search_worlds_max": 0})
     open_rows = np.nonzero(counts > 1)[0]
-    chunk = BRANCH_TABLES_MAX // (budget.candidates * budget.worlds)
+    candidates, prior = top_logits(logits, counts, offsets, candidates_count)
+    candidates, prior = candidates[open_rows], prior[open_rows] / persona.temperature
+    valid = np.isfinite(prior)
+    per_world = np.full((len(open_rows), worlds, candidates_count), np.nan)
+    budget = argparse.Namespace(**{**vars(args), "candidates": candidates_count, "worlds": worlds, "search_worlds_max": 0})
+    chunk = BRANCH_TABLES_MAX // (candidates_count * worlds)
     for start in range(0, len(open_rows), chunk):
-        part = open_rows[start : start + chunk]
+        part = np.arange(start, min(len(open_rows), start + chunk))
         chosen = (candidates[part], valid[part])
-        _, _, per_world = search_worlds(planner.rollout, venv, picked.select(torch.from_numpy(part)), seat_index[theirs[part]], budget, rng, chosen=chosen)
-        value = candidate_means(per_world, valid[part])
-        # Gumbel-max over exp(logit / T + value / lambda); invalid candidates stay -inf.
-        score = prior[part] / persona.temperature + value / planner.kl + rng.gumbel(size=value.shape)
-        choice[part] = candidates[part][np.arange(len(part)), score.argmax(1)]
-    return choice
+        _, _, per_world[part] = search_worlds(planner.rollout, venv, rows.select(torch.from_numpy(open_rows[part])), seat_index[open_rows[part]], budget, rng, chosen=chosen)
+        value = candidate_means(per_world[part], valid[part])
+        # Gumbel-max over exp(prior + value / lambda); invalid candidates stay -inf.
+        score = prior[part] + value / planner.kl + rng.gumbel(size=value.shape)
+        choice[open_rows[part]] = candidates[part, score.argmax(1)]
+    return Planned(choice, open_rows, candidates, valid, prior, per_world)
 
 
 def top_logits(logits: np.ndarray, counts: np.ndarray, offsets: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:

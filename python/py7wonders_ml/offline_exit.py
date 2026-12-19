@@ -34,6 +34,18 @@ the policy as it was; with ``z_scale`` 1.7, ``exp(1.7 z)`` is about the odds
 that ``k`` beats the top move. The value head learns the top move's mean
 over the search's worlds, far less noisy than one game's result.
 
+``label --planner pikl@LAMBDA:SPEC`` labels a people field that plans
+(``search_arena``'s ``pikl@`` seat) instead: every seat is the planner,
+draws its move as it does in the arena, and each row stores the planner's
+candidates, their prior (logit / T) and mean rank score. ``fit`` on such
+shards learns the planner's own distribution, softmax(prior + mean /
+lambda) over its candidates, so the trainer can play the planning field as
+one network without paying for its search:
+
+    trainer label --init PEOPLE --planner 'pikl@0.03:PEOPLE@1^0.05:STRONG' \
+        --candidates 4 --worlds 64 --players 3,4,5,6,7 --wonder-sides random --out DIR
+    trainer fit --init PEOPLE --data DIR/labels-*.pt --out DIR
+
 Shards keep the hands each seat remembers this age (``VecEnv.hands``). The
 search's worlds keep those cards (``agents::rollout::determinize``), and in
 3p every hand comes back to its seat within the age, so from the fourth
@@ -63,6 +75,7 @@ import torch.nn.functional as F  # noqa: E402
 import py7wonders  # noqa: E402
 
 from . import action_net  # noqa: E402
+from .search_arena import Planned, Planner, load_field, planned  # noqa: E402
 from .trainer import (  # noqa: E402
     ARENA_DEAL_BASE,
     BRANCH_TABLES_MAX,
@@ -122,6 +135,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="label: wonder sides of the labelled tables (random: a coin flip per board)",
     )
     ap.add_argument("--shard-minutes", type=float, default=15.0, help="label: write a shard this often")
+    ap.add_argument("--planner", help="label: every seat plays this pikl@LAMBDA:SPEC planner and rows store its distribution (search_arena)")
     add_rollout_args(ap)
     # fit
     ap.add_argument("--data", nargs="+", default=[], help="fit: label shards")
@@ -146,6 +160,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one row forks too many worlds"
         assert args.mcts == 0, "label searches with rollouts"
         assert not args.search_oracle, "oracle labels are unlearnable (x6d)"
+        if args.planner:
+            assert args.planner.startswith("pikl@"), "--planner is pikl@LAMBDA:SPEC"
+            assert args.search_worlds_max == 0, "a planner searches fixed worlds, as in the arena"
+            assert args.rollout == "network" and args.rollout_depth == 0, "a planner plays its playouts to the end with its network"
+            assert args.label_share == 1.0, "every seat plans, so every open decision is labelled"
     else:
         assert args.data, "fit needs --data"
     return args
@@ -165,7 +184,9 @@ class LabelTables:
 
 
 def label(args) -> None:
-    model = action_net.load(args.init).to(args.device).eval()
+    planner = load_planner(args.planner, args.device) if args.planner else None
+    # A planner's people network deals the tables (payments, action inputs) and plays.
+    model = action_net.load(args.init).to(args.device).eval() if planner is None else planner.persona.model
     # At least the remembered hands, for fit --memory; a model without the
     # memory encoder ignores them.
     hand_slots = max(action_net.hand_slots(model), action_net.HAND_SEATS)
@@ -187,15 +208,15 @@ def label(args) -> None:
     )
     while time.time() - start < args.minutes * 60:
         for group in groups:
-            labelled += label_step(args, model, hand_slots, group, games, rng)
+            labelled += label_step(args, model, hand_slots, group, games, rng, planner)
             ready += [w for w in group.waiting if not torch.isnan(w[0].value_target).any()]
             group.waiting = [w for w in group.waiting if torch.isnan(w[0].value_target).any()]
         if time.time() - last_shard >= args.shard_minutes * 60 and ready:
-            write_shard(out / f"labels-{shard:03d}.pt", ready, args)
+            write_shard(out / f"labels-{shard:03d}.pt", ready, args, planner)
             print(f"{time.time() - start:6.0f}s  shard {shard}: {shard_summary(ready, args)}; {labelled} labelled", flush=True)
             shard, ready, last_shard = shard + 1, [], time.time()
     if ready:
-        write_shard(out / f"labels-{shard:03d}.pt", ready, args)
+        write_shard(out / f"labels-{shard:03d}.pt", ready, args, planner)
         print(f"{time.time() - start:6.0f}s  shard {shard}: {shard_summary(ready, args)} (last)", flush=True)
     games_done = next(games) - tables_total
     dropped = sum(len(group.waiting) for group in groups)
@@ -216,17 +237,24 @@ def label_tables(args, model, index: int, players: int, games: itertools.count) 
     return LabelTables(venv=venv, pending=Pending(args.num_envs), game=game, waiting=[])
 
 
-def label_step(args, model, hand_slots, group: LabelTables, games: itertools.count, rng) -> int:
+def label_step(args, model, hand_slots, group: LabelTables, games: itertools.count, rng, planner=None) -> int:
     """Play one greedy step on ``group``'s tables, searching a share of the
-    open decisions; returns how many rows it labelled."""
+    open decisions, or one step of ``planner`` in every seat, labelling every
+    open decision; returns how many rows it labelled."""
     venv, players = group.venv, group.venv.players
     rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
     choices = np.full(venv.num_envs * players, -1, np.int32)
-    choices[seat_index] = policy_act(model, rows, sample=False)[0].numpy()
-    open_rows = np.nonzero(rows.counts.numpy() > 1)[0]
-    open_rows = open_rows[rng.random(len(open_rows)) < args.label_share]
+    if planner is None:
+        choices[seat_index] = policy_act(model, rows, sample=False)[0].numpy()
+        open_rows = np.nonzero(rows.counts.numpy() > 1)[0]
+        open_rows = open_rows[rng.random(len(open_rows)) < args.label_share]
+        labels = search_labels(args, model, venv, rows, seat_index, open_rows, rng) if len(open_rows) else {}
+    else:
+        plan = planned(args, planner, venv, rows, seat_index, args.candidates, args.worlds, rng)
+        choices[seat_index] = plan.choice
+        open_rows = plan.open_rows
+        labels = planner_labels(plan)
     if len(open_rows):
-        labels = search_labels(args, model, venv, rows, seat_index, open_rows, rng)
         labels["game"] = group.game[seat_index[open_rows] // players]
         labels["players"] = np.full(len(open_rows), players, np.int8)
         picked = rows.select(torch.from_numpy(open_rows))
@@ -275,7 +303,36 @@ def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_ro
     return {"candidates": candidates, "mean": mean, "z": z, "worlds_played": worlds_played}
 
 
-def write_shard(path: Path, steps: list[tuple[Rows, dict[str, np.ndarray]]], args) -> None:
+def load_planner(spec: str, device) -> Planner:
+    """``--planner``: one ``pikl@`` seat of ``search_arena``'s fields."""
+    field = load_field(spec, device)
+    assert len(field.styles) == 1, "--planner names one planner, not a mix"
+    planner = field.styles[0]
+    assert isinstance(planner, Planner), "--planner is a pikl@ seat"
+    return planner
+
+
+def planner_labels(plan: Planned) -> dict[str, np.ndarray]:
+    """``search_labels``' fields for a planner's open rows, plus each
+    candidate's prior (logit / T, 0 where missing), from which ``fit``
+    rebuilds the planner's distribution."""
+    valid = plan.valid
+    k = valid.shape[1]
+    z = np.zeros(valid.shape, np.float32)
+    for c in range(1, k):
+        has = np.nonzero(valid[:, c])[0]
+        if len(has):
+            z[has, c] = np.clip(paired_z(plan.per_world[has], np.full(len(has), c)), -Z_LIMIT, Z_LIMIT)
+    return {
+        "candidates": np.where(valid, plan.candidates, -1),
+        "mean": np.where(valid, candidate_means(plan.per_world, valid), np.nan).astype(np.float32),
+        "z": z,
+        "worlds_played": np.full(len(valid), plan.per_world.shape[1], np.int16),
+        "prior": np.where(valid, plan.prior, 0.0).astype(np.float32),
+    }
+
+
+def write_shard(path: Path, steps: list[tuple[Rows, dict[str, np.ndarray]]], args, planner: Planner | None = None) -> None:
     rows = concat([r for r, _ in steps])
     labels = {key: np.concatenate([lab[key] for _, lab in steps]) for key in steps[0][1]}
     assert not torch.isnan(rows.value_target).any(), "a shard row has no outcome"
@@ -293,6 +350,8 @@ def write_shard(path: Path, steps: list[tuple[Rows, dict[str, np.ndarray]]], arg
         "rollout_depth": torch.tensor(args.rollout_depth),
         "seed": torch.tensor(args.seed),
     }
+    if planner is not None:
+        shard["pikl_lambda"] = torch.tensor(planner.kl)
     # Write then rename, like checkpoints: hub_sync may upload at any moment.
     temporary = path.with_suffix(".tmp")
     torch.save(shard, temporary)
@@ -310,6 +369,7 @@ def fit(args) -> None:
     rows, labels = load_shards(args.data)
     assert rows.hands.shape[1] >= action_net.hand_slots(model), "the shards lack the hands the network reads: label them again"
     targets(args, model, rows, labels)
+    imitating = "prior" in labels  # planner shards: learn the planner, not a search's correction
     # Game ids restart in every label run: hold out by (run seed, game).
     heldout = torch.from_numpy((labels["game"] * 7919 + labels["seed"] * 104_729) % args.heldout_every == 0)
     train_rows = rows.select(torch.nonzero(~heldout).squeeze(1))
@@ -336,15 +396,18 @@ def fit(args) -> None:
         meta = {"mode": "fit", "epoch": epoch, "quick_strength": strength, "heldout_gain": stats["heldout_gain"], "args": vars(args)}
         action_net.save(model, out / "latest.pt", **meta)
         note = ""
-        # The held-out search gain is far less noisy than a quick arena.
-        if stats["heldout_gain"] > best:
-            best = stats["heldout_gain"]
+        # The held-out search gain is far less noisy than a quick arena; a
+        # planner's imitation is judged by how well it predicts the planner.
+        score = -stats["heldout_policy_loss"] if imitating else stats["heldout_gain"]
+        if score > best:
+            best = score
             action_net.save(model, out / "best.pt", **meta)
             note = "  (new best)"
         report(epoch, stats, f"quick {strength:.1f}{note}")
         if time.time() - start >= args.minutes * 60:
             break
-    print(f"done; best held-out gain {best:.4f}; checkpoints in {out}", flush=True)
+    measure = "held-out policy loss" if imitating else "held-out gain"
+    print(f"done; best {measure} {abs(best):.4f}; checkpoints in {out}", flush=True)
 
 
 def report(epoch: int, stats: dict[str, float], note: str | None) -> None:
@@ -376,32 +439,40 @@ def load_shards(paths: list[str]) -> tuple[Rows, dict[str, np.ndarray]]:
                 hands=shard["hands"],
             )
         )
-        labels.append(
-            {
-                "candidates": shard["candidates"].numpy(),
-                "mean": shard["mean"].numpy(),
-                "z": shard["z"].numpy(),
-                "outcome": shard["outcome"].numpy(),
-                "game": shard["game"].numpy(),
-                "seed": np.full(n, int(shard["seed"]), np.int64),
-            }
-        )
+        entry = {
+            "candidates": shard["candidates"].numpy(),
+            "mean": shard["mean"].numpy(),
+            "z": shard["z"].numpy(),
+            "outcome": shard["outcome"].numpy(),
+            "game": shard["game"].numpy(),
+            "seed": np.full(n, int(shard["seed"]), np.int64),
+        }
+        if "pikl_lambda" in shard:
+            entry["prior"] = shard["prior"].numpy()
+            entry["pikl_lambda"] = np.full(n, float(shard["pikl_lambda"]), np.float32)
+        labels.append(entry)
+    assert len({frozenset(lab) for lab in labels}) == 1, "mixing planner and search shards: their targets differ"
     return concat(parts), {key: np.concatenate([lab[key] for lab in labels]) for key in labels[0]}
 
 
 def targets(args, model, rows: Rows, labels: dict[str, np.ndarray]) -> None:
     """Fill ``rows.policy_target`` (the prior with the candidates' mass
-    reweighted by the search), ``rows.value_target`` and ``labels["best"]``
-    (the target's argmax within each row)."""
-    prior = prior_policy(model, rows)
+    reweighted by the search, or for planner shards the planner's own
+    distribution), ``rows.value_target`` and ``labels["best"]`` (the
+    target's argmax within each row)."""
     offsets = rows.offsets.numpy()
     candidates, z = labels["candidates"], labels["z"]
     valid = candidates >= 0
     flat = offsets[:, None] + np.where(valid, candidates, 0)
-    mass = np.where(valid, prior[flat], 0.0)
-    weight = mass * np.exp(args.z_scale * np.where(valid, z, 0.0))
-    weight *= (mass.sum(1) / np.maximum(weight.sum(1), 1e-12))[:, None]
-    target = prior.copy()
+    if "prior" in labels:
+        weight = planner_policy(labels["prior"], labels["mean"], labels["pikl_lambda"], valid)
+        target = np.zeros(len(rows.action_ids), np.float64)
+    else:
+        prior = prior_policy(model, rows)
+        mass = np.where(valid, prior[flat], 0.0)
+        weight = mass * np.exp(args.z_scale * np.where(valid, z, 0.0))
+        weight *= (mass.sum(1) / np.maximum(weight.sum(1), 1e-12))[:, None]
+        target = prior.copy()
     target[flat[valid]] = weight[valid]
     rows.policy_target = torch.from_numpy(target.astype(np.float32))
     labels["best"] = np.take_along_axis(candidates, np.argmax(np.where(valid, weight, -1.0), axis=1)[:, None], 1)[:, 0]
@@ -409,6 +480,16 @@ def targets(args, model, rows: Rows, labels: dict[str, np.ndarray]) -> None:
         rows.value_target = torch.from_numpy(labels["mean"][:, 0].astype(np.float32))
     changed = labels["best"] != candidates[:, 0]
     print(f"targets: search changes the top move on {changed.mean():.1%} of rows; mean |z| {np.abs(z[:, 1:]).mean():.2f}", flush=True)
+
+
+def planner_policy(prior: np.ndarray, mean: np.ndarray, kl: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """The planner's move distribution over its candidates [N, K]:
+    softmax(prior + mean / lambda), 0 where a candidate is missing. A row
+    with one candidate is never labelled (it has no choice)."""
+    score = np.where(valid, prior + np.nan_to_num(mean) / kl[:, None], -np.inf)
+    score -= score.max(1, keepdims=True)
+    weight = np.exp(score)
+    return weight / weight.sum(1, keepdims=True)
 
 
 def prior_policy(model, rows: Rows) -> np.ndarray:
