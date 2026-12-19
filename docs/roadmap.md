@@ -484,6 +484,7 @@ What the data can change for the agent:
     choice on the planning field that matches real tables: +1.6 ± 1.0
     points, 44% against 35% wins. B-ref in y5's place adds nothing once
     the rollouts are piKL (-0.9 ± 4.4), so the app keeps y5.
+    z at 0.5 ties z = 1 and z = 2 leans worse (f10), so z = 1 stays.
   - Calibration (2026-12-19, EXPERIMENTS.md "Calibrated win chances"):
     every setting is overconfident. A two-number map, sigmoid(a logit(p)
     + b), matches isotonic regression; for piKL rollouts at 256 worlds

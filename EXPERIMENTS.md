@@ -2319,3 +2319,14 @@ f9-pikl-rollouts (z = 1). c1-c3 found that the search's gain over the
 network's top move transfers to real tables at only 0.09-0.17; this asks
 whether the arena itself prefers a different gate on the field that
 matches real results.
+
+| gate (y5, piKL rollouts, f7-l003's field) | AI wins | points | vs z = 1 (paired) |
+|---|---|---|---|
+| z = 0.5 (f10-pikl-z05) | 45.6% | 58.0 | +0.8 ± 4.0, pts -0.1 ± 0.9 |
+| z = 1 (f9-pikl-rollouts, the app) | 44.4% | 58.1 | |
+| z = 2 (f10-pikl-z2) | 40.0% | 57.4 | -4.0 ± 4.2, pts -0.7 ± 0.9 |
+
+- The gate barely matters between 0.5 and 1; a stricter z = 2 leans
+  worse, just short of significance, giving back most of what the search
+  adds over the network's top move. z = 1 stays. With c1-c3's low
+  transfer at real tables, nothing argues for moving it either way.
