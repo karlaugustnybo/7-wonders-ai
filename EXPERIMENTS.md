@@ -2295,6 +2295,12 @@ people net, same deals: the AI 34.1% wins / 56.3 points, opponents 53.3
 the field is already as strong as the playouts can make it. f7-l003 stays
 the judging field (cheaper, same answer).
 
+f8-plan-k8-l003, the planners choosing among 8 candidates instead of 4,
+same deals: the AI 37.5% wins / 56.7 points, opponents 52.7. Against
+f7-l003: -1.8 ± 5.1 strength, +0.2 ± 1.1 points. Wider planning doesn't
+sharpen the field either. Neither knob moves it, so f7-l003 is settled as
+the judging field.
+
 ## 2026-12-19: B2, B-ref trained on every player count (bref2-counts, molab, queued)
 
 B-ref trains at 3 and 7 players only; the user's real tables are mostly
