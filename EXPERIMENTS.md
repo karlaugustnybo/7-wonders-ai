@@ -2238,3 +2238,21 @@ people field (pf2-b-e120@1^0.05:y5) in place of tuned bots. Its control is
 bref1-ppo-a. If it leads at stage 2, a forks stage like bref1-forks-a
 follows. The result is judged on the half-A planning field and the
 standard suite against B-ref.
+
+## 2026-12-19: The fitted people with search as a field (f8, molab)
+
+f4's setup (y5, 4 x 256, z = 1, people-a@0.3 rollouts, 4p, 320 tables)
+against the move-level fit of people with search instead of f7's sharp
+planners. Real tables: 39% wins, 57.1 points, opponents 50.8.
+
+| field | AI wins | AI points | opponents | AI science |
+|---|---|---|---|---|
+| f8-pplsearch-strong: pikl@0.8 on pf2-b-e120@1.3, strong playouts | 80.3% | 60.7 | 46.2 | 18.6 |
+
+- The move-level fit is a weak field: its seats win 6.6% and score 46.2,
+  well under real opponents' 50.8. A gentle tilt on a people net flattened
+  to T 1.3 predicts single moves best but plays far below real players,
+  which matches the earlier finding that the aggregate-matching anchor and
+  the move-level fit disagree.
+- f8-pplsearch (lambda 0.45, people playouts) is still running; it should
+  land in the same place if the temperature is what weakens the field.
