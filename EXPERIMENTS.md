@@ -2063,3 +2063,11 @@ later moves it was scored on, so it memorised them (train log-loss 0.45
 and 0.13 at 8 and 32 numbers; best val-late 1.04 and 1.06 at epoch 5,
 against pf3-b-rating's 0.955). c3097de fits training vectors on age-I rows
 only, as validation does; pf6-b-lat8 and pf6-b-lat32 rerun it.
+
+pf6 (c3097de, otherwise as pf5): the leak is gone (train log-loss 0.64 and
+0.62; the -late loss falls steadily instead of rising), but the latent
+still loses to the rating input alone: best heldout-late 0.975 (8 numbers)
+and 0.981 (32), against pf3-b-rating's 0.955. A player's age-I moves, held
+as a vector, do not predict their later moves beyond their rating; the
+vector costs about 0.02 nats. The latent line stops here; `&DRAWS` fields
+keep working for any later latent model.
