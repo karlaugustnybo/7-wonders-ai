@@ -1988,6 +1988,27 @@ AI's results against the real 4p ones (39% wins, 57.1 points, opponents
 planning runs were moved to ce30280 so they report the planners' own
 results too.
 
+| run | AI win / points | hostile seat strength / win / points | people seats' points |
+|---|---|---|---|
+| real tables (31 games) | 39% / 57.1 | | 50.8 (all opponents) |
+| f4 (no hostile seat) | 69.1% / 59.6 | | 49.6 |
+| h1: strong net searches for itself | 49.4% / 58.0 | 70.5 / 36.9% / 56.7 | 47.8 |
+| h2: half for itself, half against the AI | 37.5% / 54.8 | 63.1 / 33.4% / 54.3 | 49.6 |
+
+Paired, h2 minus h1 on the same deals: the AI loses 3.2 ± 0.9 points
+(-12.8 ± 4.3 strength), and the saboteur loses 2.4 ± 1.0 points and
+0.074 ± 0.041 rank score. People seats gain 1.8 points.
+
+- Spite is nearly as costly to the saboteur as to its target. A real
+  player who spends half their effort against the AI gives up about the
+  points they take from it, so sabotage is not a cheap habit that would
+  explain the real gap.
+- One strong seat that only plays for itself already takes the AI from
+  69% to 49% wins, mostly by winning itself (36.9%).
+- f7's planning people (35-43% wins, 56.5-57.6 points) match the real
+  results without any spite, and its seats score like real opponents. So
+  planning, not hostility, explains the gap.
+
 ## 2026-12-18: Does a people model with search predict real moves better?
 
 `real_regret_people` on the val decisions c1-c3 had judged by about 23:40
