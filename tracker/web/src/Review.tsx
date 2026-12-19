@@ -9,31 +9,29 @@ const SLIP = 0.25;
 interface Props {
   catalog: Catalog;
   game: Game;
-  /** The network to rate with; null for the server's default. */
-  model: string | null;
 }
 
 /** The other seats' plays on the last turn, through the network's eyes: a
  * square as large as the play's share of the move it liked best, and the
  * move it would have made instead. Others' hands are the tracker's guess,
  * so this is a read on the table, not a verdict. */
-export function Review({ catalog, game, model }: Props) {
+export function Review({ catalog, game }: Props) {
   // The viewer's pending hand does not change the last turn, so it asks nothing new.
   const request: Game = { ...game, hand: null };
-  const key = JSON.stringify([request, model]);
+  const key = JSON.stringify(request);
   const [reply, setReply] = useState<{ key: string; review: ReviewReply } | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
 
   useEffect(() => {
     let live = true;
     api
-      .review(request, model)
+      .review(request)
       .then((review) => live && setReply({ key, review }))
       .catch((e: unknown) => live && setError({ key, message: e instanceof ApiError ? e.message : String(e) }));
     return () => {
       live = false;
     };
-    // `key` stands for the log and the model.
+    // `key` stands for the log.
   }, [key]);
 
   const names = game.players.map((p) => p.name);

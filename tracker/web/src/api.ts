@@ -200,27 +200,11 @@ export type SearchEvent =
   | { type: "start"; value: number | null; actions: Move[]; worlds: number; rollouts: string }
   | { type: "progress"; worlds: number; results: (SearchResult | null)[] };
 
-/** Which network advises and how hard the search works. */
+/** The app's one choice. The server picks the network and how the search
+ * runs, per player count (`SEARCH_SETTINGS` in `tracker_api.py`). */
 export interface Settings {
-  /** A checkpoint path from `/api/models`, or null for the server's default. */
-  model: string | null;
-  worlds: number;
-  /** Search only the network's top this many moves, or null for all of them. */
-  moves: number | null;
-  /** Who plays the other seats in the search's rollouts, `PATH@TEMPERATURE`
-   * (`self@T` for the advising network), or null for the server's default. */
-  rollouts: string | null;
-  /** Search each turn as soon as your hand is in; off, the network's choice stands. */
-  search: boolean;
   /** Play the advice for the viewer without asking, once it is final. */
   play: boolean;
-}
-
-export interface Models {
-  default: string;
-  /** The server's default rollout opponents, `PATH@TEMPERATURE`. */
-  rollouts: string;
-  models: { path: string }[];
 }
 
 /** One printed effect: an amount and the names it refers to, such as
@@ -335,9 +319,8 @@ export const api = {
     request<{ options: PlayOption[] }>("/api/options", { game, seat, card }).then((reply) => reply.options),
   leaderOptions: (game: Game, seat: number, leader: number | null) =>
     request<{ options: LeaderOption[] }>("/api/leader_options", { game, seat, leader }).then((reply) => reply.options),
-  models: () => request<Models>("/api/models"),
-  advice: (game: Game, model: string | null) => request<Advice>("/api/advice", { game, model }),
-  review: (game: Game, model: string | null) => request<Review>("/api/review", { game, model }),
+  advice: (game: Game) => request<Advice>("/api/advice", { game }),
+  review: (game: Game) => request<Review>("/api/review", { game }),
   search,
   sides,
   odds,
@@ -350,18 +333,18 @@ export const api = {
 };
 
 /** Stream a search, calling `onEvent` per line until it ends or `signal` aborts it. */
-function search(game: Game, settings: Settings, signal: AbortSignal, onEvent: (event: SearchEvent) => void): Promise<void> {
-  return stream("/api/search", { game, model: settings.model, worlds: settings.worlds, moves: settings.moves, rollouts: settings.rollouts }, signal, onEvent);
+function search(game: Game, signal: AbortSignal, onEvent: (event: SearchEvent) => void): Promise<void> {
+  return stream("/api/search", { game }, signal, onEvent);
 }
 
 /** Stream the comparison of the viewer's board's Day and Night sides. */
-function sides(game: Game, settings: Settings, signal: AbortSignal, onEvent: (event: SidesEvent) => void): Promise<void> {
-  return stream("/api/sides", { game, model: settings.model, rollouts: settings.rollouts }, signal, onEvent);
+function sides(game: Game, signal: AbortSignal, onEvent: (event: SidesEvent) => void): Promise<void> {
+  return stream("/api/sides", { game }, signal, onEvent);
 }
 
 /** Stream every seat's win chances over the log, a position at a time. */
-function odds(game: Game, model: string | null, signal: AbortSignal, onEvent: (event: OddsEvent) => void): Promise<void> {
-  return stream("/api/odds", { game, model }, signal, onEvent);
+function odds(game: Game, signal: AbortSignal, onEvent: (event: OddsEvent) => void): Promise<void> {
+  return stream("/api/odds", { game }, signal, onEvent);
 }
 
 /** POST `body` and call `onEvent` per JSON line of the reply until it ends

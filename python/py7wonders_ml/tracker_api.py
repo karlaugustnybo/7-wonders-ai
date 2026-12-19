@@ -13,11 +13,14 @@ editing the log. Endpoints (JSON):
     POST /api/leader_options {game, seat, leader}   how it could play a leader
     GET  /api/models              checkpoints the app may advise with, and
                                   the default model and rollout opponents
+                                  per player count
     POST /api/advice  {game, model}   the network's probability per move
     POST /api/search  {game, model, worlds, moves, rollouts}   JSON lines:
                                   the moves, then running results after each
                                   chunk of worlds for the network's top
-                                  ``moves``; ``rollouts`` is who plays the
+                                  ``moves``; all but ``game`` are optional
+                                  (``SEARCH_SETTINGS`` per player count);
+                                  ``rollouts`` is who plays the
                                   other seats (``PATH@T`` or ``self@T``,
                                   optionally ``^WEIGHT:ANCHOR``)
     POST /api/sides   {game, model, worlds, rollouts}   JSON lines: the
@@ -88,15 +91,37 @@ from . import action_net, bga_table, trainer  # noqa: E402
 from .personas import Persona  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
-# The play-time defaults are the best setting measured against a human-like
-# field (people-b sampled at T=0.3, which scores like real BGA players; see
-# EXPERIMENTS.md, "Human-model rollouts settle ahead"): y5 searching its top 4
-# moves x 256 worlds, gated at z = 1, with the other seats in the rollouts
-# played by people-a sampled at T=0.3 (q15: 92.5 / 86.9% wins / 61.4 points
-# at 3p, +3.6 over y5's own rollouts at T=5; 4p +0.7, within noise).
+# y5 advises: B-ref in its place ties it once the rollouts are piKL (f9).
 MODEL_DEFAULT = REPO / "checkpoints_hub" / "y5-heavy-forks" / "best.pt"
-ROLLOUTS_DEFAULT = "checkpoints_hub/people-a/best.pt@0.3"
 SELF = "self"  # in a rollouts spec: the advising network itself
+
+
+class SearchSettings(NamedTuple):
+    """How the search runs at one player count: worlds per move, the
+    network's top moves searched (None for all), and who plays the other
+    seats in the rollouts (a ``parse_rollouts`` spec)."""
+
+    worlds: int
+    moves: int | None
+    rollouts: str
+
+
+# The other seats as people-a sampled at T=0.3 (q15: +3.6 over y5's own
+# rollouts at 3p against people-b at T=0.3), or as pf2-a with a pinch of y5
+# (piKL-like rollouts; f9: +4.3 over people-a at 4p against the planning
+# field, which matches real 4p tables).
+PEOPLE_ROLLOUTS = "checkpoints_hub/people-a/best.pt@0.3"
+PIKL_ROLLOUTS = "checkpoints_hub/pf2-a-e120/best.pt@1^0.05:checkpoints_hub/y5-heavy-forks/best.pt"
+# The search per player count, the best measured against a human-like field
+# (EXPERIMENTS.md; f11 compares the rollouts at 3, 5 and 7 players). The app
+# has no settings: the server picks these, gated at z = 1 client-side (f10).
+SEARCH_SETTINGS = {
+    3: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
+    4: SearchSettings(256, 4, PIKL_ROLLOUTS),
+    5: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
+    6: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
+    7: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
+}
 TEMPERATURE_MAX = 100.0  # beyond it a softmax is uniform; above it the request is broken
 # An anchor nudges the rollout network (piKL, ``Persona``); past 1 it would
 # outweigh it, and then that network should play instead.
@@ -104,11 +129,11 @@ ANCHOR_WEIGHT_MAX = 1.0
 GAMES_DIR = REPO / "data" / "tracker-games"  # every logged game; private (friends' names), gitignored
 BODY_BYTES_MAX = 1 << 20  # a whole game log is a few kilobytes
 PLAYERS_MIN, PLAYERS_MAX = 3, 7
+assert sorted(SEARCH_SETTINGS) == list(range(PLAYERS_MIN, PLAYERS_MAX + 1)), "a player count has no search settings"
 # A point is worth this much rank score in the search: enough to split moves
 # that all win (or all lose) every world, too little to trade a place for
 # points (ten points weigh as much as losing a place in 1 world of 300 at 4p).
 POINTS_TIEBREAK = 1e-4
-WORLDS_DEFAULT = 256  # the tested play-time budget; see MODEL_DEFAULT
 # How often people pick a board's Night side on BGA in the base game, fitted
 # on base-v2's train split (41,391 seats, 67% Night): a share per board and
 # one per player count, added as log-odds (``night_share``). On val it beats
@@ -149,7 +174,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises (an action-scoring checkpoint)")
-    ap.add_argument("--rollouts", default=ROLLOUTS_DEFAULT, help=f"who plays the other seats in the search's rollouts: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
+    ap.add_argument("--rollouts", help=f"who plays the other seats in the search's rollouts at every player count, in place of SEARCH_SETTINGS: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
     ap.add_argument("--web", default=str(REPO / "tracker" / "web" / "dist"), help="built app to serve, if present")
     args = ap.parse_args(argv)
     global saving
@@ -157,8 +182,7 @@ def main(argv: list[str] | None = None) -> None:
     model = Path(args.model).resolve()
     assert model.is_file(), f"{model} is missing; fetch it from the hub (AGENTS.md) or pass --model"
     Handler.advisor = Advisor(str(model.relative_to(REPO)) if model.is_relative_to(REPO) else str(model), args.rollouts)
-    rollouts = parse_rollouts(args.rollouts)
-    for path in rollouts_files(rollouts):
+    for path in Handler.advisor.rollouts_paths():
         assert (REPO / path).is_file(), f"{path} is missing; fetch it from the hub (AGENTS.md) or pass --rollouts"
     web = Path(args.web)
     Handler.web = web if (web / "index.html").is_file() else None
@@ -401,9 +425,10 @@ class Advisor:
     are asked for and the app can show the search as it goes, or stop it.
     """
 
-    def __init__(self, default: str, rollouts_default: str):
+    def __init__(self, default: str, rollouts_override: str | None = None):
         self.default = default
-        self.rollouts_default = rollouts_default
+        # In place of every player count's SEARCH_SETTINGS rollouts (--rollouts).
+        self.rollouts_override = rollouts_override
         self.loaded: dict[str, torch.nn.Module] = {}  # models load on first use, so the app starts at once
 
     def model_path(self, body: dict) -> str:
@@ -416,8 +441,9 @@ class Advisor:
         """The spec of who plays the other seats in the rollouts and that
         persona: a listed network (or ``self``, the advising one) at a
         softmax temperature, 0 for greedy, optionally anchored to another
-        listed network (``parse_rollouts``)."""
-        spec = body.get("rollouts") or self.rollouts_default
+        listed network (``parse_rollouts``). Without one in the request,
+        the player count's ``SEARCH_SETTINGS`` pick it."""
+        spec = body.get("rollouts") or self.rollouts_override or search_settings(body).rollouts
         rollouts = parse_rollouts(spec)
         network = model if rollouts.path == SELF else self.load(rollouts.path)
         anchor = None
@@ -439,7 +465,7 @@ class Advisor:
         return spec, Persona(network, rollouts.temperature, anchor=anchor, anchor_weight=rollouts.anchor_weight)
 
     def load(self, path: str):
-        if path not in (self.default, *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_default)["models"]}:
+        if path not in (self.default, *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_specs())["models"]}:
             raise BadGame(None, f"unknown model {path}")
         if path not in self.loaded:
             try:
@@ -451,8 +477,13 @@ class Advisor:
             self.loaded[path] = model
         return self.loaded[path]
 
+    def rollouts_specs(self) -> dict[int, str]:
+        """Who plays the other seats in the rollouts, per player count."""
+        return {players: self.rollouts_override or settings.rollouts for players, settings in SEARCH_SETTINGS.items()}
+
     def rollouts_paths(self) -> list[str]:
-        return rollouts_files(parse_rollouts(self.rollouts_default))
+        paths = {path: None for spec in self.rollouts_specs().values() for path in rollouts_files(parse_rollouts(spec))}
+        return list(paths)
 
     def prepare(self, body: dict):
         """The model, the rebuilt table in a one-table VecEnv, and the
@@ -510,11 +541,14 @@ class Advisor:
         by closing the generator.
 
         ``moves`` (null for all) searches only the network's most likely
-        moves; the rest get a null result, so time goes where it matters."""
+        moves; the rest get a null result, so time goes where it matters.
+        ``worlds`` and ``moves`` left out of the request are the player
+        count's ``SEARCH_SETTINGS``."""
         model, venv, actions, value = self.prepare(body)
         rollouts, opponents = self.rollout_opponents(body, model)
-        worlds = checked_int(body.get("worlds", WORLDS_DEFAULT), "worlds", 1, WORLDS_MAX)
-        moves_max = body.get("moves")
+        settings = search_settings(body)
+        worlds = checked_int(body.get("worlds", settings.worlds), "worlds", 1, WORLDS_MAX)
+        moves_max = body.get("moves", settings.moves)
         if moves_max is not None:
             moves_max = checked_int(moves_max, "moves", 1, MOVES_MAX)
         yield {"type": "start", "value": value, "actions": actions, "worlds": worlds, "rollouts": rollouts}
@@ -618,7 +652,7 @@ class Advisor:
     def sides_worlds(self, model, opponents: Persona, game: dict, names: list[str], wonder_id: dict, worlds: int):
         """The side comparison's progress events (see ``sides``)."""
         viewer, players = game["viewer"], len(names)
-        night_share = np.array([night_share(name, players) for name in names])
+        night_shares = np.array([night_share(name, players) for name in names])
         chunk = max(1, min(worlds, CHUNK_TABLES // len(SIDES)))
         totals = np.zeros((3, len(SIDES)))  # wins, points, rank score per side
         scores = np.zeros((2, len(SIDES)))  # score, summed and squared
@@ -630,7 +664,7 @@ class Advisor:
         canonical, pass_gain = action_net.plays_canonical(model), action_net.uses_pass_gain(model)
         while done < worlds:
             size = min(chunk, worlds - done)
-            night = rng.random((size, players)) < night_share
+            night = rng.random((size, players)) < night_shares
             # Rows: every world under Day, then the same worlds under Night.
             night = np.concatenate([night, night])
             night[:, viewer] = np.repeat([False, True], size)
@@ -750,7 +784,13 @@ MODELS_LISTED_MAX = 300
 CHUNK_TABLES = 256
 
 
-def models(default: str, rollouts: str) -> dict:
+def search_settings(body: dict) -> SearchSettings:
+    """The search for the request's player count; the game is already
+    checked (``track``), so its count is one the table covers."""
+    return SEARCH_SETTINGS[len(body["game"]["players"])]
+
+
+def models(default: str, rollouts: dict[int, str]) -> dict:
     """Action-scoring checkpoints the app may pick, as paths relative to
     the repo: the bench networks, then every run's, newest first. Label
     shards, value nets and legacy networks are left out; a checkpoint is
@@ -761,7 +801,7 @@ def models(default: str, rollouts: str) -> dict:
     networks = [p for p in found if is_action_network(p)]
     return {
         "default": default,
-        "rollouts": rollouts,
+        "rollouts": {str(players): spec for players, spec in rollouts.items()},
         "models": [{"path": str(p.relative_to(REPO))} for p in networks[:MODELS_LISTED_MAX]],
     }
 
@@ -1104,7 +1144,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/catalog":
             self.reply(HTTPStatus.OK, catalog())
         elif self.path == "/api/models":
-            self.reply(HTTPStatus.OK, models(self.advisor.default, self.advisor.rollouts_default))
+            self.reply(HTTPStatus.OK, models(self.advisor.default, self.advisor.rollouts_specs()))
         elif self.web is not None and not self.path.startswith("/api/"):
             self.serve_file()
         else:

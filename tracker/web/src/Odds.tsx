@@ -12,8 +12,6 @@ const LABEL_GAP = 12;
 
 interface Props {
   game: Game;
-  /** The network to play out with; null for the server's default. */
-  model: string | null;
   /** The game is over, so the last position is its real result. */
   over: boolean;
 }
@@ -30,10 +28,10 @@ interface Chances {
 /** Every seat's chance of winning at the start of each turn, as the network
  * sees it: a line per seat, you in the darkest blue. Pointing at (or arrowing
  * to) a turn lists every seat's chance there. */
-export function Odds({ game, model, over }: Props) {
+export function Odds({ game, over }: Props) {
   // The pending hand is not part of the log, so it changes nothing here.
   const request: Game = { ...game, hand: null };
-  const key = JSON.stringify([request.steps, request.players.map((p) => p.wonder), request.viewer, model, over]);
+  const key = JSON.stringify([request.steps, request.players.map((p) => p.wonder), request.viewer, over]);
   const [chances, setChances] = useState<Chances | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
@@ -53,7 +51,7 @@ export function Odds({ game, model, over }: Props) {
     let current: Chances | null = null;
     setFocus(null);
     api
-      .odds(request, model, controller.signal, (event) => {
+      .odds(request, controller.signal, (event) => {
         if (event.type === "start") {
           current = { key, positions: event.positions, win: [], done: false };
         } else {
@@ -65,7 +63,7 @@ export function Odds({ game, model, over }: Props) {
       .then(() => current !== null && !controller.signal.aborted && setChances({ ...current, done: true }))
       .catch((e: unknown) => !controller.signal.aborted && setError({ key, message: e instanceof ApiError ? e.message : String(e) }));
     return () => controller.abort();
-    // `key` stands for the log and the model.
+    // `key` stands for the log.
   }, [key]);
 
   const shown = chances?.key === key ? chances : null;

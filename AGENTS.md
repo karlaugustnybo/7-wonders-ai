@@ -33,8 +33,8 @@ uvx --from huggingface_hub hf download Hourglass4566/7-wonders-checkpoints \
 
 **`checkpoints_hub/` is a disposable cache, not an archive.** Hugging Face
 holds every run, so the laptop keeps only what the code loads by local path:
-y5-heavy-forks, people-a, people-b, ppo-v1, r1-a-control, s1b-td and
-big-ppo-shaping-2. Once a newly fetched model has been judged (strength,
+y5-heavy-forks, people-a, people-b, pf2-a-e120, ppo-v1, r1-a-control,
+s1b-td and big-ppo-shaping-2. Once a newly fetched model has been judged (strength,
 compare), delete its folder locally unless it is the new best model or is
 worth keeping for another stated reason, such as a script that now loads it.
 Label shards (`labels-*.pt`, ~280 MB each) never stay after the run that
@@ -210,11 +210,11 @@ trainers are archived in `.retired/`.
 ## Reviewing a real game
 
 The table-tracker app (`tracker/web`, served with `tracker_api`) logs games
-played against people. It advises with y5 and searches its top 4 moves x 256
-worlds, gated at z = 1, with people-a at T=0.3 playing the other seats in
-the rollouts: the best setting measured against a human-like field. It lists
-every action network under `checkpoints_hub/`; fetch any other run you want
-to advise with first, and remove it again afterwards. The server saves every game it sees to
+played against people. It has no search settings: the server picks them
+per player count (`SEARCH_SETTINGS` in `tracker_api.py`), the best measured
+against a human-like field. y5 advises and searches its top 4 moves x 256
+worlds, gated at z = 1; the other seats in the rollouts are pf2-a with a
+pinch of y5 at 4p, people-a at T=0.3 elsewhere until measured. The server saves every game it sees to
 `data/tracker-games/` (gitignored: it holds friends' names): the log after
 each step, each model the app advised with and the step it started at, and
 per decision the network's probabilities and the search's results (a

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type Advice as AdviceReply, type Catalog, type CatalogCard, type Game, type Move, type Play, type SearchResult, type Settings } from "./api";
+import { api, ApiError, type Advice as AdviceReply, type Catalog, type CatalogCard, type Game, type Move, type Play, type SearchResult } from "./api";
 import { cardById, paymentText } from "./game";
 import { CardSymbols } from "./Symbols";
 
@@ -23,10 +23,9 @@ interface Props {
   catalog: Catalog;
   /** The log with the viewer's complete hand for this turn. */
   game: Game;
-  settings: Settings;
   /** The move to suggest: the search's leader once it ran, else the network's.
-   * `final` once nothing will change it: the network has answered and, with
-   * the search on, the search has run to the end. */
+   * `final` once nothing will change it: the network has answered and the
+   * search has run to the end. */
   onSuggest: (play: Play | null, final: boolean) => void;
 }
 
@@ -49,9 +48,9 @@ export interface Searched {
  * shared sampled worlds, drawn as it goes: one row of squares per move, one
  * column per batch of worlds, each square as large as the move did well in
  * that batch. With a confidence meter: how sure the pick is. */
-export function Advice({ catalog, game, settings, onSuggest }: Props) {
+export function Advice({ catalog, game, onSuggest }: Props) {
   const names = game.players.map((p) => p.name);
-  const key = JSON.stringify([game, settings.model]);
+  const key = JSON.stringify(game);
   const [advice, setAdvice] = useState<{ key: string; reply: AdviceReply } | null>(null);
   const [searched, setSearched] = useState<{ key: string; search: Searched } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,15 +64,15 @@ export function Advice({ catalog, game, settings, onSuggest }: Props) {
     let live = true;
     setError(null);
     api
-      .advice(game, settings.model)
+      .advice(game)
       .then((reply) => live && setAdvice({ key, reply }))
       .catch((e: unknown) => live && setError(e instanceof ApiError ? e.message : String(e)));
-    if (settings.search) void search();
+    void search();
     return () => {
       live = false;
       abort.current?.abort();
     };
-    // `key` stands for `game` and the model: a new object with the same log asks nothing new.
+    // `key` stands for `game`: a new object with the same log asks nothing new.
   }, [key]);
 
   const current = advice?.key === key ? advice : null;
@@ -86,7 +85,7 @@ export function Advice({ catalog, game, settings, onSuggest }: Props) {
 
   // Keyed by content: a new move object with the same play suggests nothing new.
   const suggestion = best === null ? "" : JSON.stringify(toPlay(best, game.viewer));
-  const final = current !== null && (settings.search ? finished === key : !searching);
+  const final = current !== null && finished === key;
   useEffect(() => {
     onSuggest(suggestion === "" ? null : (JSON.parse(suggestion) as Play), final);
   }, [suggestion, final, onSuggest]);
@@ -99,9 +98,9 @@ export function Advice({ catalog, game, settings, onSuggest }: Props) {
     setError(null);
     const started = performance.now();
     let previous: Searched | null = null;
-    let total = settings.worlds;
+    let total = 0;
     try {
-      await api.search(game, settings, controller.signal, (event) => {
+      await api.search(game, controller.signal, (event) => {
         if (event.type === "start") {
           total = event.worlds;
           return;

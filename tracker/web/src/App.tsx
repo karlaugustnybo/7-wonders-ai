@@ -52,7 +52,7 @@ export function App() {
   const chrome = {
     settingsOpen,
     onSettings: () => setSettingsOpen(!settingsOpen),
-    panel: settingsOpen && <SettingsPanel settings={settings} players={game?.players.length ?? 3} onChange={setSettings} onClose={closeSettings} />,
+    panel: settingsOpen && <SettingsPanel settings={settings} onChange={setSettings} onClose={closeSettings} />,
   };
 
   // Replay the log on every change; only the latest answer counts.
@@ -253,7 +253,7 @@ export function App() {
           {ready && view.next === "game_over" && (
             <>
               <Scores catalog={cards} game={game} view={view} />
-              {game.leaders !== true && <Odds game={game} model={settings.model} over />}
+              {game.leaders !== true && <Odds game={game} over />}
             </>
           )}
           {ready && view.next !== "game_over" && (
@@ -267,14 +267,14 @@ export function App() {
                   onStop={() => setGame({ ...game, bga: undefined })}
                 />
               )}
-              {game.bga !== undefined && bgaChoosing && game.steps.length === 0 && game.leaders !== true && <Sides catalog={catalog} game={game} settings={settings} />}
+              {game.bga !== undefined && bgaChoosing && game.steps.length === 0 && game.leaders !== true && <Sides catalog={catalog} game={game} />}
               {game.leaders === true && view.next === "turn" && hand !== null && <p className="status hint">Advice does not cover Leaders games yet.</p>}
               {game.leaders !== true && hand !== null && view.next === "turn" && (
-                <Advice catalog={cards} game={{ ...game, hand }} settings={settings} onSuggest={onSuggest} />
+                <Advice catalog={cards} game={{ ...game, hand }} onSuggest={onSuggest} />
               )}
               {/* A build from the discard pile needs no hand: the pile is public. */}
               {game.leaders !== true && view.next === "discard_build" && view.acting.includes(game.viewer) && (
-                <Advice catalog={cards} game={{ ...game, hand: null }} settings={settings} onSuggest={onSuggest} />
+                <Advice catalog={cards} game={{ ...game, hand: null }} onSuggest={onSuggest} />
               )}
               {leaderStep ? (
                 <LeaderEntry key={`${game.steps.length}-${view.age}-${view.turn}-${view.next}`} catalog={cards} game={game} view={view} onCommit={record} />
@@ -294,7 +294,7 @@ export function App() {
                   onCommit={record}
                 />
               )}
-              {game.leaders !== true && game.steps.some((step) => step.type === "turn") && <Review catalog={cards} game={game} model={settings.model} />}
+              {game.leaders !== true && game.steps.some((step) => step.type === "turn") && <Review catalog={cards} game={game} />}
             </>
           )}
           {game.steps.length > 0 && (
@@ -310,7 +310,7 @@ export function App() {
       {tab === "table" && view && <TableView catalog={cards} game={game} view={view} onRename={rename} onWonder={changeWonder} />}
       {tab === "history" && (
         <>
-          {ready && game.leaders !== true && game.steps.some((step) => step.type === "turn") && <Odds game={game} model={settings.model} over={view.next === "game_over"} />}
+          {ready && game.leaders !== true && game.steps.some((step) => step.type === "turn") && <Odds game={game} over={view.next === "game_over"} />}
           <History catalog={cards} game={game} error={error} onSteps={setSteps} />
         </>
       )}

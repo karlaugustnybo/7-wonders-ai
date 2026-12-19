@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type Catalog, type Game, type SearchResult, type Settings } from "./api";
+import { api, ApiError, type Catalog, type Game, type SearchResult } from "./api";
 import { percent } from "./Advice";
 
 /** The pick stands as sure past this paired z-score, as the move search's gate does. */
@@ -10,19 +10,18 @@ interface Props {
   catalog: Catalog;
   /** The log before its first turn; the viewer's board counts, not its side. */
   game: Game;
-  settings: Settings;
 }
 
 /** Day or Night for the viewer's board, on one line: both sides played out
  * in the same freshly dealt worlds, running as soon as it shows. */
-export function Sides({ catalog, game, settings }: Props) {
+export function Sides({ catalog, game }: Props) {
   const [results, setResults] = useState<{ worlds: number; asked: number; sides: [SearchResult, SearchResult] | null } | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   // The board's name and the seats are the question; a side placeholder or a rename is not.
   const board = catalog.wonders.find((w) => w.id === game.players[game.viewer]?.wonder)?.name ?? "your board";
-  const key = JSON.stringify([game.players.map((p) => catalog.wonders.find((w) => w.id === p.wonder)?.name), game.viewer, settings.model, settings.rollouts]);
+  const key = JSON.stringify([game.players.map((p) => catalog.wonders.find((w) => w.id === p.wonder)?.name), game.viewer]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,14 +30,14 @@ export function Sides({ catalog, game, settings }: Props) {
     setError(null);
     setRunning(true);
     api
-      .sides(game, settings, controller.signal, (event) => {
+      .sides(game, controller.signal, (event) => {
         if (event.type === "start") setResults({ worlds: 0, asked: event.worlds, sides: null });
         else setResults((last) => ({ worlds: event.worlds, asked: last?.asked ?? event.worlds, sides: event.results }));
       })
       .catch((e: unknown) => setError(e instanceof ApiError ? e.message : String(e)))
       .finally(() => setRunning(false));
     return () => controller.abort();
-    // `key` stands for the game and settings that change the answer.
+    // `key` stands for what changes the answer.
   }, [key]);
 
   if (error !== null) {
