@@ -2074,6 +2074,13 @@ Paired, h2 minus h1 on the same deals: the AI loses 3.2 ± 0.9 points
   from the user's own games (who finishes just above them, and how), but
   31 games is thin.
 
+h4-allsearch4 (2026-12-19), every opponent the strong net searching 4 x 64
+for itself (spoil@0, no people seats), the AI as f4: 26.2% wins / 53.9
+points, opponents 53.8 (50.3 strength, 24.6% wins each). Three strong
+searchers are tougher than real tables (39% / 57.1 / 50.8) by about as
+much as f4's people are easier; the real field sits between them, where
+f7's planning people already land.
+
 ## 2026-12-18: Does a people model with search predict real moves better?
 
 `real_regret_people` on the val decisions c1-c3 had judged by about 23:40
