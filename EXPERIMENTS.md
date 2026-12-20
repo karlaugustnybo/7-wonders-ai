@@ -2612,3 +2612,19 @@ elo-bref-greedy-plan:
   and the quick arena's 57.9 was noise. The forks stage is worth about
   45 rating points (+6.3 ± 4.4 strength, +1.5 ± 1.0 points).
   brefb-forks (seed 1) follows.
+
+**A clean planning field.** pf5-b-brefb is the half-B people fit from
+brefb-ppo, run the way pf5-a-bref was: 120 epochs, 4 minutes on the GPU,
+best held-out log-loss 0.9943, val 0.9923 / 59.1%. The field
+`pikl@0.03:pf5-b-brefb@1^0.05:brefb-ppo` (f15) plans like f7-l003 but
+holds no y5 or soup weights, and none of the app's (bref1, pf5-a). On
+the same 4p deals as the old field:
+
+| player | old field | clean field | change | clean field's rating |
+|---|---|---|---|---|
+| the app (f14-pf5-4p → f15-app-4p) | 45.9% / 58.4 | 45.0% / 57.9 | −3.3 ± 4.4 | 1586 (app at 1719) |
+| B-ref greedy (→ f15-bref-greedy) | 23.1% / 55.3 | 19.1% / 54.7 | −4.7 ± 4.8 | 1593 (B-ref at 1562) |
+
+- The clean field is about as strong as the old one, maybe a little
+  stronger; both anchors put it at **1590**. Pass `--field-rating 1590`
+  when judging on it. planner-b5-label distils it (GPU rollouts).
