@@ -2459,6 +2459,18 @@ T = 0.3 make the better rollout personas.
   52.4, strength 75.7 ± 3.7. Paired with f11-3p-pikl: +3.2 ± 4.6
   strength, +0.7 ± 1.0 points. B-ref ties y5 at 3p as at 4p (f9), so the
   app's move off y5 costs nothing here.
+- f11-7p-pikl-g (GPU rollouts) against f11-7p-ppl at 7p: pikl rollouts
+  20.9% / 58.6 (strength 60.4), people-a@0.3 22.2% / 58.5 (59.7); paired
+  +0.8 ± 3.5 strength, +0.1 ± 0.8 points. A tie, so 7p keeps people-a.
+- f12-pikl-distilled-g3 runs f9-bref-pikl's search against the distilled
+  planning field (planner-b-fit2@0.2) in place of the planning field
+  itself: 53.8% / 59.6, opponents 53.6, strength 75.4 ± 3.4. Paired with
+  f9-bref-pikl (42.8% / 57.5): +7.6 ± 4.3 strength, +2.1 ± 1.0 points.
+  Greedy y5 found the two fields alike (within 2-5 win points), but a
+  search beats the distilled field by far more. The distilled planners
+  keep the planners' habits without the search that adapts them, and
+  search exploits that. They stay a training field; search is judged
+  against the real planning field.
 
 ## 2026-12-20: PPO against the distilled planning field (bref3, molab + local)
 
