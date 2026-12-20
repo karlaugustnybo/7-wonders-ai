@@ -8,7 +8,7 @@ import pytest
 from py7wonders_ml.tracker_api import ANCHOR_WEIGHT_MAX, BadGame, Rollouts, parse_rollouts, rollouts_files
 
 PEOPLE = "checkpoints_hub/pf2-a-e120/best.pt"
-STRONG = "checkpoints_hub/y5-heavy-forks/best.pt"
+STRONG = "checkpoints_hub/bref1-forks-a/best.pt"
 
 
 def test_plain_and_anchored_specs_parse():
