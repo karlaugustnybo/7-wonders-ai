@@ -29,7 +29,7 @@ that phase.
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, is_dataclass, replace
 
 import numpy as np
 import torch
@@ -749,7 +749,8 @@ class Engine:
             limit = torch._dynamo.config.recompile_limit
             torch._dynamo.config.recompile_limit = max(limit, COMPILED_SHAPES_MAX)
             for name in COMPILED:
-                setattr(self, name, torch.compile(getattr(self, name), mode=ENGINE_MODES[mode], dynamic=None))
+                compiled = torch.compile(getattr(self, name), mode=ENGINE_MODES[mode], dynamic=None)
+                setattr(self, name, _owning(compiled) if mode == "graphs" else compiled)
 
     # -- setup ---------------------------------------------------------------
 
@@ -1321,12 +1322,7 @@ class Engine:
             state.hand, state.hand_len, state.hand_len - 1, last
         )
 
-        out = self._after_step(state, post, drafting | building)
-        if self.mode == "graphs":
-            # This step's graph outputs (`d`, `legal`, ...) die here: the next
-            # step's replays reuse their memory, and reading one raises.
-            torch.compiler.cudagraph_mark_step_begin()
-        return out
+        return self._after_step(state, post, drafting | building)
 
     def _after_step(self, state: State, post: Derived, stepped: torch.Tensor):
         t, n = state.tables, state.players
@@ -1401,6 +1397,31 @@ class Legal:
     mask: torch.Tensor  # [T, N, 21] bool
     payment: torch.Tensor  # [T, N, 21, 4] coins, to left, to right, free kind
     left_ahead: torch.Tensor  # [T, N] bool
+
+
+def _owning(compiled):
+    """`compiled` (a CUDA-graph function) returning copies of its outputs.
+
+    Without a backward pass, CUDA-graph trees start a new generation at
+    every call of a compiled function, and that frees the previous call's
+    outputs: `legal(state, derive(state))` would read a `Derived` the
+    `legal` replay has overwritten (molab raised exactly that). Copies own
+    their memory, so outputs live as long as eager ones.
+    """
+
+    def run(*args):
+        return _copy(compiled(*args))
+
+    return run
+
+
+def _copy(out):
+    if isinstance(out, torch.Tensor):
+        return out.clone()
+    if isinstance(out, tuple):
+        return tuple(_copy(x) for x in out)
+    assert is_dataclass(out), f"unexpected output {type(out)}"
+    return replace(out, **{f.name: _copy(getattr(out, f.name)) for f in fields(out)})
 
 
 def _ratio(x: torch.Tensor, divisor: int) -> torch.Tensor:
