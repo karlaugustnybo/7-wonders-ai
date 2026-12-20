@@ -2595,3 +2595,20 @@ older pf2 ones (paired +0.4 ± 4.2, +0.9 ± 3.8, +1.2 ± 3.5 strength).
   (f12) reads 1,755, 65 above the planning field's 1,690. Use it to track
   a network's rating during training; judge searchers on the planning
   field.
+
+**Ref B's PPO stage** (brefb-ppo: B-ref's recipe at seed 1 with
+`--sync-tables`, best quick strength 57.9 against bref1-ppo-a's 54.0).
+Without search on the planning field, 4p, same deals as
+elo-bref-greedy-plan:
+
+| network | win | points | rating |
+|---|---|---|---|
+| bref1-ppo-a (B-ref's PPO stage) | 18.4% | 53.8 | 1518 [1490, 1545] |
+| brefb-ppo (Ref B's PPO stage) | 18.1% | 53.9 | 1519 [1491, 1547] |
+| bref1-forks-a (B-ref) | 23.1% | 55.3 | 1562 [1534, 1589] |
+
+- Ref B ties B-ref's PPO stage (+0.2 ± 4.8 strength, +0.0 ± 1.0
+  points): the recipe reproduces across seeds and on the fast pipeline,
+  and the quick arena's 57.9 was noise. The forks stage is worth about
+  45 rating points (+6.3 ± 4.4 strength, +1.5 ± 1.0 points).
+  brefb-forks (seed 1) follows.
