@@ -31,6 +31,26 @@ def test_lockstep_matches_rust(content, players, sides):
     assert stats["games"] >= 96
 
 
+@pytest.mark.parametrize("divisor", [2, 3, 4, 5, 6, 7, 10, 20, 50])
+def test_ratio_rounds_as_rust(divisor):
+    """Schema-v3 divides small integers and halves; Rust rounds the f32
+    quotient once. CUDA computes a division by a scalar as a multiply by
+    the reciprocal, so the float64 route must round right even that way."""
+    import numpy as np
+    import torch
+
+    from py7wonders_ml.gpu_engine import _ratio
+
+    x = np.arange(-400, 2001, dtype=np.float32) / np.float32(2)  # -200 to 1000 in halves
+    rust = x / np.float32(divisor)
+    by_reciprocal = (torch.from_numpy(x).double() * (1 / divisor)).float().numpy()
+    np.testing.assert_array_equal(by_reciprocal.view(np.int32), rust.view(np.int32))
+    np.testing.assert_array_equal(_ratio(torch.from_numpy(x), divisor).numpy().view(np.int32), rust.view(np.int32))
+    # The f32 reciprocal, what CUDA did before, is off for some values.
+    if divisor & (divisor - 1):
+        assert ((x * (np.float32(1) / np.float32(divisor))) != rust).any()
+
+
 @pytest.mark.parametrize("players", [3, 7])
 def test_search_rollouts_match_cpu(players):
     """`--rollout-device gpu` values the same worlds as the VecEnv path:

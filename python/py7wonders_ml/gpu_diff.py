@@ -95,8 +95,14 @@ def _compare(name, rust, gpu, rows=None):
         return
     where = np.argwhere(~same)
     first = tuple(where[0])
+    detail = ""
+    if rust.dtype == np.float32:
+        # Says at once whether a difference is rounding (1 ulp) or a real one.
+        ulps = np.abs(rust.view(np.int32).astype(np.int64) - gpu.astype(np.float32).view(np.int32).astype(np.int64))[~same]
+        columns = np.unique(where[:, -1]) if rust.ndim > 1 else []
+        detail = f", max {int(ulps.max())} ulp, columns {list(columns[:20])}"
     raise AssertionError(
-        f"{name}: {len(where)} differences, first at {first}: "
+        f"{name}: {len(where)} differences{detail}, first at {first}: "
         f"Rust {rust[first[0]]} vs GPU {gpu[first[0]]}"
         + (f" (row {rows[first[0]]})" if rows is not None else "")
     )

@@ -1106,20 +1106,20 @@ class Engine:
         seat = torch.cat(
             [
                 torch.ones((t, n, 1), dtype=f, device=self.device),
-                (state.coins.to(f) / 10.0).unsqueeze(2),
-                (acc[:, :, a["shields"]].to(f) / 5.0),
-                (military.to(f) / 10.0).unsqueeze(2),
-                acc[:, :, a["science"]].to(f) / 4.0,
-                acc[:, :, a["wildcards"]].to(f) / 2.0,
-                acc[:, :, a["colors"]].to(f) / 5.0,
-                acc[:, :, a["fixed"]].to(f) / 3.0,
-                supply / 3.0,
+                _ratio(state.coins, 10).unsqueeze(2),
+                _ratio(acc[:, :, a["shields"]], 5),
+                _ratio(military, 10).unsqueeze(2),
+                _ratio(acc[:, :, a["science"]], 4),
+                _ratio(acc[:, :, a["wildcards"]], 2),
+                _ratio(acc[:, :, a["colors"]], 5),
+                _ratio(acc[:, :, a["fixed"]], 3),
+                _ratio(supply, 3),
                 (acc[:, :, a["discounts"]] > 0).to(f),
-                (state.stages.to(f) / 4.0).unsqueeze(2),
-                (remaining.to(f) / 4.0).unsqueeze(2),
+                _ratio(state.stages, 4).unsqueeze(2),
+                _ratio(remaining, 4).unsqueeze(2),
                 flags.to(f),
                 state.built_this_age.to(f).unsqueeze(2),
-                (d.score.to(f) / 50.0).unsqueeze(2),
+                _ratio(d.score, 50).unsqueeze(2),
             ],
             2,
         )
@@ -1133,10 +1133,10 @@ class Engine:
         glob = torch.cat(
             [
                 age,
-                (state.turn.to(f) / 6.0).view(t, 1, 1).expand(t, n, 1),
-                torch.full((t, n, 1), float(n), dtype=f, device=self.device) / 7.0,
-                (state.hand_len.to(f) / 7.0).unsqueeze(2),
-                (state.pile_len.to(f) / 20.0).view(t, 1, 1).expand(t, n, 1),
+                _ratio(state.turn, 6).view(t, 1, 1).expand(t, n, 1),
+                torch.full((t, n, 1), float(_f32_div(n, 7)), dtype=f, device=self.device),
+                _ratio(state.hand_len, 7).unsqueeze(2),
+                _ratio(state.pile_len, 20).view(t, 1, 1).expand(t, n, 1),
             ],
             2,
         )
@@ -1145,7 +1145,7 @@ class Engine:
             c.card_color[state.hand.clamp(min=0)], COLORS
         )
         colors = (colors * held.unsqueeze(3)).sum(2)
-        out = torch.cat([glob, seats, pad, colors.to(f) / 3.0], 2)
+        out = torch.cat([glob, seats, pad, _ratio(colors, 3)], 2)
         assert out.shape[2] == OBSERVATION_SIZE
         return out
 
@@ -1189,13 +1189,13 @@ class Engine:
         ).sum(2)
         f = torch.float32
         out = torch.zeros((t, n, HAND_MAX, 3, 8), dtype=f, device=self.device)
-        out[:, :, :, VERB_BUILD, 0] = build_points.to(f) / 5.0
-        out[:, :, :, VERB_BUILD, 1] = build_coins.to(f) / 5.0
-        out[:, :, :, VERB_WONDER, 0] = (stage_points.to(f) / 5.0).unsqueeze(2)
-        out[:, :, :, VERB_WONDER, 1] = (stage_coins.to(f) / 5.0).unsqueeze(2)
+        out[:, :, :, VERB_BUILD, 0] = _ratio(build_points, 5)
+        out[:, :, :, VERB_BUILD, 1] = _ratio(build_coins, 5)
+        out[:, :, :, VERB_WONDER, 0] = _ratio(stage_points, 5).unsqueeze(2)
+        out[:, :, :, VERB_WONDER, 1] = _ratio(stage_coins, 5).unsqueeze(2)
         pay = legal.payment.reshape(t, n, HAND_MAX, 3, 4)[:, :, :, 1:]
         # Payment columns: to the left, to the right, total coins, then the kind.
-        out[:, :, :, 1:, 2:5] = pay[..., [1, 2, 0]].to(f) / 5.0
+        out[:, :, :, 1:, 2:5] = _ratio(pay[..., [1, 2, 0]], 5)
         out[:, :, :, 1:, 5:] = torch.nn.functional.one_hot(pay[..., 3], 3).to(f)
         return out.reshape(t, n, SLOTS, 8)
 
@@ -1210,8 +1210,8 @@ class Engine:
             pile
         ] * complete
         coins = c.card_coins[pile] + (c.card_coins_per[pile] * around).sum(2)
-        feat[:, :, COL_VP_CONDITIONAL] = points.float() / 5.0
-        feat[:, :, COL_COINS] = coins.float() / 5.0
+        feat[:, :, COL_VP_CONDITIONAL] = _ratio(points, 5)
+        feat[:, :, COL_COINS] = _ratio(coins, 5)
         feat[:, :, COL_PAYMENT + 5] = 1.0  # FreeReason::Discard
         return feat, pile + 1
 
@@ -1379,7 +1379,7 @@ class Engine:
             rank = 1 + above
             beaten = (rank.unsqueeze(2) < rank.unsqueeze(1)).float().sum(2)
             tied = (rank.unsqueeze(2) == rank.unsqueeze(1)).float().sum(2) - 1
-            share = (beaten + 0.5 * tied) / (n - 1)
+            share = _ratio(beaten + 0.5 * tied, n - 1)
             rank_score = torch.where(over.unsqueeze(1), share, rank_score)
             scores = torch.where(over.unsqueeze(1), final.float(), scores)
         return over, rank_score, scores
@@ -1401,6 +1401,18 @@ class Legal:
     mask: torch.Tensor  # [T, N, 21] bool
     payment: torch.Tensor  # [T, N, 21, 4] coins, to left, to right, free kind
     left_ahead: torch.Tensor  # [T, N] bool
+
+
+def _ratio(x: torch.Tensor, divisor: int) -> torch.Tensor:
+    """`x as f32 / divisor as f32` as Rust rounds it (IEEE division), float32.
+
+    CUDA divides a tensor by a Python scalar as a multiply by the scalar's
+    f32 reciprocal, 1 ulp off for about a third of the values (3 / 7 gives
+    0.42857146, Rust 0.42857143). In float64, even by reciprocal, the
+    quotient of the small integers and halves divided here rounds to the
+    correctly rounded f32 quotient (test_gpu_engine checks the ranges).
+    """
+    return (x.double() / divisor).float()
 
 
 def _as_i32(x: torch.Tensor) -> torch.Tensor:
