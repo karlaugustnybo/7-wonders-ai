@@ -49,6 +49,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--engine",
+        nargs="+",
+        choices=["eager", "compiled"],
+        default=["eager"],
+        help="engine modes, run in turn; compiled = torch.compile on gpu_engine.COMPILED",
+    )
     parser.add_argument("--diff-games", type=int, default=0, help="first check the engine against Rust over this many random games")
     parser.add_argument("--diff-model-games", type=int, default=0, help="and over this many games of --model's greedy moves")
     args = parser.parse_args(argv)
@@ -58,20 +65,28 @@ def main(argv: list[str] | None = None) -> None:
     content = Content(args.device)
     policy = GreedyPolicy(model, content, getattr(torch, args.dtype))
     log(f"device {describe(args.device)}, model {args.model}, dtype {args.dtype}, cpu threads {args.cpu_threads}")
-    # Any difference raises: no throughput is reported for an engine that is wrong.
-    if args.diff_games:
-        gpu_diff.main(["--games", str(args.diff_games), "--num-envs", "1024", "--device", args.device])
-    if args.diff_model_games:
-        gpu_diff.main(["--games", str(args.diff_model_games), "--num-envs", "512", "--device", args.device, "--model", args.model])
     results = []
-    for players in args.players:
-        engine = Engine(content, players, args.sides)
-        results.append(rollouts(args, model, policy, engine))
-        results.append(profile(engine, policy, max(args.gpu_tables), args.seed))
-        results.append(engine_only(args, engine))
-    if args.out is not None:
-        args.out.mkdir(parents=True, exist_ok=True)
-        (args.out / "gpu_bench.json").write_text(json.dumps(results, indent=1))
+    for mode in args.engine:
+        compile = mode == "compiled"
+        flags = ["--compile"] if compile else []
+        log(f"engine {mode}")
+        # Any difference raises: no throughput is reported for an engine that is wrong.
+        if args.diff_games:
+            gpu_diff.main(["--games", str(args.diff_games), "--num-envs", "1024", "--device", args.device, *flags])
+        if args.diff_model_games:
+            gpu_diff.main(["--games", str(args.diff_model_games), "--num-envs", "512", "--device", args.device, "--model", args.model, *flags])
+        for players in args.players:
+            engine = Engine(content, players, args.sides, compile)
+            for result in (
+                rollouts(args, model, policy, engine),
+                profile(engine, policy, max(args.gpu_tables), args.seed),
+                engine_only(args, engine),
+            ):
+                results.append({"engine": mode, **result})
+            # Written after every configuration, so a later failure keeps these.
+            if args.out is not None:
+                args.out.mkdir(parents=True, exist_ok=True)
+                (args.out / "gpu_bench.json").write_text(json.dumps(results, indent=1))
 
 
 def log(message: str) -> None:
@@ -155,7 +170,9 @@ def rollouts(args, model, policy: GreedyPolicy, engine: Engine) -> dict:
     for tables in args.gpu_tables:
         parts = -(-tables // copies)
         words = np.concatenate([np.frombuffer(branch().export_states(), np.int32).reshape(copies, -1) for _ in range(parts)])
-        gpu_play(engine, policy, words[:copies])  # warm-up: allocator, kernels
+        # Warm-up at the same size: allocator, kernels, and a compiled
+        # engine's graphs, which are specialised to the table count.
+        gpu_play(engine, policy, words[:tables])
         result = gpu_play(engine, policy, words[:tables])
         rate = result["decisions"] / result["seconds"]
         log(
@@ -283,7 +300,7 @@ def engine_only(args, engine: Engine) -> dict:
     log(f"{players}p engine only, CPU VecEnv(threads={args.cpu_threads}): {copies} games, {cpu_rate:,.0f} decisions/s")
     out = {"kind": "engine", "players": players, "cpu_decisions_s": cpu_rate, "gpu": []}
     for tables in args.engine_tables:
-        random_games(engine, 1024, args.seed)  # warm-up
+        random_games(engine, tables, args.seed)  # warm-up at the same size, as above
         seconds, decisions, steps = random_games(engine, tables, args.seed + 1)
         rate = decisions / seconds
         log(

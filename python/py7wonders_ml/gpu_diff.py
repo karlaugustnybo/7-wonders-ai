@@ -110,6 +110,7 @@ def lockstep(
     device: str,
     content: Content | None = None,
     model=None,
+    compile: bool = False,
 ) -> dict:
     """Play `games` finished games in lockstep; raise on the first difference.
 
@@ -120,7 +121,7 @@ def lockstep(
     """
     assert sides in SIDES
     content = content or Content(device)
-    engine = Engine(content, players, sides)
+    engine = Engine(content, players, sides, compile)
     venv = py7wonders.VecEnv(
         num_envs=num_envs,
         players=players,
@@ -238,6 +239,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--players", type=int, nargs="*", default=[3, 4, 5, 6, 7])
     parser.add_argument("--sides", nargs="*", default=list(SIDES))
     parser.add_argument("--model", help="checkpoint whose greedy moves both engines play")
+    parser.add_argument("--compile", action="store_true", help="torch.compile the engine's pure parts")
     args = parser.parse_args(argv)
     content = Content(args.device)
     model = None
@@ -259,11 +261,12 @@ def main(argv: list[str] | None = None) -> None:
             args.device,
             content,
             model,
+            args.compile,
         )
         total += stats["games"]
         print(f"[gpu_diff] {stats}  {time.time() - start:.0f}s", flush=True)
     print(
-        f"[gpu_diff] PASS: {total} games identical to Rust over {len(configs)} configurations",
+        f"[gpu_diff] PASS{' (compiled)' if args.compile else ''}: {total} games identical to Rust over {len(configs)} configurations",
         flush=True,
     )
 

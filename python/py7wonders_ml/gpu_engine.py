@@ -40,6 +40,8 @@ HAND_MAX = 7
 SLOTS = HAND_MAX * 3
 VERB_DISCARD, VERB_BUILD, VERB_WONDER = 0, 1, 2
 PILE_MAX = 152
+COMPILED = ("derive", "legal", "observe", "action_dynamic", "features")
+COMPILED_SHAPES_MAX = 128  # (engine, table count) pairs one process compiles
 STAGES_MAX = 4
 TURNS = 6
 COLORS = 8
@@ -692,7 +694,9 @@ def _shuffle(
 class Engine:
     """Batched base-game tables on one device; see the module docstring."""
 
-    def __init__(self, content: Content, players: int, sides: str = "day"):
+    def __init__(
+        self, content: Content, players: int, sides: str = "day", compile: bool = False
+    ):
         assert 3 <= players <= 7
         assert sides in SIDES
         self.c = content
@@ -728,6 +732,15 @@ class Engine:
                 torch.tensor(deck, device=self.device),
                 torch.tensor(guilds, device=self.device),
             )
+        if compile:
+            # Fusing the many small elementwise ops is what a GPU step needs.
+            # `step` stays eager: it re-deals with host-side branches. Graphs
+            # are specialised per engine and table count, and past dynamo's
+            # recompile limit (8) a function silently runs eager.
+            limit = torch._dynamo.config.recompile_limit
+            torch._dynamo.config.recompile_limit = max(limit, COMPILED_SHAPES_MAX)
+            for name in COMPILED:
+                setattr(self, name, torch.compile(getattr(self, name), dynamic=False))
 
     # -- setup ---------------------------------------------------------------
 
