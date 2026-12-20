@@ -734,13 +734,15 @@ class Engine:
             )
         if compile:
             # Fusing the many small elementwise ops is what a GPU step needs.
-            # `step` stays eager: it re-deals with host-side branches. Graphs
-            # are specialised per engine and table count, and past dynamo's
-            # recompile limit (8) a function silently runs eager.
+            # `step` stays eager: it re-deals with host-side branches. A size
+            # that changes (tables, players) turns dynamic on the second
+            # compile, so a process compiles each function a few times, not
+            # per batch size. Past dynamo's recompile limit (8) a function
+            # silently runs eager, so the limit is raised.
             limit = torch._dynamo.config.recompile_limit
             torch._dynamo.config.recompile_limit = max(limit, COMPILED_SHAPES_MAX)
             for name in COMPILED:
-                setattr(self, name, torch.compile(getattr(self, name), dynamic=False))
+                setattr(self, name, torch.compile(getattr(self, name), dynamic=None))
 
     # -- setup ---------------------------------------------------------------
 
