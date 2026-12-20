@@ -1547,3 +1547,63 @@ mod tests {
         }
     }
 }
+
+/// Play `state` out with `agents` and return a copy of it before every step
+/// that `legal_actions` answers (drafting, discard builds and decisions), so
+/// benchmarks and differential tests can replay the generator on real
+/// positions. Leader steps are played but not recorded. At most `steps_max`
+/// steps are played.
+pub fn visited_states(
+    mut state: GameState,
+    agents: &mut [Box<dyn Agent>],
+    steps_max: usize,
+) -> Result<Vec<GameState>, GameError> {
+    let n = state.num_players();
+    assert_eq!(agents.len(), n, "one agent per seat");
+    let mut visited = Vec::new();
+    let mut legal = Vec::new();
+    for _ in 0..steps_max {
+        if state.phase.is_leader_phase() {
+            let mut joint = Vec::with_capacity(n);
+            for (p, agent) in agents.iter_mut().enumerate() {
+                let legal = leader_legal_actions(&state, p as PlayerId);
+                if legal.is_empty() {
+                    continue;
+                }
+                let action = agent.choose_leader_action(&state, p as PlayerId, &legal);
+                joint.push(LeaderPlayerAction {
+                    player: p as PlayerId,
+                    action,
+                });
+            }
+            advance_leader_recruitment(&mut state, &joint)?;
+            continue;
+        }
+        if !matches!(
+            state.phase,
+            GamePhase::Drafting { .. }
+                | GamePhase::DiscardBuild { .. }
+                | GamePhase::Choice { .. }
+                | GamePhase::EdificePenalty { .. }
+        ) {
+            break;
+        }
+        visited.push(state.clone());
+        let mut joint = Vec::with_capacity(n);
+        for (p, agent) in agents.iter_mut().enumerate() {
+            legal_actions_into(&state, p as PlayerId, &mut legal);
+            if legal.is_empty() {
+                continue;
+            }
+            let action = agent.choose(&state, p as PlayerId, &legal);
+            joint.push(PlayerAction {
+                player: p as PlayerId,
+                action,
+            });
+        }
+        if advance(&mut state, &joint)? {
+            break;
+        }
+    }
+    Ok(visited)
+}

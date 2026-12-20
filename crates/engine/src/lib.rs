@@ -20,6 +20,8 @@ pub mod leaders;
 pub mod military;
 pub mod observation;
 pub mod payment;
+#[doc(hidden)]
+pub mod reference;
 pub mod resources;
 pub mod rng;
 pub mod rules;

@@ -27,3 +27,7 @@ path = "src/bin/perf.rs"
 [[bin]]
 name = "tune"
 path = "src/bin/tune.rs"
+
+[[bin]]
+name = "legal_bench"
+path = "src/bin/legal_bench.rs"
