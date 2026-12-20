@@ -186,6 +186,10 @@ class LabelTables:
 
 
 def label(args) -> None:
+    if args.rollout_device == "gpu":
+        from . import gpu_rollout
+
+        gpu_rollout.share_device(args.device)
     planner = load_planner(args.planner, args.device) if args.planner else None
     # A planner's people network deals the tables (payments, action inputs) and plays.
     model = action_net.load(args.init).to(args.device).eval() if planner is None else planner.persona.model

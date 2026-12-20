@@ -106,6 +106,10 @@ def main(argv: list[str] | None = None) -> None:
         compare(argv[1:])
         return
     args = parse_args(argv)
+    if args.rollout_device == "gpu":
+        from . import gpu_rollout
+
+        gpu_rollout.share_device(args.device)
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
     models: dict[str, object] = {}

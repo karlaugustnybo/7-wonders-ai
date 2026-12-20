@@ -2258,7 +2258,7 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         "--rollout-device",
         choices=["cpu", "gpu"],
         default="cpu",
-        help="gpu: greedy network rollouts to the end run on gpu_engine, on the network's device (cpu: VecEnv)",
+        help="gpu: network rollouts to the end run on gpu_engine, on the network's device (cpu: VecEnv)",
     )
     ap.add_argument(
         "--value-model",
