@@ -42,8 +42,8 @@ fn hand_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
     let hand = &state.hands[player as usize];
     let payments = PaymentContext::new(state, player);
     // Per-thread scratch, so pricing does not allocate.
-    let mut pool = Vec::new();
-    let mut stages = Vec::new();
+    let mut pool = PLAN_POOL.take();
+    let mut stages = STAGE_POOL.take();
     stages.clear();
     stage_options(state, player, &payments, &mut pool, &mut stages);
     let sell_for_fleet = sells_for_fleet(state, player);
@@ -80,6 +80,13 @@ fn hand_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
             }
         }
     }
+    PLAN_POOL.set(pool);
+    STAGE_POOL.set(stages);
+}
+
+thread_local! {
+    static PLAN_POOL: std::cell::Cell<Vec<PaymentPlan>> = const { std::cell::Cell::new(Vec::new()) };
+    static STAGE_POOL: std::cell::Cell<Vec<StageOption>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 /// Whether selling a card may advance the Yellow fleet instead of paying.

@@ -9,9 +9,7 @@
 
 use agents::{Agent, make_agent};
 use content::BaseContent;
-use engine::actions::{
-    LeaderPlayerAction, PlayerAction, leader_legal_actions, legal_actions_into,
-};
+use engine::actions::{LeaderPlayerAction, PlayerAction, leader_legal_actions, legal_actions_into};
 use engine::reference;
 use engine::rng::RngState;
 use engine::rules::{advance, advance_leader_recruitment, setup_with_leaders};
@@ -76,7 +74,7 @@ fn deal(content: &BaseContent, game: u64) -> (GameState, Vec<Box<dyn Agent>>) {
     // production and powers that make payments interesting.
     let agents = (0..players)
         .map(|seat| {
-            let name = if (game + seat as u64) % 3 == 0 {
+            let name = if (game + seat as u64).is_multiple_of(3) {
                 "heuristic"
             } else {
                 "random"
@@ -90,11 +88,7 @@ fn deal(content: &BaseContent, game: u64) -> (GameState, Vec<Box<dyn Agent>>) {
 /// Play `state` out, comparing both generators on every position (and on a
 /// copy with redrawn treasuries) before each step. Returns the positions
 /// and seat lists compared.
-fn play_and_compare(
-    mut state: GameState,
-    agents: &mut [Box<dyn Agent>],
-    game: u64,
-) -> (u64, u64) {
+fn play_and_compare(mut state: GameState, agents: &mut [Box<dyn Agent>], game: u64) -> (u64, u64) {
     let n = state.num_players();
     let mut rng = RngState::from_seed(game ^ 0xc0ffee);
     let mut positions = 0;
