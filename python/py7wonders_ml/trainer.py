@@ -1013,17 +1013,22 @@ def flat_forward(model, rows: Rows) -> tuple[torch.Tensor, torch.Tensor] | None:
     assert torch.equal(rows.offsets, torch.cumsum(rows.counts, 0) - rows.counts), "flat_forward needs back-to-back rows"
     if len(rows) == 0:  # e.g. every searching seat sits this step out
         return torch.zeros(0, device=device), torch.zeros(0, device=device)
+    # Every input goes up before the first chunk runs: a copy from the host
+    # waits for the device, so copying per chunk would stall it each time.
+    obs = rows.obs.to(device)
+    features = rows.action_features.to(device)
+    ids = rows.action_ids.to(device)
+    hands = rows.hands.to(device)
     logits, values = [], []
     for start, stop in contiguous_chunks(rows.counts, INFERENCE_SLOTS):
         first, last = int(rows.offsets[start]), int(rows.offsets[stop - 1] + rows.counts[stop - 1])
-        hands = rows.hands[start:stop].long().to(device)
         chunk_logits, chunk_value = action_net.flat_heads(
             model,
-            rows.obs[start:stop].to(device),
-            rows.action_features[first:last].float().to(device),
-            rows.action_ids[first:last].to(device),
+            obs[start:stop],
+            features[first:last].float(),
+            ids[first:last],
             counts[start:stop],
-            hands,
+            hands[start:stop].long(),
         )
         logits.append(chunk_logits)
         values.append(chunk_value)
