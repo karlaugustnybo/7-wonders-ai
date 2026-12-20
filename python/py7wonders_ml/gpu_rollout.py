@@ -250,7 +250,11 @@ def _backend(model: ActionScoringNet, players: int) -> tuple[Engine, GreedyPolic
         device = next(model.parameters()).device
         content = Content(device)
         # Sides only pick the deal; branch copies arrive dealt and never re-deal.
-        per_model[players] = (Engine(content, players, "day"), GreedyPolicy(model, content))
+        # A search's chunks are small for a GPU (VecEnv.branch makes at most
+        # 8192 copies), so there fused kernels matter most; compiling on the
+        # CPU only costs time.
+        engine = Engine(content, players, "day", compile=device.type == "cuda")
+        per_model[players] = (engine, GreedyPolicy(model, content))
     return per_model[players]
 
 
