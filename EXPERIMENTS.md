@@ -3003,3 +3003,26 @@ honest):
   adds the real game. If those also gain little, the limit is the
   search itself (one ply over the top 8, the network playing out its
   own later moves), not what it knows.
+
+## 2026-12-20: Ceilings II: a sharp model of the field hurts (dx-b5-r, molab)
+
+The same diagnostics with planner-b5-fit@0.2 (the clean field distilled,
+at the temperature that matches its results when seated) as every rollout
+seat, paired with tk8:
+
+| run | 4p | 7p |
+|---|---|---|
+| dx-model-b5-r: distilled field in the rollouts | -8.7 ± 4.3 (1661) | -1.3 ± 3.8 (1665) |
+| dx-game-b5-r: and the real game, later deals included | -14.5 ± 4.8 (1620) | -7.4 ± 3.9 (1622) |
+
+- Not a ceiling: the opponent model is the problem. T = 0.2 matches the
+  field's results, not its moves; as a prediction it is sharp and often
+  wrong, and the search trusts it. Knowing the real game makes it worse,
+  as nearly deterministic opponents leave the 256 worlds as one
+  confidently wrong future with nothing to average over.
+- Lesson for the app: an overconfident model of the opponents costs far
+  more than an imperfect but calibrated one (the held-out people nets at
+  T = 1). Never sharpen rollout personas to match results.
+- dx-*-b5t1 rerun both at T = 1, where the fit is calibrated to the
+  field's draws by construction (it trains on the planner's
+  distribution). The dx-plain runs model their field exactly.
