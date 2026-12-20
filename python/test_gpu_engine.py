@@ -268,3 +268,40 @@ def test_gpu_persona_rollouts_value_as_cpu():
     difference = values["gpu"] - values["cpu"]  # paired by world: the same deal
     standard_error = difference.std(1, ddof=1) / np.sqrt(worlds)
     np.testing.assert_array_less(np.abs(difference.mean(1)), 4 * standard_error)
+
+
+def test_gpu_blocked_draft_logits_match_unblocked(monkeypatch):
+    """Scoring legal pairs in blocks of PAIRS_MAX gives one pass's logits, at
+    every step of a game and with a seat mask: the same legal slots and best
+    moves, each logit within 1e-5. Not bit for bit: how BLAS splits a
+    matmul's rows depends on their count. Over one age at 5p, blocks of 64,
+    1000, 1024 and 4096 rows matched one pass's bits at 15, 0, 35 and 36 of
+    36 checks, the rest off by about 1e-6."""
+    import torch
+
+    from py7wonders_ml import gpu_rollout
+    from py7wonders_ml.gpu_engine import Content, Engine
+
+    players, tables = 5, 512
+    engine = Engine(Content("cpu"), players, "random", "eager")
+    policy = gpu_rollout.GreedyPolicy(_sharp_net(7), engine.c)
+    seats = torch.arange(tables * players) % 3 != 0
+    with torch.no_grad():
+        state = engine.setup(list(range(tables)))
+        for _ in range(8):
+            d = engine.derive(state)
+            legal = engine.legal(state, d)
+            h = policy.state(engine.observe(state, d).reshape(tables * players, -1))
+            dynamic = engine.action_dynamic(state, d, legal)
+            pairs = int(legal.mask.sum())
+            whole = [policy.draft_logits(h, state, legal, dynamic), policy.draft_logits(h, state, legal, dynamic, seats)]
+            monkeypatch.setattr(gpu_rollout, "PAIRS_MAX", 1000)
+            assert pairs > 1000 * 4, "the test needs many blocks"
+            blocked = [policy.draft_logits(h, state, legal, dynamic), policy.draft_logits(h, state, legal, dynamic, seats)]
+            monkeypatch.undo()
+            for one, many in zip(whole, blocked, strict=True):
+                assert torch.equal(torch.isfinite(one), torch.isfinite(many))
+                assert torch.equal(one.argmax(1), many.argmax(1))
+                legal_slots = torch.isfinite(one)
+                torch.testing.assert_close(many[legal_slots], one[legal_slots], rtol=0.0, atol=1e-5)
+            engine.step(state, d, legal, gpu_rollout.choose(engine, state, d, legal, policy))

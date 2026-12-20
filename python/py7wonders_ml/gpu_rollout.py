@@ -40,6 +40,19 @@ from .gpu_engine import (
 )
 
 STEPS_MAX = 64  # a base game takes 18-24 steps from the start; the bound only guards a stall
+# Legal (seat, slot) pairs scored per network pass. A 32768-table batch has
+# about 2M; scored at once, each [pairs, hidden] float32 tensor took 1 GiB and
+# a process peaked near 10 GB, which the caching allocator then keeps, so a
+# few search arenas sharing one GPU ran it out of memory. Blocks of 2^18
+# keep a pass's tensors near 128 MiB each, still large enough to fill the GPU.
+# Blocking changes only how BLAS splits the rows, which can move a logit's
+# last bits (by about 2e-6 at most on the CPU), never which move is best.
+PAIRS_MAX = 1 << 18
+# The share of a CUDA device a search arena or labelling run may hold
+# (`share_device`). They share molab's 96 GB GPU with each other and a PPO
+# run; a round of 32768 tables peaks at a few GB, so past this share
+# something is wrong, and failing here beats running the others out of memory.
+GPU_MEMORY_SHARE_MAX = 0.15
 
 
 class GreedyPolicy:
@@ -133,13 +146,26 @@ class GreedyPolicy:
         and at seats outside the mask `seats` [T * N] when given.
 
         Only legal slots are scored: about half of the 21, and the costly
-        part of the network runs per slot. Costs one host sync (`nonzero`).
+        part of the network runs per slot, `PAIRS_MAX` pairs at a time.
+        Costs one host sync (`nonzero`).
         """
         b = state.tables * state.players
         mask = legal.mask.reshape(b, SLOTS)
         if seats is not None:
             mask = mask & seats.unsqueeze(1)
-        row, slot = mask.nonzero(as_tuple=True)
+        rows, slots = mask.nonzero(as_tuple=True)
+        state_part = torch.addmm(self.scorer_bias, h, self.w_h).to(self.dtype)
+        logits = torch.full((b, SLOTS), -torch.inf, dtype=torch.float32, device=h.device)
+        for start in range(0, len(rows), PAIRS_MAX):
+            row, slot = rows[start : start + PAIRS_MAX], slots[start : start + PAIRS_MAX]
+            logits[row, slot] = self._pair_logits(h, state_part, state, dynamic, row, slot)
+        return logits
+
+    def _pair_logits(
+        self, h: torch.Tensor, state_part: torch.Tensor, state: State, dynamic: torch.Tensor, row: torch.Tensor, slot: torch.Tensor
+    ) -> torch.Tensor:
+        """`draft_logits` for one block of (seat `row`, slot `slot`) pairs [P]."""
+        b = state.tables * state.players
         verb = slot % 3
         card = state.hand.reshape(b, -1)[row, slot // 3]
         stage = state.stages.clamp(max=STAGES_MAX).reshape(b)[row]
@@ -147,13 +173,9 @@ class GreedyPolicy:
         a = torch.addmm(self.slot_table[card, verb], dynamic.reshape(b, SLOTS, -1)[row, slot].to(self.dtype), self.weight_dynamic)
         a = torch.where((verb == VERB_WONDER).unsqueeze(1), a + self.stage_table[wonder, stage], a)
         a = _run(self.action_rest, a).relu_()
-        state_part = torch.addmm(self.scorer_bias, h, self.w_h).to(self.dtype)
         z = torch.addmm(state_part[row], a, self.w_a)
         z = torch.addmm(z, h.to(self.dtype)[row] * a, self.w_ha)
-        logit = _run(self.scorer_rest, z.float()).squeeze(1)
-        logits = torch.full((b, SLOTS), -torch.inf, dtype=torch.float32, device=h.device)
-        logits[row, slot] = logit
-        return logits
+        return _run(self.scorer_rest, z.float()).squeeze(1)
 
     def act(self, h: torch.Tensor, features: torch.Tensor, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         """The first best legal slot per row [B]; -1 where no slot is legal."""
@@ -338,8 +360,13 @@ def rollout_values(
             assert rng is not None, "sampled seats draw their seed from a generator"
             policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)))
         result = play_out(engine, state, policy, choice)
-        value = result.rank_score[torch.arange(state.tables, device=device), roots]
-    return value.cpu().numpy()
+        value = result.rank_score[torch.arange(state.tables, device=device), roots].cpu().numpy()
+    if device.type == "cuda":
+        # Hand this round's peak back: runs sharing the GPU rarely peak at once,
+        # but each one's caching allocator would otherwise hold its peak forever.
+        del state, result, choice, roots, policy
+        torch.cuda.empty_cache()
+    return value
 
 
 def mixed_policy(
@@ -378,6 +405,15 @@ def mixed_policy(
     generator = torch.Generator(device=device)
     generator.manual_seed(seed)
     return MixedPolicy([_policy(network) for network in networks], weights.to(device), temperatures.to(device), who, generator)
+
+
+def share_device(device: str | torch.device) -> None:
+    """Cap this process at `GPU_MEMORY_SHARE_MAX` of a CUDA `device`, for an
+    entry point whose rollouts share the GPU with other runs. Benchmarks
+    that time larger batches alone don't call it."""
+    device = torch.device(device)
+    if device.type == "cuda":
+        torch.cuda.set_per_process_memory_fraction(GPU_MEMORY_SHARE_MAX, device)
 
 
 def _engine(device: torch.device, players: int) -> Engine:
