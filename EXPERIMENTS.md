@@ -2474,5 +2474,21 @@ same deals, on two held-out half-A fields:
 - A third of the seats changes nothing. Two thirds leans ahead against
   the planners it never met (7 more wins in 100) and costs nothing
   against plain people, but +3.5 ± 4.2 is short of significance.
-- j1 (queued) plays plan67 and the control at every count, 640 tables
-  each, on the distilled half-A field to settle it.
+- j1 plays plan67 and the control at every count, 640 tables each,
+  greedy, random sides, on the distilled half-A field
+  (planner-a-fit1@0.2), paired on the same deals:
+
+| players | bref1-ppo-a | plan67 | plan67 - ctl |
+|---|---|---|---|
+| 3 | 36.1% / 56.9 | 39.5% / 57.4 | +2.1 ± 3.4, pts +0.5 ± 0.6 |
+| 4 | 24.8% / 54.7 | 27.7% / 55.4 | +1.8 ± 3.2, pts +0.7 ± 0.7 |
+| 5 | 21.6% / 55.6 | 20.9% / 56.1 | +1.6 ± 2.8, pts +0.5 ± 0.6 |
+| 6 | 17.3% / 56.1 | 16.1% / 55.8 | -0.6 ± 2.4, pts -0.3 ± 0.6 |
+| 7 | 13.0% / 55.6 | 15.3% / 55.7 | +0.8 ± 2.6, pts +0.0 ± 0.6 |
+| mean | | | +1.1 ± 1.3, pts +0.3 ± 0.3 |
+
+- Two thirds planner opponents is worth about one strength point, if
+  anything, and costs nothing at any count. Too small to replace B-ref
+  in the app, but it is a free change to the recipe: the clean-lineage
+  rebuild trains with two thirds of the opponent seats on the distilled
+  planner field.
