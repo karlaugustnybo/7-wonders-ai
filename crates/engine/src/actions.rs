@@ -280,6 +280,7 @@ fn hand_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
     let p = state.player(player);
     let hand = &state.hands[player as usize];
     let payments = PaymentContext::new(state, player);
+    let wonder_free = wonder_free_colors(state, player);
     // Per-thread scratch, so pricing does not allocate.
     let mut pool = PLAN_POOL.take();
     let mut stages = STAGE_POOL.take();
@@ -298,8 +299,8 @@ fn hand_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
 
         // Build structure — forbidden if the player already built a card
         // with this name (the Age I and Age II grey cards share names).
-        if !p.has_built_name(state.card_def(card).name) {
-            build_actions(state, player, card, &payments, &mut pool, out);
+        if !has_built_same_name(state, player, card) {
+            build_actions(state, player, card, &payments, wonder_free, &mut pool, out);
         }
 
         // Build wonder stage — always allowed (burying a duplicate is legal),
@@ -345,13 +346,14 @@ fn is_legal_hand_action(
             state.config.expansions.babel && p.babel_tiles.contains(tile)
         }
         Action::BuildCard { payment, naval, .. } => {
-            if p.has_built_name(state.card_def(card).name) {
+            if has_built_same_name(state, player, card) {
                 return false;
             }
+            let wonder_free = wonder_free_colors(state, player);
             // The common builds are checked directly; naval ones enumerate.
             if !naval {
                 if payment.free != FreeReason::Paid {
-                    return free_plan(state, player, card) == Some(*payment);
+                    return free_plan(state, player, card, wonder_free) == Some(*payment);
                 }
                 let payments = PaymentContext::new(state, player);
                 return payments.admits(&card_purchase(state, player, card), payment);
@@ -360,7 +362,15 @@ fn is_legal_hand_action(
             let mut pool = PLAN_POOL.take();
             let mut builds = ACTION_POOL.take();
             builds.clear();
-            build_actions(state, player, card, &payments, &mut pool, &mut builds);
+            build_actions(
+                state,
+                player,
+                card,
+                &payments,
+                wonder_free,
+                &mut pool,
+                &mut builds,
+            );
             let legal = builds.contains(action);
             PLAN_POOL.set(pool);
             ACTION_POOL.set(builds);
@@ -399,13 +409,14 @@ fn build_actions(
     player: PlayerId,
     card: CardId,
     payments: &PaymentContext,
+    wonder_free: u8,
     pool: &mut Vec<PaymentPlan>,
     out: &mut Vec<Action>,
 ) {
     let p = state.player(player);
     let def = state.card_def(card);
     let naval = naval_cost(state, player, def.color);
-    if let Some(free) = free_plan(state, player, card) {
+    if let Some(free) = free_plan(state, player, card, wonder_free) {
         out.push(Action::BuildCard {
             card,
             payment: free,
@@ -452,11 +463,17 @@ fn build_actions(
 }
 
 /// How `player` may build `card` for free: by a chain, else by a Wonder or
-/// Leader power.
-fn free_plan(state: &GameState, player: PlayerId, card: CardId) -> Option<PaymentPlan> {
+/// Leader power. `wonder_free` is [`wonder_free_colors`] for this turn.
+fn free_plan(
+    state: &GameState,
+    player: PlayerId,
+    card: CardId,
+    wonder_free: u8,
+) -> Option<PaymentPlan> {
+    let def = state.card_def(card);
     if is_chainable_from(state, player, card) {
         Some(PaymentPlan::free())
-    } else if !state.card_def(card).cost.is_free() && is_wonder_free(state, player, card) {
+    } else if wonder_free & color_bit(def.color) != 0 && !def.cost.is_free() {
         Some(PaymentPlan::wonder())
     } else {
         None
@@ -636,42 +653,67 @@ pub(crate) fn has_pick(state: &GameState, player: PlayerId) -> bool {
     !picks.is_empty()
 }
 
-/// Whether a Wonder or Leader power makes `card` free for `player` this
-/// turn: Olympia's powers, Ramses (Purple cards) or Caligula (one Black
-/// card per Age).
-fn is_wonder_free(state: &GameState, player: PlayerId, card: CardId) -> bool {
-    let purple = state.card_def(card).color == CardColor::Purple;
-    let ramses = purple && state.player(player).free_purple_cards;
-    ramses || uses_caligula(state, player, card) || is_olympia_free(state, player, card)
+/// The card colours a Wonder or Leader power lets `player` build for free
+/// this turn, as a bitmask of [`color_bit`]: Olympia's powers, Ramses
+/// (Purple cards) or Caligula (one Black card per Age). Computed once per
+/// turn, since it does not depend on the card beyond its colour.
+fn wonder_free_colors(state: &GameState, player: PlayerId) -> u8 {
+    let p = state.player(player);
+    let mut colors = olympia_free_colors(state, player);
+    if p.free_purple_cards {
+        colors |= color_bit(CardColor::Purple);
+    }
+    if p.free_black_per_age && !p.free_black_used {
+        colors |= color_bit(CardColor::Black);
+    }
+    colors
 }
 
 /// Whether a free build of `card` spends Caligula's once-per-Age power:
 /// it is Black, the power is unused, and no Olympia power covers it.
 fn uses_caligula(state: &GameState, player: PlayerId, card: CardId) -> bool {
     let p = state.player(player);
+    let black = color_bit(CardColor::Black);
     p.free_black_per_age
         && !p.free_black_used
         && state.card_def(card).color == CardColor::Black
-        && !is_olympia_free(state, player, card)
+        && olympia_free_colors(state, player) & black == 0
 }
 
-/// Whether an Olympia power makes `card` free for `player` this turn.
-fn is_olympia_free(state: &GameState, player: PlayerId, card: CardId) -> bool {
+/// The colours an Olympia power makes free for `player` this turn: every
+/// colour for the first or last card of an Age, else the colours not built
+/// yet.
+fn olympia_free_colors(state: &GameState, player: PlayerId) -> u8 {
     let p = state.player(player);
-    if p.free_first_of_age && !p.built_card_this_age {
-        return true;
+    let first_of_age = p.free_first_of_age && !p.built_card_this_age;
+    let last_of_age =
+        p.free_last_of_age && state.turn == crate::rules::turns_for_age(&state.config);
+    if first_of_age || last_of_age {
+        return u8::MAX;
     }
-    if p.free_last_of_age && state.turn == crate::rules::turns_for_age(&state.config) {
-        return true;
+    if !p.free_first_of_color {
+        return 0;
     }
-    if p.free_first_of_color {
-        let color = state.card_def(card).color;
-        return !p
-            .built_cards
-            .iter()
-            .any(|id| state.card_def(id).color == color);
-    }
-    false
+    let built = p
+        .built_cards
+        .iter()
+        .fold(0, |built, id| built | color_bit(state.card_def(id).color));
+    !built
+}
+
+/// One bit per card colour, for colour sets.
+fn color_bit(color: CardColor) -> u8 {
+    const _: () = assert!(CardColor::ALL.len() <= 8, "colour sets are a u8");
+    1 << color as u8
+}
+
+/// Whether `player` built a card named like `card`, which forbids building
+/// it (the Age I and Age II grey cards share names).
+fn has_built_same_name(state: &GameState, player: PlayerId, card: CardId) -> bool {
+    state
+        .cards
+        .same_name(card)
+        .intersects(&state.player(player).built_cards)
 }
 
 /// What `p` pays for a Wonder stage printed with `printed`: the Architect
@@ -715,7 +757,7 @@ fn validate_hand_action(state: &GameState, pa: &PlayerAction) -> Result<(), Game
     }
     let p = state.player(player);
     Err(match &pa.action {
-        Action::BuildCard { .. } if p.has_built_name(state.card_def(card).name) => {
+        Action::BuildCard { .. } if has_built_same_name(state, player, card) => {
             GameError::AlreadyBuilt { player, card }
         }
         Action::BuildWonder { stage, .. } if !p.wonder_stages.can_build(*stage) => {
