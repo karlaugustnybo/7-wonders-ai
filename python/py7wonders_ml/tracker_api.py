@@ -107,23 +107,15 @@ class SearchSettings(NamedTuple):
     rollouts: str
 
 
-# The other seats as people-a sampled at T=0.3 (q15: +3.6 over y5's own
-# rollouts at 3p against people-b at T=0.3), or as pf2-a with a pinch of
-# the advising network (piKL-like rollouts; f9: +4.3 over people-a at 4p
-# against the planning field, which matches real 4p tables; f11: +11.3 at
-# 3p, both measured with y5 advising and anchoring).
-PEOPLE_ROLLOUTS = "checkpoints_hub/people-a/best.pt@0.3"
+# The other seats as pf2-a with a pinch of the advising network (piKL-like
+# rollouts). Against the planning field, which matches real 4p tables, they
+# beat people-a sampled at T=0.3 at every count: +4.3 at 4p (f9), +11.3 at
+# 3p, +3.9 at 5p, +3.6 at 6p and +0.8 at 7p (f11).
 PIKL_ROLLOUTS = "checkpoints_hub/pf2-a-e120/best.pt@1^0.05:checkpoints_hub/bref1-forks-a/best.pt"
 # The search per player count, the best measured against a human-like field
-# (EXPERIMENTS.md; f11 compares the rollouts at 3, 5 and 7 players). The app
-# has no settings: the server picks these, gated at z = 1 client-side (f10).
-SEARCH_SETTINGS = {
-    3: SearchSettings(256, 4, PIKL_ROLLOUTS),
-    4: SearchSettings(256, 4, PIKL_ROLLOUTS),
-    5: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
-    6: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
-    7: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
-}
+# (EXPERIMENTS.md). The app has no settings: the server picks these, gated
+# at z = 1 client-side (f10).
+SEARCH_SETTINGS = {players: SearchSettings(256, 4, PIKL_ROLLOUTS) for players in range(3, 8)}
 TEMPERATURE_MAX = 100.0  # beyond it a softmax is uniform; above it the request is broken
 # An anchor nudges the rollout network (piKL, ``Persona``); past 1 it would
 # outweigh it, and then that network should play instead.

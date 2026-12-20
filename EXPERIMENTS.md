@@ -2461,7 +2461,14 @@ T = 0.3 make the better rollout personas.
   app's move off y5 costs nothing here.
 - f11-7p-pikl-g (GPU rollouts) against f11-7p-ppl at 7p: pikl rollouts
   20.9% / 58.6 (strength 60.4), people-a@0.3 22.2% / 58.5 (59.7); paired
-  +0.8 ± 3.5 strength, +0.1 ± 0.8 points. A tie, so 7p keeps people-a.
+  +0.8 ± 3.5 strength, +0.1 ± 0.8 points. A tie on its own.
+- 5p and 6p, people-a arms rerun on GPU rollouts (f11-5p-ppl-g3, y5
+  searching; f11-6p-ppl-g3, B-ref) against the pikl arms: 5p 32.5% / 57.8
+  against 34.4% / 59.1, paired +3.9 ± 4.5 strength, +1.2 ± 1.1 points; 6p
+  24.1% / 58.6 against 28.4% / 59.6, +3.6 ± 4.1, +1.0 ± 0.9. Pooled over
+  5-7p, pikl rollouts gain +2.8 ± 2.3 strength and +0.8 ± 0.5 points, and
+  they won at 3p and 4p already. The app now rolls out pikl at every
+  count, and people-a leaves it.
 - f12-pikl-distilled-g3 runs f9-bref-pikl's search against the distilled
   planning field (planner-b-fit2@0.2) in place of the planning field
   itself: 53.8% / 59.6, opponents 53.6, strength 75.4 ± 3.4. Paired with

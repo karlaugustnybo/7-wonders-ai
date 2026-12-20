@@ -225,7 +225,7 @@ per player count (`SEARCH_SETTINGS` in `tracker_api.py`), the best measured
 against a human-like field. B-ref (bref1-forks-a, our own rebuild that ties
 y5) advises and searches its top 4 moves x 256
 worlds, gated at z = 1; the other seats in the rollouts are pf2-a with a
-pinch of B-ref at 3p and 4p, people-a at T=0.3 elsewhere until measured. The server saves every game it sees to
+pinch of B-ref, the best measured at every count (f11). The server saves every game it sees to
 `data/tracker-games/` (gitignored: it holds friends' names): the log after
 each step, each model the app advised with and the step it started at, and
 per decision the network's probabilities and the search's results (a
