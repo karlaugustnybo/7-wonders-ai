@@ -2798,3 +2798,33 @@ half-B planning field (rated 1590), paired with f15 on the same deals.
 - Planning rollout seats do not help, and hurt at 3p. The piKL rollouts
   stay. planner-a5-label (a clean half-A planner for this use) is
   stopped.
+
+## 2026-12-20: Rollout seats that know the rating, and a "strong" field (rs, rd, molab)
+
+Outside review #2, item 3. pf6-b-rating (half B, a people fit that reads the
+player's BGA rating) plans as the field, `pikl@0.03`, anchored as usual;
+pf6-a-rating (half A) plays the app's rollout seats at a given rating
+(GPU rollouts fold the rating into the first layer's bias, `d3df818`).
+4p, 320 tables, same deals in every run, paired.
+
+| app | field | win | points | strength | paired |
+|---|---|---|---|---|---|
+| B-ref 4 x 256, pf5-a-bref rollouts (the app) | pf6-b @ 1750 | 45.9% | 58.5 | 70.2 | |
+| same, pf6-a rollouts @ 1750 (matched) | pf6-b @ 1750 | 46.2% | 58.5 | 70.1 | vs app -0.1 ± 4.0, points -0.0 ± 0.9 |
+| same, pf6-a rollouts @ 1550 | pf6-b @ 1750 | 42.5% | 58.0 | 67.7 | vs app -2.5 ± 4.1, points -0.5 ± 0.9 |
+| B-ref greedy | pf6-b @ 1750 | 20.9% | 54.5 | 47.6 | app vs greedy +22.6 ± 4.2, points +4.0 ± 1.0 |
+| B-ref greedy | pf6-b @ 1350 | 23.4% | 54.0 | 48.6 | 1750 vs 1350 -1.0 ± 4.7 |
+| B-ref greedy | pf6-b @ 1950 | 20.6% | 55.8 | 48.6 | 1950 vs 1350 +0.1 ± 4.7, points +1.8 ± 1.0 |
+| the app (f15) | clean half B (1590) | 45.0% | 57.9 | 68.2 | the app at 1750 field: +2.0 ± 4.6 |
+| pf6-a rollouts @ 1550 | clean half B (1590) | 44.4% | 58.5 | 68.8 | vs f15 +0.6 ± 4.3, points +0.6 ± 0.8 |
+
+- Rollout seats that know the rating gain nothing, matched or not. The
+  tracker keeps the pf5-a-bref rollouts and gets no per-seat ratings.
+- The rating dial does not make a planning field stronger: greedy B-ref
+  scores the same against it at 1350, 1750 and 1950. Higher ratings only
+  raise everyone's points (+1.8 at 1950), a change of style. At lambda
+  0.03 the field's strength is its planning, so a "strong-player field"
+  has to come from planning (lambda) or a stronger prior, not the rating
+  input.
+- Search does not lose its edge against planners: greedy B-ref is below
+  par in this field (47.6), the app is +22.6 above it.
