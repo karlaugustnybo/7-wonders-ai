@@ -45,7 +45,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--gpu-tables", type=int, nargs="*", default=[8192, 32768, 131072])
     parser.add_argument("--engine-tables", type=int, nargs="*", default=[8192, 65536, 262144])
     parser.add_argument("--cpu-threads", type=int, default=4, help="VecEnv threads (molab has 4 cores)")
-    parser.add_argument("--dtype", choices=["float32", "bfloat16"], default="float32")
+    parser.add_argument(
+        "--dtype",
+        nargs="+",
+        choices=["float32", "bfloat16", "float16"],
+        default=["float32"],
+        help="the GPU policy's precisions, each timed and checked for agreement",
+    )
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=Path, default=None)
@@ -63,8 +69,8 @@ def main(argv: list[str] | None = None) -> None:
     torch.backends.cuda.matmul.allow_tf32 = False  # exact float32 matmuls, as on the CPU
     model = action_net.load(args.model).to(args.device).eval()
     content = Content(args.device)
-    policy = GreedyPolicy(model, content, getattr(torch, args.dtype))
-    log(f"device {describe(args.device)}, model {args.model}, dtype {args.dtype}, cpu threads {args.cpu_threads}")
+    policies = {dtype: GreedyPolicy(model, content, getattr(torch, dtype)) for dtype in args.dtype}
+    log(f"device {describe(args.device)}, model {args.model}, dtypes {args.dtype}, cpu threads {args.cpu_threads}")
     results = []
     for mode in args.engine:
         compile = mode == "compiled"
@@ -78,8 +84,8 @@ def main(argv: list[str] | None = None) -> None:
         for players in args.players:
             engine = Engine(content, players, args.sides, compile)
             for result in (
-                rollouts(args, model, policy, engine),
-                profile(engine, policy, max(args.gpu_tables), args.seed),
+                rollouts(args, model, policies, engine),
+                *(profile(engine, policies[dtype], dtype, max(args.gpu_tables), args.seed) for dtype in policies),
                 engine_only(args, engine),
             ):
                 results.append({"engine": mode, **result})
@@ -107,7 +113,7 @@ def sync(device: str) -> None:
 # -- rollouts ------------------------------------------------------------------
 
 
-def rollouts(args, model, policy: GreedyPolicy, engine: Engine) -> dict:
+def rollouts(args, model, policies: dict[str, GreedyPolicy], engine: Engine) -> dict:
     players = engine.players
     venv, roots = mid_game(args, model, players)
     worlds = args.copies // len(roots)
@@ -134,7 +140,8 @@ def rollouts(args, model, policy: GreedyPolicy, engine: Engine) -> dict:
 
     # CPU path: Rust steps the copies, torch on --device scores the moves.
     cpu_seconds = 0.0
-    cpu_values, gpu_values, decisions = [], [], 0
+    cpu_values, decisions = [], 0
+    gpu_values: dict[str, list[np.ndarray]] = {dtype: [] for dtype in policies}
     for _ in range(args.cpu_repeats):
         copy = branch()
         words = np.frombuffer(copy.export_states(), np.int32).reshape(copies, -1).copy()
@@ -144,19 +151,21 @@ def rollouts(args, model, policy: GreedyPolicy, engine: Engine) -> dict:
         sync(args.device)
         cpu_seconds += time.perf_counter() - start
         cpu_values.append(values)
-        result = gpu_play(engine, policy, words)
-        gpu_values.append(result["values"])
-        decisions += result["decisions"]
+        for dtype, policy in policies.items():
+            result = gpu_play(engine, policy, words)
+            gpu_values[dtype].append(result["values"])
+        decisions += result["decisions"]  # the last policy's; the CPU's when they agree
     cpu_values = np.concatenate(cpu_values)
-    gpu_values = np.concatenate(gpu_values)
-    agree = float((cpu_values == gpu_values).mean())
+    agree = {dtype: float((cpu_values == np.concatenate(values)).mean()) for dtype, values in gpu_values.items()}
+    means = ", ".join(f"{dtype} {np.concatenate(values).mean():.4f}" for dtype, values in gpu_values.items())
     cpu_rate = decisions / cpu_seconds
     rollouts_cpu = args.cpu_repeats * copies / cpu_seconds
     log(
         f"{players}p rollouts, CPU VecEnv(threads={args.cpu_threads}) + torch: {copies} copies x {args.cpu_repeats}, "
         f"{rollouts_cpu:,.0f} rollouts/s, {cpu_rate:,.0f} decisions/s "
         f"({decisions / (args.cpu_repeats * copies):.1f} decisions per rollout); "
-        f"GPU agrees on {agree:.2%} of rollout results, mean {cpu_values.mean():.4f} vs {gpu_values.mean():.4f}"
+        f"GPU agrees on {', '.join(f'{v:.2%} ({k})' for k, v in agree.items())} of rollout results; "
+        f"mean {cpu_values.mean():.4f}, GPU {means}"
     )
     out = {
         "kind": "rollouts",
@@ -170,17 +179,20 @@ def rollouts(args, model, policy: GreedyPolicy, engine: Engine) -> dict:
     for tables in args.gpu_tables:
         parts = -(-tables // copies)
         words = np.concatenate([np.frombuffer(branch().export_states(), np.int32).reshape(copies, -1) for _ in range(parts)])
-        # Warm-up at the same size: allocator, kernels, and a compiled
-        # engine's graphs, which are specialised to the table count.
-        gpu_play(engine, policy, words[:tables])
-        result = gpu_play(engine, policy, words[:tables])
-        rate = result["decisions"] / result["seconds"]
-        log(
-            f"{players}p rollouts, GPU: {tables} tables, {tables / result['seconds']:,.0f} rollouts/s, "
-            f"{rate:,.0f} decisions/s ({result['steps']} steps, {result['seconds'] * 1000 / result['steps']:.1f} ms/step), "
-            f"{rate / cpu_rate:.1f}x the CPU path, peak {result['peak_gb']:.1f} GB"
-        )
-        out["gpu"].append({"tables": tables, "rollouts_s": tables / result["seconds"], "decisions_s": rate, "speedup": rate / cpu_rate})
+        for dtype, policy in policies.items():
+            # Warm-up at the same size: allocator, kernels, and a compiled
+            # engine's graphs, which are specialised to the table count.
+            gpu_play(engine, policy, words[:tables])
+            result = gpu_play(engine, policy, words[:tables])
+            rate = result["decisions"] / result["seconds"]
+            log(
+                f"{players}p rollouts, GPU {dtype}: {tables} tables, {tables / result['seconds']:,.0f} rollouts/s, "
+                f"{rate:,.0f} decisions/s ({result['steps']} steps, {result['seconds'] * 1000 / result['steps']:.1f} ms/step), "
+                f"{rate / cpu_rate:.1f}x the CPU path, peak {result['peak_gb']:.1f} GB"
+            )
+            out["gpu"].append(
+                {"dtype": dtype, "tables": tables, "rollouts_s": tables / result["seconds"], "decisions_s": rate, "speedup": rate / cpu_rate}
+            )
     return out
 
 
@@ -235,7 +247,7 @@ def root_counts(venv: py7wonders.VecEnv, players: int) -> np.ndarray:
     return np.frombuffer(counts, np.int32).reshape(-1, players)[:, 0]
 
 
-def profile(engine: Engine, policy: GreedyPolicy, tables: int, seed: int) -> dict:
+def profile(engine: Engine, policy: GreedyPolicy, dtype: str, tables: int, seed: int) -> dict:
     """Milliseconds per rollout step in each part, synchronised around each,
     over the first PROFILE_STEPS steps from the deal (drafting only)."""
     device = str(engine.device)
@@ -261,8 +273,8 @@ def profile(engine: Engine, policy: GreedyPolicy, tables: int, seed: int) -> dic
             choice = timed("net_draft", lambda: policy.act_draft(h, state, legal, dynamic).reshape(t, n))
             timed("step", lambda: engine.step(state, d, legal, choice))
     ms = {name: seconds * 1000 / PROFILE_STEPS for name, seconds in parts.items()}
-    log(f"{n}p profile, {tables} tables, ms/step: " + ", ".join(f"{k} {v:.2f}" for k, v in ms.items()))
-    return {"kind": "profile", "players": n, "tables": tables, "ms_per_step": ms}
+    log(f"{n}p profile, {dtype}, {tables} tables, ms/step: " + ", ".join(f"{k} {v:.2f}" for k, v in ms.items()))
+    return {"kind": "profile", "players": n, "dtype": dtype, "tables": tables, "ms_per_step": ms}
 
 
 # -- engine only ---------------------------------------------------------------

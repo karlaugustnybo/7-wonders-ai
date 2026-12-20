@@ -43,6 +43,10 @@ class GreedyPolicy:
     the card embedding goes through the action encoder's first layer as a
     [vocab, H] table, and the scorer's first layer runs as three blocks, so
     the state block is computed once per seat, not once per slot.
+
+    `dtype` applies to the per-slot layers, nearly all the work. The state
+    encoder (once per seat) and the last scorer layer stay float32: logits
+    rounded to bfloat16 tie often, and argmax would break the ties by slot.
     """
 
     def __init__(self, model: ActionScoringNet, content: Content, dtype: torch.dtype = torch.float32):
@@ -59,13 +63,14 @@ class GreedyPolicy:
             self.card_table = torch.addmm(first.bias, model.card_embedding.weight, weight_cards.T).to(dtype)
             self.weight_features = weight_features.T.contiguous().to(dtype)
             self.action_rest = _layers(model.action_encoder[0][1:], dtype)
-            self.state_layers = _layers(model.state_encoder[0], dtype)
+            self.state_layers = _layers(model.state_encoder[0], torch.float32)
             scorer_first = model.scorer[0]
             hidden = config["hidden"]
             w_h, w_a, w_ha = scorer_first.weight.split(hidden, dim=1)
-            self.scorer_bias = scorer_first.bias.to(dtype)
-            self.w_h, self.w_a, self.w_ha = (w.T.contiguous().to(dtype) for w in (w_h, w_a, w_ha))
-            self.scorer_rest = _layers(model.scorer[1:], dtype)
+            self.scorer_bias = scorer_first.bias.float()
+            self.w_h = w_h.T.contiguous().float()
+            self.w_a, self.w_ha = (w.T.contiguous().to(dtype) for w in (w_a, w_ha))
+            self.scorer_rest = _layers(model.scorer[1:], torch.float32)
             self._fold(content)
 
     def _fold(self, content: Content) -> None:
@@ -95,8 +100,8 @@ class GreedyPolicy:
         self.weight_dynamic = weight[dynamic].contiguous().to(self.dtype)
 
     def state(self, obs: torch.Tensor) -> torch.Tensor:
-        """The state encoding [B, H] of observations [B, D]."""
-        return _run(self.state_layers, obs.to(self.dtype)).relu_()
+        """The state encoding [B, H] (float32) of observations [B, D]."""
+        return _run(self.state_layers, obs.float()).relu_()
 
     def logits(self, h: torch.Tensor, features: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
         """Logits [B, S] for states [B, H], features [B, S, F] and card ids [B, S]."""
@@ -107,9 +112,10 @@ class GreedyPolicy:
             self.weight_features,
         )
         a = _run(self.action_rest, a).relu_().reshape(b, s, -1)
-        z = torch.addmm(self.scorer_bias, h, self.w_h).unsqueeze(1) + a @ self.w_a
-        z = z + (h.unsqueeze(1) * a) @ self.w_ha
-        return _run(self.scorer_rest, z.reshape(b * s, -1)).reshape(b, s)
+        state_part = torch.addmm(self.scorer_bias, h, self.w_h).to(self.dtype)
+        z = state_part.unsqueeze(1) + a @ self.w_a
+        z = z + (h.to(self.dtype).unsqueeze(1) * a) @ self.w_ha
+        return _run(self.scorer_rest, z.reshape(b * s, -1).float()).reshape(b, s)
 
     def act_draft(self, h: torch.Tensor, state: State, legal: Legal, dynamic: torch.Tensor) -> torch.Tensor:
         """The first best legal drafting slot per seat [T * N]; -1 for none.
@@ -127,11 +133,10 @@ class GreedyPolicy:
         a = torch.addmm(self.slot_table[card, verb], dynamic.reshape(b, SLOTS, -1)[row, slot].to(self.dtype), self.weight_dynamic)
         a = torch.where((verb == VERB_WONDER).unsqueeze(1), a + self.stage_table[wonder, stage], a)
         a = _run(self.action_rest, a).relu_()
-        state_part = torch.addmm(self.scorer_bias, h, self.w_h)
-        hr = h[row]
+        state_part = torch.addmm(self.scorer_bias, h, self.w_h).to(self.dtype)
         z = torch.addmm(state_part[row], a, self.w_a)
-        z = torch.addmm(z, hr * a, self.w_ha)
-        logit = _run(self.scorer_rest, z).squeeze(1).float()
+        z = torch.addmm(z, h.to(self.dtype)[row] * a, self.w_ha)
+        logit = _run(self.scorer_rest, z.float()).squeeze(1)
         logits = torch.full((b, SLOTS), -torch.inf, dtype=torch.float32, device=h.device)
         logits[row, slot] = logit
         return torch.where(mask.any(1), logits.argmax(1), -1)
