@@ -2566,22 +2566,32 @@ rollouts) scores 0.626 against the field, which reads as 1,648 against
 the real 1,698 [about 1,450, 2,000]. The real games are the weak link:
 the arena intervals below cover only the arena's own noise.
 
-**Expected rating against the planning field** (320 tables each, random
-sides, 4 x 256 worlds, z = 1):
+**Expected rating of the app as it is** (B-ref searching its top 4 moves
+x 256 worlds at z = 1, pf5-a-bref pikl rollouts; planning field, 320
+tables each, random sides):
 
-| players | run | searcher, rollouts | rating |
-|---|---|---|---|
-| 3 | f14-pf5-3p | B-ref, pf5-a-bref pikl (the app) | 1747 [1712, 1785] |
-| 4 | f14-pf5-4p | B-ref, pf5-a-bref pikl (the app) | 1719 [1691, 1750] |
-| 5 | f11-5p-pikl | y5, pf2-a pikl | 1661 [1634, 1690] |
-| 6 | f11-6p-pikl | B-ref, pf2-a pikl | 1649 [1623, 1677] |
-| 7 | f11-7p-pikl-g | B-ref, pf2-a pikl | 1633 [1608, 1660] |
+| players | run | win | points | opponents | rating |
+|---|---|---|---|---|---|
+| 3 | f14-pf5-3p | 62.8% | 59.0 | 52.7 | 1747 [1712, 1785] |
+| 4 | f14-pf5-4p | 45.9% | 58.4 | 52.7 | 1719 [1691, 1750] |
+| 5 | elo-app-5to7 | 32.8% | 58.9 | 54.7 | 1664 [1637, 1692] |
+| 6 | elo-app-5to7 | 25.3% | 59.7 | 55.9 | 1656 [1631, 1682] |
+| 7 | elo-app-5to7 | 22.2% | 59.3 | 55.8 | 1642 [1617, 1668] |
 
-- The app plays like a 1,700-1,750 player at 3-4p and about 1,650 at
-  5-7p, where the field is unvalidated (6 real games) and one seat's
-  pairwise score is spread over more opponents.
-- The distilled field reads high: B-ref against planner-b-fit2@0.2
-  (f12) gives 1,755 against 1,690 on the planning field (f9-bref-pikl),
-  so it needs its own anchor before it can stand in during training.
-- Queued: the app as it now is (B-ref, pf5-a-bref pikl) at 5, 6 and 7p
-  with `--field-rating 1560` (elo-app-5to7), then Ref B once it settles.
+At 5-7p the pf5 rollouts tie the
+older pf2 ones (paired +0.4 ± 4.2, +0.9 ± 3.8, +1.2 ± 3.5 strength).
+
+- The app plays like a 1,720-1,750 player at 3-4p and 1,640-1,660 at
+  5-7p, where the field is unvalidated (6 real games) and each pair is a
+  smaller share of the table.
+- **The network alone** (elo-bref-greedy-plan, B-ref without search, 4p):
+  23.1% / 55.3 points, rating 1562 [1534, 1589], level with the people it
+  plays. The search is worth about 160 rating points (f14-pf5-4p minus
+  it: +21.2 ± 4.5 strength, +3.1 ± 0.9 points).
+- **The distilled field as a cheap yardstick.** B-ref without search
+  against planner-a-fit1@0.2 (elo-bref-greedy-dist, same deals, 2 s) scores
+  0.533, which puts that field at about 1,540 for a network without
+  search. It undervalues search: B-ref searching against planner-b-fit2@0.2
+  (f12) reads 1,755, 65 above the planning field's 1,690. Use it to track
+  a network's rating during training; judge searchers on the planning
+  field.
