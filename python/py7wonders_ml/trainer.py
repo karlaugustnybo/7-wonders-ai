@@ -52,6 +52,7 @@ import sys  # noqa: E402
 import time  # noqa: E402
 from collections import defaultdict  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -402,6 +403,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         " without it tables drift apart and about half of the moves played land in no update",
     )
     ap.add_argument(
+        "--parallel-tables",
+        action="store_true",
+        help="selfplay: play each player count in its own thread, so the engine overlaps the forward passes",
+    )
+    ap.add_argument(
         "--self-play-share",
         type=float,
         default=0.25,
@@ -535,6 +541,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.mode in ("selfplay", "td"), "a league fills selfplay's opponent seats"
         assert args.opponent_share > 0, "a league plays on --opponent-share of the tables"
     assert args.league_size >= 1, "a league keeps at least one past self"
+    if args.parallel_tables:
+        assert args.mode == "selfplay", "--parallel-tables plays selfplay's tables"
+        assert not args.critic and not args.styles and not args.rnad, "--parallel-tables runs the device path alone"
     if args.sync_tables:
         assert args.mode in ("selfplay", "td"), "--sync-tables re-deals selfplay's tables"
         assert args.restart_share == 0, "--sync-tables would re-deal --restart-share's resumed positions"
@@ -1278,97 +1287,135 @@ def learner_seats(seeds: np.ndarray, players: int, self_play_share: float) -> np
 def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opponents: League, regulariser=None) -> dict:
     """Play ``--games`` tables against teacher and league opponents, then
     update with PPO (selfplay) or toward TD(lambda) returns (td)."""
-    played: list[Played] = []
-    forked: list[Rows] = []
-    learner_rank: list[np.ndarray] = []
-    league_member: list[np.ndarray] = []  # per finished league game, for PFSP
-    league_rank: list[np.ndarray] = []
     weights = opponents.weights()
     # Opponent rows are cut from the learner's, so fetch hands for whoever reads more.
     slots = max([action_net.hand_slots(model)] + [acting_hand_slots(o.model) for o in opponents.members])
     on_device = acts_on_device(args, model, opponents)
-    finished = steps = fork_count = 0
+    # The host path's helpers (styles, the critic's cache) are not made for threads.
+    assert on_device or not args.parallel_tables, "--parallel-tables needs every seat on the device path"
     games_per_venv = max(1, args.games // len(venvs))
-    for venv in venvs:
-        players = venv.players
-        if args.sync_tables:
-            with clock("table"):
-                venv.redeal_started()
-        venv_played: list[Played] = []
-        finishes: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
-        done_here = 0
-        # No table finishes before step 18, so the fork always happens.
-        fork_at = rng.integers(FORK_AT_MAX) if args.fork_groups else -1
-        # A table finishes in ~20 steps; the bound only guards against a stall.
-        for t in range(100 * games_per_venv):
-            if done_here >= games_per_venv:
-                break
-            steps += 1
-            if t == fork_at:
-                with clock("fork"):
-                    fork = fork_rows(args, model, venv, rng, slots)
-                    fork_count += sum(len(rows) for rows in fork)
-                    forked.extend(fork)
-            with clock("book"):
-                seeds = np.array(venv.seeds(), np.uint64)
-                table_learner = learner_seats(seeds, players, args.self_play_share)
-                learner = table_learner.reshape(-1)
-                # The checkpoint playing each non-learner seat; -1 for the teacher (or the learner).
-                table_opponent = opponent_table(seeds, args.opponent_share, weights)
-                seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
-                table_style = seat_styles(seeds, players, args.styles, style_bank(args.styles_from))
-            with clock("table"):
-                rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
-                teacher = ~learner & (seat_opponent < 0)
-                choices = np.frombuffer(venv.agent_choices(args.teacher, teacher.astype(np.uint8).tobytes()), np.int32).copy()
-            with clock("act"):
-                owner = seat_opponent[seat_index]
-                if on_device:
-                    step_played = act_on_device(model, opponents.members, rows, seat_index, owner, choices)
-                else:
-                    step_played = act_on_host(args, model, opponents.members, rows, seat_index, owner, choices, table_style, rng, regulariser)
-            if step_played is not None:
-                if args.shaping:
-                    with clock("book"):
-                        step_played.potential = args.shaping * margins(venv)[step_played.seat_index]
-                if args.critic:
-                    with clock("act"):
-                        # The critic predicts the rank score; the shaped return still to come is that minus the potential.
-                        critic = value_net.estimate(args.critic, step_played.inputs.obs.cpu(), device_of(model))
-                        step_played.value = (critic - step_played.potential).astype(np.float32)
-                step_played.step = t
-                venv_played.append(step_played)
-            with clock("table"):
-                done, rank_score, scores = step(venv, choices)
-            with clock("book"):
-                ended = np.nonzero(done)[0]
-                if len(ended) == 0:
-                    continue
-                reward = final_reward(args, rank_score[ended], scores[ended])
-                if args.styles:
-                    breakdowns = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(venv.num_envs, players, -1)
-                    reward = reward + np.stack([style_reward(table_style[e], breakdowns[e]) for e in ended])
-                finishes[t] = (ended, reward, aux_targets(scores[ended]))
-                won = table_learner[ended]
-                learner_rank.append(rank_score[ended][won])
-                league = (table_opponent[ended] >= 0) & ~won.all(1)
-                league_member.append(table_opponent[ended][league])
-                league_rank.append((rank_score[ended] * won).sum(1)[league] / won.sum(1)[league])
-                done_here += len(ended)
-        with clock("book"):
-            settle_games(venv_played, finishes, venv.num_envs * players, players, args.gae_lambda)
-        played.extend(venv_played)
-        finished += done_here
+
+    def play(venv, venv_rng, venv_clock) -> TablesPlayed:
+        return play_tables(args, model, venv, games_per_venv, slots, on_device, opponents.members, weights, venv_rng, venv_clock, regulariser)
+
+    if args.parallel_tables:
+        # Each player count plays in its own thread: the engine and torch both
+        # release the GIL, so one count's step overlaps another's forward pass.
+        # The phase clocks then add up thread time, which exceeds wall time.
+        clocks = [Stopwatch() for _ in venvs]
+        with ThreadPoolExecutor(len(venvs)) as pool:
+            # A generator is not shared between threads: each count draws from its own.
+            rngs = [np.random.default_rng(seed) for seed in rng.integers(2**63, size=len(venvs))]
+            parts = list(pool.map(play, venvs, rngs, clocks))
+        for venv_clock in clocks:
+            for phase, seconds in venv_clock.seconds.items():
+                clock.seconds[phase] += seconds
+    else:
+        parts = [play(venv, rng, clock) for venv in venvs]
     with clock("book"):
         # Rows of tables still playing keep NaN targets and are left out.
-        data, counts = finished_data(played, forked, device_of(model))
+        data, counts = finished_data([p for part in parts for p in part.played], [f for part in parts for f in part.forked], device_of(model))
     with clock("update"):
         update = td_update if args.mode == "td" else ppo_update
         stats = update(args, model, optimizer, data, counts, rng)
-    opponents.record(np.concatenate(league_member).astype(np.int64), np.concatenate(league_rank).astype(np.float64))
+    opponents.record(
+        np.concatenate([m for part in parts for m in part.league_member]).astype(np.int64),
+        np.concatenate([r for part in parts for r in part.league_rank]).astype(np.float64),
+    )
+    fork_count = sum(len(rows) for part in parts for rows in part.forked)
     fork = {"fork_rows": fork_count} if args.fork_groups else {}
     league = {"league": len(opponents), "league_rank_min": float(opponents.rank().min())} if len(opponents) else {}
-    return {"games": finished, "steps": steps, "learner_rank": float(np.concatenate(learner_rank).mean()), **fork, **league, **stats}
+    return {
+        "games": sum(part.games for part in parts),
+        "steps": sum(part.steps for part in parts),
+        "learner_rank": float(np.concatenate([r for part in parts for r in part.learner_rank]).mean()),
+        **fork,
+        **league,
+        **stats,
+    }
+
+
+@dataclass
+class TablesPlayed:
+    """One player count's share of a selfplay iteration (``play_tables``)."""
+
+    played: list[Played]
+    forked: list[Rows]
+    games: int
+    steps: int
+    learner_rank: list[np.ndarray]  # per finished game, the learner seats' rank scores
+    league_member: list[np.ndarray]  # per finished league game, for PFSP
+    league_rank: list[np.ndarray]
+
+
+def play_tables(args, model, venv, games: int, slots: int, on_device: bool, members, weights, rng, clock: Stopwatch, regulariser) -> TablesPlayed:
+    """Step ``venv`` until ``games`` of its tables finish, recording the
+    learner's decisions, then settle their returns."""
+    players = venv.players
+    if args.sync_tables:
+        with clock("table"):
+            venv.redeal_started()
+    out = TablesPlayed(played=[], forked=[], games=0, steps=0, learner_rank=[], league_member=[], league_rank=[])
+    finishes: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    # No table finishes before step 18, so the fork always happens.
+    fork_at = rng.integers(FORK_AT_MAX) if args.fork_groups else -1
+    # A table finishes in ~20 steps; the bound only guards against a stall.
+    for t in range(100 * games):
+        if out.games >= games:
+            break
+        out.steps += 1
+        if t == fork_at:
+            with clock("fork"):
+                out.forked.extend(fork_rows(args, model, venv, rng, slots))
+        with clock("book"):
+            seeds = np.array(venv.seeds(), np.uint64)
+            table_learner = learner_seats(seeds, players, args.self_play_share)
+            learner = table_learner.reshape(-1)
+            # The checkpoint playing each non-learner seat; -1 for the teacher (or the learner).
+            table_opponent = opponent_table(seeds, args.opponent_share, weights)
+            seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
+            table_style = seat_styles(seeds, players, args.styles, style_bank(args.styles_from))
+        with clock("table"):
+            rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
+            teacher = ~learner & (seat_opponent < 0)
+            choices = np.frombuffer(venv.agent_choices(args.teacher, teacher.astype(np.uint8).tobytes()), np.int32).copy()
+        with clock("act"):
+            owner = seat_opponent[seat_index]
+            if on_device:
+                step_played = act_on_device(model, members, rows, seat_index, owner, choices)
+            else:
+                step_played = act_on_host(args, model, members, rows, seat_index, owner, choices, table_style, rng, regulariser)
+        if step_played is not None:
+            if args.shaping:
+                with clock("book"):
+                    step_played.potential = args.shaping * margins(venv)[step_played.seat_index]
+            if args.critic:
+                with clock("act"):
+                    # The critic predicts the rank score; the shaped return still to come is that minus the potential.
+                    critic = value_net.estimate(args.critic, step_played.inputs.obs.cpu(), device_of(model))
+                    step_played.value = (critic - step_played.potential).astype(np.float32)
+            step_played.step = t
+            out.played.append(step_played)
+        with clock("table"):
+            done, rank_score, scores = step(venv, choices)
+        with clock("book"):
+            ended = np.nonzero(done)[0]
+            if len(ended) == 0:
+                continue
+            reward = final_reward(args, rank_score[ended], scores[ended])
+            if args.styles:
+                breakdowns = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(venv.num_envs, players, -1)
+                reward = reward + np.stack([style_reward(table_style[e], breakdowns[e]) for e in ended])
+            finishes[t] = (ended, reward, aux_targets(scores[ended]))
+            won = table_learner[ended]
+            out.learner_rank.append(rank_score[ended][won])
+            league = (table_opponent[ended] >= 0) & ~won.all(1)
+            out.league_member.append(table_opponent[ended][league])
+            out.league_rank.append((rank_score[ended] * won).sum(1)[league] / won.sum(1)[league])
+            out.games += len(ended)
+    with clock("book"):
+        settle_games(out.played, finishes, venv.num_envs * players, players, args.gae_lambda)
+    return out
 
 
 @dataclass
@@ -1817,7 +1864,8 @@ def ppo_update(args, model, optimizer, data: Rows, counts: np.ndarray, rng) -> d
                 logits, value, aux = model.heads(*batch)
             logits, value = logits.float(), value.float()
             aux = None if aux is None else aux.float()
-            dist = torch.distributions.Categorical(logits=logits)
+            # Validation reads the device back twice per minibatch; the targets are legal by construction.
+            dist = torch.distributions.Categorical(logits=logits, validate_args=False)
             logp = dist.log_prob(target[index])
             ratio = torch.exp(logp - old_logp[index])
             adv = advantage[index]

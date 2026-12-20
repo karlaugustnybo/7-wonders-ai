@@ -160,6 +160,22 @@ def test_selfplay_iteration_trains_on_whole_games_with_sync_tables(tmp_path):
         assert np.isfinite(stats["pi_loss"]) and np.isfinite(stats["v_loss"])
 
 
+def test_parallel_tables_play_every_count(tmp_path):
+    """One thread per player count gathers the same games and rows per game."""
+    torch.manual_seed(0)
+    model = action_net.load(CHAMPION)
+    args = trainer.parse_args(
+        ["selfplay", "--out", str(tmp_path), "--init", CHAMPION, "--players", "3,4", "--num-envs", "8", "--games", "16", "--ppo-epochs", "1", "--device", "cpu", "--sync-tables", "--parallel-tables", "--opponent", CHAMPION, "--opponent-share", "0.5", "--self-play-share", "0"]
+        + (["--canonical-payments"] if action_net.plays_canonical(model) else [])
+    )
+    venvs = trainer.make_venvs(args)
+    opponents = trainer.initial_opponents(args, venvs[0])
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-6)
+    stats = trainer.selfplay_iteration(args, model, optimizer, venvs, np.random.default_rng(0), trainer.Stopwatch(), opponents)
+    assert stats["games"] == 16
+    assert 16 * 18 <= stats["rows"] <= 16 * 21
+
+
 def test_host_and_device_acting_train_the_same_rows(tmp_path, monkeypatch):
     """The host path (forced) fills the same fields; its rows count the same per game."""
     torch.manual_seed(0)
