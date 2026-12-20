@@ -1,0 +1,241 @@
+"""The app's BGA rating estimated from real val tables, not from the user's own games.
+
+Two parts, both on an exported split (base-v2 val, 1000 base-game tables
+with each seat's BGA rating; never test):
+
+1. Does BGA's Elo hold on these tables? Every pair of rated seats: the real
+   pairwise score against the rating gap, the scale that fits best (BGA
+   uses 400), and each rating band's performance rating against its mean.
+2. What would a seat that followed the app's advice have scored?
+   ``real_regret judge`` played out every decision of these games; a seat's
+   regret is what the search says the advice was worth over the person's
+   moves. Only part of it shows up at real tables (EXPERIMENTS.md, c1-c3),
+   so a seat's real points are raised by the transfer times its regret: the
+   network's top move and the search's extra over it each at their own rate,
+   fitted on the same seats as real points relative to the table against
+   regret relative to the table. The raised seat meets its table's real
+   points and real ratings; its performance rating is the estimate. The
+   bootstrap resamples games and refits the transfer in every draw.
+
+Observational: the transfer is a regression across seats, the other seats'
+points are held as they were, and the judged moves are the person's, from
+the person's positions. Prints aggregates only.
+
+    cd python && uv run python -m py7wonders_ml.val_rating GAMES.json.gz REGRET.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+
+from .own_rating import RATING_SCALE, performance_weighted
+
+BANDS = ((0, 1400), (1400, 1500), (1500, 1600), (1600, 1700), (1700, 1800), (1800, 9999))
+SCALES = np.arange(100.0, 2001.0, 10.0)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="py7wonders_ml.val_rating")
+    ap.add_argument("games", type=Path, help="real_regret export of the split (e.g. base-v2-val-games.json.gz)")
+    ap.add_argument("regret", type=Path, help="real_regret judge output on those games")
+    ap.add_argument("--z", type=float, default=1.0, help="the app's gate (real_regret_analysis --z)")
+    ap.add_argument("--boot", type=int, default=500)
+    args = ap.parse_args()
+    with gzip.open(args.games, "rt") as f:
+        exported = json.load(f)
+    assert exported["split"] in ("train", "val"), "the test split is sealed"
+    games = exported["games"]
+    rng = np.random.default_rng(0)
+    pairs = rated_pairs(games)
+    print(f"{len(games)} tables, {len(pairs)} rated pairs")
+    elo_check(pairs, rng, args.boot)
+    regrets = seat_regrets(args.regret, args.z)
+    seats = seat_table(games, regrets)
+    counterfactual(seats, rng, args.boot)
+
+
+def rated_pairs(games: list[dict]) -> np.ndarray:
+    """One row per ordered pair of rated seats: game index, seat rating, opponent rating, score, players."""
+    rows = []
+    for index, game in enumerate(games):
+        elo, scores = game["elo"], game["scores"]
+        for i, a in enumerate(scores):
+            for j, b in enumerate(scores):
+                if i != j and elo[i] > 0 and elo[j] > 0:
+                    rows.append((index, elo[i], elo[j], 1.0 if a > b else 0.5 if a == b else 0.0, len(scores)))
+    return np.array(rows, float)
+
+
+def expected(gap: np.ndarray, scale: float = RATING_SCALE) -> np.ndarray:
+    return 1 / (1 + 10 ** (-gap / scale))
+
+
+def elo_check(pairs: np.ndarray, rng, boot: int) -> None:
+    game, own, opponent, score = pairs[:, 0].astype(int), pairs[:, 1], pairs[:, 2], pairs[:, 3]
+    gap = own - opponent
+    seat_elo = np.unique(pairs[:, [0, 1]], axis=0)[:, 1]  # close enough: a game's seats rarely share a rating
+    print(f"seat ratings: mean {seat_elo.mean():.0f}, 90th pct {np.percentile(seat_elo, 90):.0f}, "
+          f"99th {np.percentile(seat_elo, 99):.0f}, max {seat_elo.max():.0f}, at 1800+ {(seat_elo >= 1800).sum()}")
+    clipped = np.clip(score, 1e-9, 1 - 1e-9)
+    likelihood = [(clipped * np.log(expected(gap, s)) + (1 - clipped) * np.log(expected(-gap, s))).sum() for s in SCALES]
+    print(f"\nElo curve: best-fitting scale {SCALES[int(np.argmax(likelihood))]:.0f} (BGA uses {RATING_SCALE:.0f})")
+    for low, high in ((0, 50), (50, 100), (100, 200), (200, 300), (300, 9999)):
+        m = (gap >= low) & (gap < high)
+        print(f"  gap {low:3d}-{high if high < 9999 else '':4}: expected {expected(gap[m]).mean():.3f}  real {score[m].mean():.3f}  pairs {m.sum() // 1}")
+    print("\nperformance rating by rating band (bootstrap by game, 95%):")
+    games = int(game.max()) + 1
+    for low, high in BANDS:
+        m = (own >= low) & (own < high)
+        if not m.any():
+            continue
+        point = performance_weighted(score[m], opponent[m], np.ones(m.sum()))
+        draws = []
+        for _ in range(boot):
+            weights = np.bincount(rng.choice(games, games), minlength=games)[game[m]].astype(float)
+            if weights.sum() > 0:
+                draws.append(performance_weighted(score[m], opponent[m], weights))
+        lo, hi = np.percentile(draws, [2.5, 97.5])
+        print(f"  {low}-{high if high < 9999 else '':4}: mean rating {own[m].mean():.0f}  performance {point:.0f} [{lo:.0f}, {hi:.0f}]  "
+              f"opponents {opponent[m].mean():.0f}  pairs {m.sum()}")
+
+
+def stream_decisions(path: Path) -> Iterator[dict]:
+    """The judge output's decisions one at a time; the whole list as objects would not fit in 4 GB."""
+    text = path.read_text()
+    marker = '"decisions": ['
+    position = text.index(marker) + len(marker)
+    decoder = json.JSONDecoder()
+    while True:
+        while text[position] in " ,\n":
+            position += 1
+        if text[position] == "]":
+            return
+        decision, position = decoder.raw_decode(text, position)
+        yield decision
+
+
+def advice_index(rank, points, top, z_min):
+    """The app's choice, as in real_regret_analysis (kept in step with it)."""
+    score = rank + 1e-4 * points
+    diff = score - score[top]
+    mean = diff.mean(1)
+    sd = diff.std(1, ddof=1)
+    z = np.where(sd > 0, mean / np.maximum(sd / np.sqrt(diff.shape[1]), 1e-12), np.where(mean > 0, np.inf, 0))
+    best = int(np.argmax(np.where(np.arange(len(mean)) == top, -np.inf, z)))
+    return best if z[best] > z_min else top
+
+
+def seat_regrets(path: Path, z_min: float) -> dict[tuple[int, int], np.ndarray]:
+    """Per (game number, seat): summed regret against the network's top move and against the advice.
+
+    Cross-fitted like real_regret_analysis: the advice is picked on the
+    first half of the worlds, and both regrets are measured on the second.
+    """
+    regrets: dict[tuple[int, int], np.ndarray] = {}
+    for d in stream_decisions(path):
+        rank, points = np.array(d["rank"]), np.array(d["points"])
+        half = rank.shape[1] // 2
+        advice = advice_index(rank[:, :half], points[:, :half], d["top"], z_min)
+        later = points[:, half:].mean(1)
+        human = d["human"]
+        top = 0.0 if d["top"] in d["played_set"] else later[d["top"]] - later[human]
+        advised = 0.0 if advice in d["played_set"] else later[advice] - later[human]
+        key = (d["game"], d["seat"])
+        regrets[key] = regrets.get(key, np.zeros(2)) + (top, advised)
+    return regrets
+
+
+def seat_table(games: list[dict], regrets: dict[tuple[int, int], np.ndarray]) -> dict[str, np.ndarray]:
+    """Every seat of every judged game, with its regrets relative to its table."""
+    judged = sorted({number for number, _ in regrets})
+    rows = []
+    for number in judged:
+        game = games[number - 1]  # judge numbers games from 1 (no --skip in these runs)
+        scores = np.array(game["scores"], float)
+        regret = np.array([regrets.get((number, seat), np.zeros(2)) for seat in range(len(scores))])
+        relative = regret - regret.mean(0)
+        for seat, points in enumerate(scores):
+            rows.append((number - 1, len(scores), game["elo"][seat], points, points - scores.mean(), *regret[seat], *relative[seat]))
+    table = np.array(rows, float)
+    names = ("game", "players", "elo", "points", "points_rel", "top", "advice", "top_rel", "advice_rel")
+    print(f"\njudged tables {len(judged)}, seats {len(table)}; mean seat-game regret {table[:, 5].mean():.1f} points "
+          f"against the network's top move, {table[:, 6].mean():.1f} against the advice")
+    return {name: table[:, i] for i, name in enumerate(names)}
+
+
+def transfer(seats: dict[str, np.ndarray], weights: np.ndarray) -> np.ndarray:
+    """Real points per point of regret, (network top, search's extra), fitted together and weighted."""
+    x = np.stack([seats["top_rel"], seats["advice_rel"] - seats["top_rel"]], 1)
+    y = seats["points_rel"]
+    w = weights / weights.sum()
+    xc = x - w @ x
+    yc = y - w @ y
+    coefficients = np.linalg.solve(xc.T @ (w[:, None] * xc), xc.T @ (w * yc))
+    return -coefficients
+
+
+def counterfactual(seats: dict[str, np.ndarray], rng, boot: int) -> None:
+    pairs = seat_pairs(seats)
+    games = int(seats["game"].max()) + 1
+    ones = np.ones(len(seats["game"]))
+    rates = transfer(seats, ones)
+    print(f"transfer to real points: network top {rates[0]:.2f}, search's extra {rates[1]:.2f}")
+    groups = [("all", np.ones(len(pairs["seat"]), bool))] + [
+        (f"{p}p", pairs["players"] == p) for p in sorted(set(pairs["players"].astype(int)))
+    ]
+    variants = ("people as played", "network top", "advice", "advice at full credit")
+    point = ratings(seats, pairs, groups, rates, ones)
+    draws = []
+    for _ in range(boot):
+        weights = np.bincount(rng.choice(games, games), minlength=games)[seats["game"].astype(int)].astype(float)
+        draws.append(ratings(seats, pairs, groups, transfer(seats, weights), weights))
+    low, high = np.percentile(np.array(draws), [2.5, 97.5], axis=0)
+    print("\nperformance rating of a seat that played as below, against its table's real points and ratings (95%):")
+    print(f"  {'':22s}" + "".join(f"{name:>20s}" for name, _ in groups))
+    for v, variant in enumerate(variants):
+        cells = "".join(f"{point[v, g]:7.0f} [{low[v, g]:4.0f},{high[v, g]:5.0f}]" for g in range(len(groups)))
+        print(f"  {variant:22s}{cells}")
+    print("  pairs " + "  ".join(f"{name} {m.sum()}" for name, m in groups))
+
+
+def seat_pairs(seats: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """One row per (seat, rated opponent at its table)."""
+    rows = []
+    by_game: dict[int, list[int]] = {}
+    for index, game in enumerate(seats["game"].astype(int)):
+        by_game.setdefault(game, []).append(index)
+    for members in by_game.values():
+        for s in members:
+            for o in members:
+                if s != o and seats["elo"][o] > 0:
+                    rows.append((s, seats["points"][o], seats["elo"][o], seats["players"][s]))
+    table = np.array(rows, float)
+    return {"seat": table[:, 0].astype(int), "opponent_points": table[:, 1], "opponent_elo": table[:, 2], "players": table[:, 3]}
+
+
+def ratings(seats, pairs, groups, rates, weights) -> np.ndarray:
+    """Performance rating per variant (rows) and group (columns) for one set of game weights."""
+    raises = (
+        np.zeros(len(seats["points"])),
+        rates[0] * seats["top"],
+        rates[0] * seats["top"] + rates[1] * (seats["advice"] - seats["top"]),
+        seats["advice"],
+    )
+    s = pairs["seat"]
+    out = np.zeros((len(raises), len(groups)))
+    for v, raise_ in enumerate(raises):
+        mine = seats["points"][s] + raise_[s]
+        score = (mine > pairs["opponent_points"]) + 0.5 * (mine == pairs["opponent_points"])
+        for g, (_, mask) in enumerate(groups):
+            out[v, g] = performance_weighted(score[mask], pairs["opponent_elo"][mask], weights[s][mask])
+    return out
+
+
+if __name__ == "__main__":
+    main()

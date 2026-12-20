@@ -2712,3 +2712,60 @@ on a copy of the watcher's tables):
   network and the people model come first.
 - Caveats: the user may not follow every piece of advice, and the
   opponents met may drift in rating.
+
+## 2026-12-20: The app's rating from the val tables (local, from c1-c3)
+
+The rating above rests on the user's 43 games, which also chose the field.
+`val_rating` estimates it from base-v2 val instead: 1000 real base-game
+tables with each seat's BGA rating, none of them the user's. Two parts.
+
+**Does BGA's Elo hold there?** Over every pair of rated seats, real results
+are flatter than the 400 scale (best fit 490), and the top bands play
+below their rating: the rating is a noisy reading of strength, and high
+readings are partly luck.
+
+| rating band | mean rating | performance [95%] | pairs |
+|---|---|---|---|
+| 1500-1600 | 1549 | 1552 [1541, 1563] | 4993 |
+| 1600-1700 | 1641 | 1627 [1613, 1641] | 3106 |
+| 1700-1800 | 1726 | 1678 [1637, 1715] | 561 |
+| 1800+ | 1822 | 1750 [1580, 1998] | 31 |
+
+So the best player's peak of 1882 probably means a playing strength in
+the high 1700s. "Better than the best player" is a claim about rating, so
+the bar stays 1882, but a model rated about 1850 would already beat them
+more often than not.
+
+**What would a seat that followed the advice have scored?** c1-c3 played
+out every decision of these games with y5's search. A seat's real points
+are raised by its regret against the advice, at the transfer fitted on the
+same seats (network top move and the search's extra separately, refitted
+in every bootstrap draw). The raised seat then meets its table's real
+points and ratings. The "people" row checks the method: real seats
+perform at their mean rating, 1534.
+
+| judge (rollouts) | transfer (top, extra) | people | network top | advice | advice at full credit |
+|---|---|---|---|---|---|
+| c1: pf2-a@0.3 | 0.31, 0.08 | 1532 | 1604 [1597, 1611] | 1621 [1606, 1631] | 1887 |
+| c2: piKL | 0.40, 0.16 | 1531 | 1625 [1617, 1634] | **1643 [1632, 1654]** | 1839 |
+| c3: strong | 0.31, 0.13 | 1532 | 1606 [1599, 1616] | 1634 [1623, 1649] | 1949 |
+
+The advice by player count, c2: 3p 1641, 4p 1642, 5p 1652, 6p 1651,
+7p 1621.
+
+- **The val tables put the app (y5 era) at about 1620-1645**, the network
+  alone at about 1605-1625. The search adds 20-30 here and +160 in the
+  arena. This is the rival reading's side of the prediction above, and
+  well under the arena's 1720 at 4p. The user's own 43 games (1692,
+  about ±105) cannot tell the two apart.
+- "Full credit" (the search's numbers taken at face value) gives
+  1840-1950. The gap between the two rows is what fails to transfer, and
+  it is the whole gap to the goal.
+- The intervals cover game-to-game luck and the transfer fit, not the
+  method: the transfer is a regression across seats, other seats' points
+  stay as they were, and the moves judged are the person's, from the
+  person's positions. Unlike the arena, though, the anchor is real
+  ratings on real tables, out of sample.
+- c4 (B-ref with the app's current rollouts) reruns this for today's app.
+
+    cd python && uv run python -m py7wonders_ml.val_rating base-v2-val-games.json.gz c2-regret-pikl/regret.json

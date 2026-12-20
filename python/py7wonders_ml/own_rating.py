@@ -95,12 +95,19 @@ def pairs_of(scores, ratings, seat: int) -> list[tuple[float, float]]:
 def performance(pairs: list[tuple[float, float]]) -> float:
     """The rating at which the expected pairwise score equals the scored one."""
     assert pairs, "a performance rating needs a pair"
-    scored = sum(score for score, _ in pairs)
-    opponents = np.array([rating for _, rating in pairs])
+    scores, ratings = np.array(pairs, float).T
+    return performance_weighted(scores, ratings, np.ones(len(pairs)))
+
+
+def performance_weighted(scores: np.ndarray, ratings: np.ndarray, weights: np.ndarray) -> float:
+    """``performance`` over arrays of pairs, each counted ``weights`` times (a bootstrap's draw counts)."""
+    assert scores.shape == ratings.shape == weights.shape, "one score, rating and weight per pair"
+    assert weights.sum() > 0, "a performance rating needs a pair"
+    scored = (weights * scores).sum()
     low, high = 0.0, 4000.0
     for _ in range(BISECTION_STEPS):
         middle = (low + high) / 2
-        if (1 / (1 + 10 ** ((opponents - middle) / RATING_SCALE))).sum() < scored:
+        if (weights / (1 + 10 ** ((ratings - middle) / RATING_SCALE))).sum() < scored:
             low = middle
         else:
             high = middle
