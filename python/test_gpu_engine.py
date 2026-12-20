@@ -305,3 +305,23 @@ def test_gpu_blocked_draft_logits_match_unblocked(monkeypatch):
                 legal_slots = torch.isfinite(one)
                 torch.testing.assert_close(many[legal_slots], one[legal_slots], rtol=0.0, atol=1e-5)
             engine.step(state, d, legal, gpu_rollout.choose(engine, state, d, legal, policy))
+
+
+@pytest.mark.parametrize(("device", "index"), [("cuda", 3), ("cuda:1", 1)])
+def test_share_device_caps_an_indexed_device(monkeypatch, device, index):
+    """molab passes a bare "cuda", which torch's cap rejects without an index."""
+    import torch
+    from torch._utils import _get_device_index
+
+    from py7wonders_ml import gpu_rollout
+
+    calls = []
+
+    def cap(fraction, target):
+        calls.append((fraction, _get_device_index(target, optional=False)))
+
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 3)
+    monkeypatch.setattr(torch.cuda, "set_per_process_memory_fraction", cap)
+    gpu_rollout.share_device(device)
+    gpu_rollout.share_device("cpu")
+    assert calls == [(gpu_rollout.GPU_MEMORY_SHARE_MAX, index)]
