@@ -2828,3 +2828,44 @@ pf6-a-rating (half A) plays the app's rollout seats at a given rating
   input.
 - Search does not lose its edge against planners: greedy B-ref is below
   par in this field (47.6), the app is +22.6 above it.
+
+## 2026-12-20: Taking deal luck off the own-game rating (local)
+
+Outside review #2, item 1: an AIVAT-style control variate, so that fewer real
+games pin down the app's rating. At each age's deal the network's value
+of the user's real position minus its mean over 256 other deals of the
+same cards (`VecEnv.branch(deal=True)`, briefly allowed at any age's
+first turn). The differences have mean zero whatever the network gets
+wrong, so the score minus their sum keeps its expectation. Value: B-ref's
+head (predicted rank score, the seat's mean pairwise score).
+
+On the user's 48 finished base games (copy of the watcher's tables):
+
+| | performance [95%] | per-game score sd |
+|---|---|---|
+| raw | 1696 [1620, 1778] | 0.322 |
+| less deal luck | 1698 [1623, 1783] | 0.324 (variance x1.02) |
+
+The head does track the result (correlation 0.31, 0.59 and 0.60 with the
+real value at the start of Ages I, II and III), but the user's own hand
+moves it little: luck sd 0.025 per age, uncorrelated with the result.
+
+**Upper bound.** How much of a seat's rank-score variance can a deal
+explain at all? The same 200 deals (boards and all three ages) played
+16 times each by pf5-a-bref at T = 1 in every seat:
+
+| players | deal share | play share |
+|---|---|---|
+| 3 | 4% | 96% |
+| 4 | 5% | 95% |
+| 7 | 8% | 92% |
+
+- **Deal luck is not where the variance is.** Even a correction that saw
+  every hand (an oracle value) could narrow the interval by at most
+  about 4%. The rest is play, the people's and ours. AIVAT removes
+  that part only where the opponents' policy is known. A people model
+  standing in for them would leak their real strength, which is the
+  thing being measured, into the correction.
+- Item 1 is closed. The code was not kept. The real-game check stays as
+  pre-registered (50, 100 and 200 games), and the val-table estimate
+  (`val_rating`) stays the fast one.
