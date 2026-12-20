@@ -25,7 +25,7 @@ import torch
 import py7wonders
 
 from . import action_net, gpu_diff, resources, trainer
-from .gpu_engine import PHASE_DISCARD_BUILD, PHASE_DRAFT, PHASE_OVER, Content, Engine
+from .gpu_engine import ENGINE_MODES, PHASE_DISCARD_BUILD, PHASE_DRAFT, PHASE_OVER, Content, Engine
 from .gpu_rollout import STEPS_MAX, GreedyPolicy, play_out
 
 BRANCH_COPIES_MAX = 8192  # VecEnv.branch's limit
@@ -60,9 +60,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--engine",
         nargs="+",
-        choices=["eager", "compiled"],
+        choices=list(ENGINE_MODES),
         default=["eager"],
-        help="engine modes, run in turn; compiled = torch.compile on gpu_engine.COMPILED",
+        help="gpu_engine.ENGINE_MODES, run in turn",
     )
     parser.add_argument(
         "--diff-games", type=int, nargs="+", default=[0], help="per --engine mode: first check it against Rust over this many random games"
@@ -79,8 +79,7 @@ def main(argv: list[str] | None = None) -> None:
     diff_model_games = per_mode(args.engine, args.diff_model_games)
     results = []
     for mode in args.engine:
-        compile = mode == "compiled"
-        flags = ["--compile"] if compile else []
+        flags = ["--engine", mode]
         log(f"engine {mode}")
         # Any difference raises: no throughput is reported for an engine that is wrong.
         if diff_games[mode]:
@@ -88,7 +87,7 @@ def main(argv: list[str] | None = None) -> None:
         if diff_model_games[mode]:
             gpu_diff.main(["--games", str(diff_model_games[mode]), "--num-envs", "512", "--device", args.device, "--model", args.model, *flags])
         for players in args.players:
-            engine = Engine(content, players, args.sides, compile)
+            engine = Engine(content, players, args.sides, mode)
             for result in (
                 rollouts(args, model, policies, engine),
                 *(profile(engine, policies[dtype], dtype, max(args.gpu_tables), args.seed) for dtype in policies),

@@ -253,7 +253,7 @@ def _backend(model: ActionScoringNet, players: int) -> tuple[Engine, GreedyPolic
         # A search's chunks are small for a GPU (VecEnv.branch makes at most
         # 8192 copies), so there fused kernels matter most; compiling on the
         # CPU only costs time.
-        engine = Engine(content, players, "day", compile=device.type == "cuda")
+        engine = Engine(content, players, "day", "compiled" if device.type == "cuda" else "eager")
         per_model[players] = (engine, GreedyPolicy(model, content))
     return per_model[players]
 

@@ -22,6 +22,7 @@ from . import gpu_rollout, trainer
 from .gpu_rollout import GreedyPolicy
 from .gpu_engine import (
     ACTION_FEATURES,
+    ENGINE_MODES,
     OBSERVATION_SIZE,
     PHASE_DISCARD_BUILD,
     SIDES,
@@ -110,7 +111,7 @@ def lockstep(
     device: str,
     content: Content | None = None,
     model=None,
-    compile: bool = False,
+    mode: str = "eager",
 ) -> dict:
     """Play `games` finished games in lockstep; raise on the first difference.
 
@@ -121,7 +122,7 @@ def lockstep(
     """
     assert sides in SIDES
     content = content or Content(device)
-    engine = Engine(content, players, sides, compile)
+    engine = Engine(content, players, sides, mode)
     venv = py7wonders.VecEnv(
         num_envs=num_envs,
         players=players,
@@ -239,7 +240,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--players", type=int, nargs="*", default=[3, 4, 5, 6, 7])
     parser.add_argument("--sides", nargs="*", default=list(SIDES))
     parser.add_argument("--model", help="checkpoint whose greedy moves both engines play")
-    parser.add_argument("--compile", action="store_true", help="torch.compile the engine's pure parts")
+    parser.add_argument("--engine", choices=list(ENGINE_MODES), default="eager", help="gpu_engine.ENGINE_MODES")
     args = parser.parse_args(argv)
     content = Content(args.device)
     model = None
@@ -261,12 +262,12 @@ def main(argv: list[str] | None = None) -> None:
             args.device,
             content,
             model,
-            args.compile,
+            args.engine,
         )
         total += stats["games"]
         print(f"[gpu_diff] {stats}  {time.time() - start:.0f}s", flush=True)
     print(
-        f"[gpu_diff] PASS{' (compiled)' if args.compile else ''}: {total} games identical to Rust over {len(configs)} configurations",
+        f"[gpu_diff] PASS ({args.engine}): {total} games identical to Rust over {len(configs)} configurations",
         flush=True,
     )
 

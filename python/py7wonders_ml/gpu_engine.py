@@ -40,7 +40,14 @@ HAND_MAX = 7
 SLOTS = HAND_MAX * 3
 VERB_DISCARD, VERB_BUILD, VERB_WONDER = 0, 1, 2
 PILE_MAX = 152
+# Every card dealt can end in the pile, and the base game deals at most 21
+# per seat: so a pile never overflows and no step needs to check it.
+assert PILE_MAX >= 7 * 3 * HAND_MAX  # seats * ages * cards per hand
 COMPILED = ("derive", "legal", "observe", "action_dynamic", "features")
+# Engine modes: torch.compile's mode for the COMPILED parts, None = eager.
+# "graphs" also records them as CUDA graphs and replays those, which removes
+# their launch overhead on a GPU; on the CPU it compiles as "compiled" does.
+ENGINE_MODES = {"eager": None, "compiled": "default", "graphs": "reduce-overhead"}
 COMPILED_SHAPES_MAX = 128  # (engine, table count) pairs one process compiles
 STAGES_MAX = 4
 TURNS = 6
@@ -694,14 +701,14 @@ def _shuffle(
 class Engine:
     """Batched base-game tables on one device; see the module docstring."""
 
-    def __init__(
-        self, content: Content, players: int, sides: str = "day", compile: bool = False
-    ):
+    def __init__(self, content: Content, players: int, sides: str = "day", mode: str = "eager"):
         assert 3 <= players <= 7
         assert sides in SIDES
+        assert mode in ENGINE_MODES
         self.c = content
         self.players = players
         self.sides = sides
+        self.mode = mode
         self.device = content.device
         n = players
         offsets = [0]
@@ -732,7 +739,7 @@ class Engine:
                 torch.tensor(deck, device=self.device),
                 torch.tensor(guilds, device=self.device),
             )
-        if compile:
+        if ENGINE_MODES[mode] is not None:
             # Fusing the many small elementwise ops is what a GPU step needs.
             # `step` stays eager: it re-deals with host-side branches. A size
             # that changes (tables, players) turns dynamic on the second
@@ -742,7 +749,7 @@ class Engine:
             limit = torch._dynamo.config.recompile_limit
             torch._dynamo.config.recompile_limit = max(limit, COMPILED_SHAPES_MAX)
             for name in COMPILED:
-                setattr(self, name, torch.compile(getattr(self, name), dynamic=None))
+                setattr(self, name, torch.compile(getattr(self, name), mode=ENGINE_MODES[mode], dynamic=None))
 
     # -- setup ---------------------------------------------------------------
 
@@ -813,6 +820,13 @@ class Engine:
         state.phase[tables] = PHASE_DRAFT
         state.built_this_age[tables] = False
         return retry
+
+    def _deal_ages(self, state: State, age_end: torch.Tensor) -> None:
+        """Deal the next age to the tables in `age_end` [T] that have one."""
+        # Pick both sets before dealing: a table dealt Age II must not deal Age III too.
+        entering = [(age, (age_end & (state.age == age - 1)).nonzero().squeeze(1)) for age in (1, 2)]
+        retry = torch.cat([self._deal_age(state, tables, age) for age, tables in entering])
+        assert not bool(retry.any()), "an RNG range retried (probability < 2^-56)"
 
     # -- Rust state words ------------------------------------------------------
 
@@ -1307,7 +1321,12 @@ class Engine:
             state.hand, state.hand_len, state.hand_len - 1, last
         )
 
-        return self._after_step(state, post, drafting | building)
+        out = self._after_step(state, post, drafting | building)
+        if self.mode == "graphs":
+            # This step's graph outputs (`d`, `legal`, ...) die here: the next
+            # step's replays reuse their memory, and reading one raises.
+            torch.compiler.cudagraph_mark_step_begin()
+        return out
 
     def _after_step(self, state: State, post: Derived, stepped: torch.Tensor):
         t, n = state.tables, state.players
@@ -1345,20 +1364,13 @@ class Engine:
         state.defeats = state.defeats + losses * ending
 
         over = age_end & (state.age == 2)
-        retry = torch.zeros(0, dtype=torch.bool, device=dev)
-        # Pick both sets before dealing: a table dealt Age II must not deal Age III too.
-        entering = [
-            (age, (age_end & (state.age == age - 1)).nonzero().squeeze(1))
-            for age in (1, 2)
-        ]
-        for age, tables in entering:
-            if tables.numel():
-                retry = torch.cat([retry, self._deal_age(state, tables, age)])
-        if retry.numel():
-            assert not bool(retry.any()), "an RNG range retried (probability < 2^-56)"
+        # One host sync for the step's two rare branches: most steps end no age.
+        dealing, finishing = torch.stack([(age_end & ~over).any(), over.any()]).tolist()
+        if dealing:
+            self._deal_ages(state, age_end)
         state.phase = torch.where(over, PHASE_OVER, state.phase)
 
-        final = self.derive(state).score if bool(over.any()) else None
+        final = self.derive(state).score if finishing else None
         rank_score = torch.zeros((t, n), dtype=torch.float32, device=dev)
         scores = torch.zeros((t, n), dtype=torch.float32, device=dev)
         if final is not None:
@@ -1411,7 +1423,6 @@ def _append(pile, pile_len, card, mask):
     t = pile.shape[0]
     count = mask.long()
     at = pile_len.unsqueeze(1) + count.cumsum(1) - count
-    assert bool((at[mask] < PILE_MAX).all()), "pile overflow"
     wide = torch.cat(
         [pile, torch.full((t, 1), -1, dtype=pile.dtype, device=pile.device)], 1
     )
