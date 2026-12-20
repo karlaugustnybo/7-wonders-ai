@@ -2538,3 +2538,50 @@ same deals, on two held-out half-A fields:
   in the app, but it is a free change to the recipe: the clean-lineage
   rebuild trains with two thirds of the opponent seats on the distilled
   planner field.
+
+## 2026-12-20: Expected BGA rating (local, from saved arenas)
+
+BGA rates a table as one two-player Elo game per pair of seats, so a
+seat's strength (its mean score over the pairs it plays) maps to the
+rating at which it would settle: R_field + 400 log10(s / (1 - s)).
+`search_arena --field-rating R` (and `compare --field-rating R`) now
+prints it.
+
+**The anchor.** At the user's own base-game tables (a snapshot of the 45
+followed tables; 43 replay), the app's real pairwise score and its
+opponents' mean rating:
+
+| players | games | pairwise score | opponents' rating | performance |
+|---|---|---|---|---|
+| 3 | 11 | 0.659 ± 0.212 | 1622 | 1747 |
+| 4 | 26 | 0.679 ± 0.127 | 1559 | 1698 |
+| 5-7 | 6 | | | too few |
+| all | 43 | | | 1692 |
+
+The user's own BGA rating, which started at the new-player value, ended
+in the same range. f7-l003, the planning field, reproduces the app's real
+4p results, so it stands for 1,560-rated people
+(`PLANNING_FIELD_RATING`). Check: the app as it was then (y5, people-a
+rollouts) scores 0.626 against the field, which reads as 1,648 against
+the real 1,698 [about 1,450, 2,000]. The real games are the weak link:
+the arena intervals below cover only the arena's own noise.
+
+**Expected rating against the planning field** (320 tables each, random
+sides, 4 x 256 worlds, z = 1):
+
+| players | run | searcher, rollouts | rating |
+|---|---|---|---|
+| 3 | f14-pf5-3p | B-ref, pf5-a-bref pikl (the app) | 1747 [1712, 1785] |
+| 4 | f14-pf5-4p | B-ref, pf5-a-bref pikl (the app) | 1719 [1691, 1750] |
+| 5 | f11-5p-pikl | y5, pf2-a pikl | 1661 [1634, 1690] |
+| 6 | f11-6p-pikl | B-ref, pf2-a pikl | 1649 [1623, 1677] |
+| 7 | f11-7p-pikl-g | B-ref, pf2-a pikl | 1633 [1608, 1660] |
+
+- The app plays like a 1,700-1,750 player at 3-4p and about 1,650 at
+  5-7p, where the field is unvalidated (6 real games) and one seat's
+  pairwise score is spread over more opponents.
+- The distilled field reads high: B-ref against planner-b-fit2@0.2
+  (f12) gives 1,755 against 1,690 on the planning field (f9-bref-pikl),
+  so it needs its own anchor before it can stand in during training.
+- Queued: the app as it now is (B-ref, pf5-a-bref pikl) at 5, 6 and 7p
+  with `--field-rating 1560` (elo-app-5to7), then Ref B once it settles.

@@ -51,6 +51,15 @@ field of ``--model`` itself is the same leak; read it as an upper bound.
 Table ``t`` gets deal ``DEAL_BASE + t`` and seat ``t % players`` in every
 run, so ``compare`` pairs runs table by table. The deals are held out from
 training but are not the strength arena's.
+
+``--field-rating R`` (run and ``compare``) also prints the BGA rating the
+searcher would settle at against people who play like the field. BGA rates
+a table as one two-player Elo game per pair of seats, and the strength is
+the searcher's mean score over those pairs, so the rating is
+``R + 400 log10(s / (1 - s))``. For the planning field (f7-l003),
+``PLANNING_FIELD_RATING`` is the mean rating of the
+people at the user's own base-game 4p tables, where the field reproduces
+the app's real results (EXPERIMENTS.md, "Expected BGA rating").
 """
 
 from __future__ import annotations
@@ -98,6 +107,11 @@ RIVAL = "rival:"
 PIKL = "pikl@"
 # Columns of VecEnv.finished_breakdowns; guild points count as commercial.
 BREAKDOWN = ("civilian", "military", "treasury", "science", "commercial", "wonder", "total")
+# The BGA rating of the people the judging field stands for (f7-l003,
+# pikl@0.03:pf2-b-e120@1^0.05:big-ppo-shaping-2): the user's base-game 4p
+# opponents averaged 1559 when the app, judged here at 0.626, scored
+# 0.679 ± 0.127 against them (26 games).
+PLANNING_FIELD_RATING = 1560
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -138,6 +152,8 @@ def main(argv: list[str] | None = None) -> None:
             f"  opponents={others.mean():.1f}  ({time.perf_counter() - start:.0f} s)",
             flush=True,
         )
+        if args.field_rating is not None:
+            print(f"    expected BGA rating {rating_interval(rank, args.field_rating)}", flush=True)
         print("    points by category: " + "  ".join(f"{name} {breakdown[:, i].mean():.1f}" for i, name in enumerate(BREAKDOWN[:-1])), flush=True)
         # What each opponent earns for itself: does a hostile seat pay for its spite?
         for style_index, name in enumerate(field.names):
@@ -203,6 +219,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--pikl-worlds", type=int, default=64, help="a pikl@ seat's worlds per candidate")
     ap.add_argument("--pikl-rollout", help="the network that plays a pikl@ seat's playouts (default: its own people network)")
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
+    ap.add_argument("--field-rating", type=float, help=f"the field's BGA rating; prints the searcher's expected rating ({PLANNING_FIELD_RATING} for the planning field)")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for compare")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args(argv)
@@ -233,14 +250,17 @@ def compare(argv: list[str]) -> None:
     each run's strength, win rate and points, then each minus the first."""
     ap = argparse.ArgumentParser(prog="py7wonders_ml.search_arena compare")
     ap.add_argument("runs", nargs="+", help="OUT-<players>p.npz files of one player count; the first is the reference")
-    paths = ap.parse_args(argv).runs
+    ap.add_argument("--field-rating", type=float, help="the field's BGA rating; adds each run's expected rating")
+    parsed = ap.parse_args(argv)
+    paths = parsed.runs
     runs = [np.load(path) for path in paths]
     n = min(len(run["rank"]) for run in runs)
     assert n >= 2, "a paired interval needs two shared tables"
     print(f"shared tables: {n}")
     for path, run in zip(paths, runs):
         rank, points = run["rank"][:n], run["points"][:n]
-        print(f"  strength {100 * rank.mean():5.1f}  win {100 * (rank == 1.0).mean():4.1f}%  points {points.mean():4.1f}  {path}")
+        rating = "" if parsed.field_rating is None else f"  rating {rating_interval(rank, parsed.field_rating)}"
+        print(f"  strength {100 * rank.mean():5.1f}  win {100 * (rank == 1.0).mean():4.1f}%  points {points.mean():4.1f}{rating}  {path}")
     for path, run in zip(paths[1:], runs[1:]):
         rank = 100 * (run["rank"][:n] - runs[0]["rank"][:n])
         points = run["points"][:n] - runs[0]["points"][:n]
@@ -249,6 +269,23 @@ def compare(argv: list[str]) -> None:
 
 def paired_interval(diff: np.ndarray) -> str:
     return f"{diff.mean():+.1f} ± {1.96 * diff.std(ddof=1) / np.sqrt(len(diff)):.1f}"
+
+
+def expected_rating(score: float, field_rating: float) -> float:
+    """The Elo rating whose expected pairwise score against players rated
+    ``field_rating`` is ``score`` (BGA: one two-player game per pair)."""
+    assert 0.0 < score < 1.0, "a rating needs a score strictly between 0 and 1"
+    return field_rating + 400.0 * np.log10(score / (1.0 - score))
+
+
+def rating_interval(rank: np.ndarray, field_rating: float) -> str:
+    """The expected rating with the strength's 95% interval mapped through
+    it (the field's own rating is taken as exact). Bounds clip at a score
+    of 0.001 and 0.999."""
+    assert len(rank) >= 2, "an interval needs two tables"
+    half_width = 1.96 * rank.std(ddof=1) / np.sqrt(len(rank))
+    low, mid, high = (float(np.clip(s, 0.001, 0.999)) for s in (rank.mean() - half_width, rank.mean(), rank.mean() + half_width))
+    return f"{expected_rating(mid, field_rating):.0f} [{expected_rating(low, field_rating):.0f}, {expected_rating(high, field_rating):.0f}]"
 
 
 def weights_digest(network) -> str:
