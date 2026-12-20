@@ -70,6 +70,10 @@ ARENA_DEAL_BASE = 900_000_000
 SEED_STRIDE = 10_000_000  # seeds per VecEnv; each finished table uses one
 INFERENCE_SLOTS = 65_536  # padded action slots per no-grad forward pass while acting
 BRANCH_TABLES_MAX = 8192  # VecEnv.branch's limit on worlds per call
+# GPU rollouts play several branches as one batch: 32768 float32 rollouts
+# peak at 4.7 GB (4p) to 8.1 GB (7p) on molab (gpu-bench-11), and run ~1.5x
+# more decisions/s than 8192.
+GPU_SEARCH_TABLES_MAX = 32_768
 FORK_AT_MAX = 18  # --fork-groups forks at a random step below the shortest game
 ROLLOUT_STEPS_MAX = 64  # a base game takes 18-20 steps; the bound only guards a stall
 POINTS_SCALE = 50.0  # aux targets are final points / 50
@@ -1766,6 +1770,7 @@ def search_worlds(
     rival: bool = False,
     spite: float = 1.0,
     chosen: tuple[np.ndarray, np.ndarray] | None = None,
+    world_base: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``search``'s rollouts: per row its candidates (the policy's top
     ``--candidates`` moves, best first, or ``chosen``: candidates and which
@@ -1774,7 +1779,8 @@ def search_worlds(
     NaN where not played. With ``target`` (a seat per row), the target
     seat's rank score negated (blended with the root's by ``spite``), or
     with ``rival`` whether the root finished ahead of it, in place of the
-    root's rank score."""
+    root's rank score. Row ``i``'s worlds are seeded from ``world_base +
+    i * worlds_max``, a fresh draw from ``rng`` unless given."""
     players = venv.players
     candidates, valid = top_moves(model, rows, args.candidates) if chosen is None else chosen
     n, k = candidates.shape
@@ -1787,7 +1793,8 @@ def search_worlds(
     assert target is None or target.shape == (len(rows),), "one target seat per row"
     # NaN marks worlds a row did not play (it stopped early) and invalid candidates.
     per_world = np.full((n, worlds_max, k), np.nan)
-    world_base = int(rng.integers(2**62))
+    if world_base is None:
+        world_base = int(rng.integers(2**62))
     active = np.arange(n)
     for played in range(0, worlds_max - args.worlds + 1, args.worlds):
         # One world per (row, world, candidate) that exists, seeded per (row, world).
@@ -1795,9 +1802,7 @@ def search_worlds(
         r = active[local_r]
         seats = seat_index[r] % players
         seeds = world_base + r * worlds_max + played + w
-        branch = venv.branch(
-            (seat_index[r] // players).tolist(), seats.tolist(), seeds.tolist(), oracle=args.search_oracle
-        )
+        branch = fork_worlds(venv, seat_index[r] // players, seats, seeds, args)
         continuation = None if personas is None else continuation_of(seeds, played + w, players, len(personas), per_table)
         per_world[r, played + w, c] = rollout_values(
             model,
@@ -1822,6 +1827,26 @@ def search_worlds(
         if len(active) == 0:
             break
     return candidates, valid, per_world
+
+
+def search_tables_max(args) -> int:
+    """Worlds one search round may fork: one branch for VecEnv rollouts,
+    several played as one batch for ``--rollout-device gpu``."""
+    return GPU_SEARCH_TABLES_MAX if getattr(args, "rollout_device", "cpu") == "gpu" else BRANCH_TABLES_MAX
+
+
+def fork_worlds(venv: py7wonders.VecEnv, tables: np.ndarray, seats: np.ndarray, seeds: np.ndarray, args) -> py7wonders.VecEnv | list[py7wonders.VecEnv]:
+    """``search_worlds``' branch of ``venv``: one world per (table, seat,
+    seed), as one branch, or as several of at most ``BRANCH_TABLES_MAX``
+    (VecEnv's limit) that GPU rollouts play together."""
+    count = len(tables)
+    assert count <= search_tables_max(args), "a search round forks too many worlds"
+    tables, seats, seeds = tables.tolist(), seats.tolist(), seeds.tolist()
+    branches = [
+        venv.branch(tables[first : first + BRANCH_TABLES_MAX], seats[first : first + BRANCH_TABLES_MAX], seeds[first : first + BRANCH_TABLES_MAX], oracle=args.search_oracle)
+        for first in range(0, count, BRANCH_TABLES_MAX)
+    ]
+    return branches[0] if len(branches) == 1 else branches
 
 
 # A row's search stops adding worlds once its best alternative and the top
@@ -2296,7 +2321,7 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
 
 def rollout_values(
     model,
-    branch: py7wonders.VecEnv,
+    branch: py7wonders.VecEnv | list[py7wonders.VecEnv],
     seats: np.ndarray,
     forced: np.ndarray,
     counts: np.ndarray,
@@ -2312,6 +2337,8 @@ def rollout_values(
     """Play every branch table on from its root: table ``i``'s root seat
     ``seats[i]`` first plays move ``forced[i]`` (it had ``counts[i]`` moves),
     then ``--rollout`` plays every seat. Returns the root's rank score.
+    ``branch`` may be a list of branches, played as one batch of tables in
+    order, only with ``--rollout-device gpu``.
 
     With ``--rollout-opponent-temperature`` the other seats sample
     ``model``'s moves with ``rng`` while the roots stay greedy.
@@ -2341,7 +2368,8 @@ def rollout_values(
         assert successor is None and target is None, "GPU rollouts value the root"
         from . import gpu_rollout
 
-        return gpu_rollout.rollout_values(model, branch, seats, forced, counts)
+        return gpu_rollout.rollout_values(model, branch if isinstance(branch, list) else [branch], seats, forced, counts)
+    assert not isinstance(branch, list), "only GPU rollouts play several branches as one"
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
     assert successor is None or args.rollout == "network", "successors are observed by network rollouts"
     temperature = args.rollout_opponent_temperature

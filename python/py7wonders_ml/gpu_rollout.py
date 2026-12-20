@@ -228,15 +228,20 @@ def choose(engine: Engine, state: State, d, legal, policy: GreedyPolicy) -> torc
 _BACKENDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
-def rollout_values(model: ActionScoringNet, branch: py7wonders.VecEnv, seats: np.ndarray, forced: np.ndarray, counts: np.ndarray) -> np.ndarray:
+def rollout_values(model: ActionScoringNet, branches: list[py7wonders.VecEnv], seats: np.ndarray, forced: np.ndarray, counts: np.ndarray) -> np.ndarray:
     """`trainer.rollout_values` for greedy network rollouts played to the
-    end, on the network's device: table `i`'s root seat `seats[i]` plays its
-    move `forced[i]` of `counts[i]` (in `VecEnv`'s action order), then the
-    network plays every seat. Returns the roots' rank scores [tables]."""
-    engine, policy = _backend(model, branch.players)
-    words = np.frombuffer(branch.export_states(), np.int32).reshape(branch.num_envs, -1)
+    end, on the network's device. The branches' tables play as one batch,
+    in order: table `i`'s root seat `seats[i]` plays its move `forced[i]` of
+    `counts[i]` (in `VecEnv`'s action order), then the network plays every
+    seat. Returns the roots' rank scores [tables]."""
+    players = branches[0].players
+    assert all(branch.players == players for branch in branches), "one batch has one player count"
+    # concatenate copies, so torch gets a writable array.
+    words = np.concatenate([np.frombuffer(branch.export_states(), np.int32).reshape(branch.num_envs, -1) for branch in branches])
+    assert len(words) == len(seats), "one root seat per table"
+    engine, policy = _backend(model, players)
     with torch.no_grad():
-        state = engine.from_words(torch.from_numpy(words.copy()))
+        state = engine.from_words(torch.from_numpy(words))
         roots = torch.as_tensor(seats, dtype=torch.int64, device=engine.device)
         choice = forced_choices(engine, state, roots, torch.as_tensor(forced, device=engine.device), torch.as_tensor(counts, device=engine.device))
         result = play_out(engine, state, policy, choice)

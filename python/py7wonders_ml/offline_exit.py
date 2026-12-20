@@ -90,6 +90,7 @@ from .trainer import (  # noqa: E402
     observe_threads,
     paired_z,
     policy_act,
+    search_tables_max,
     search_worlds,
     settle,
     step,
@@ -285,7 +286,8 @@ def shard_summary(ready: list[tuple[Rows, dict[str, np.ndarray]]], args) -> str:
 
 
 def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_rows: np.ndarray, rng) -> dict[str, np.ndarray]:
-    """Search rows ``open_rows`` in chunks that fit one branch: per row its
+    """Search rows ``open_rows`` in chunks that fit one search round
+    (``search_tables_max``: one branch, or several for GPU rollouts): per row its
     candidates (row action index, -1 where missing), each candidate's mean
     rank score, its paired z-score against the top move, and the worlds the
     row played (more than ``--worlds`` only with ``--search-worlds-max``).
@@ -296,11 +298,17 @@ def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_ro
     mean = np.full((n, k), np.nan, np.float32)
     z = np.zeros((n, k), np.float32)
     worlds_played = np.zeros(n, np.int16)
-    chunk = BRANCH_TABLES_MAX // (args.candidates * args.worlds)
+    chunk = search_tables_max(args) // (args.candidates * args.worlds)
+    # Worlds are seeded per row, not per chunk, so GPU rollouts (larger
+    # chunks) play the same worlds as VecEnv's.
+    worlds_max = max(args.worlds, args.search_worlds_max)
+    world_base = int(rng.integers(2**62 - n * worlds_max))
     for first in range(0, n, chunk):
         part = np.arange(first, min(n, first + chunk))
         picked = rows.select(torch.from_numpy(open_rows[part]))
-        cand, valid, per_world = search_worlds(model, venv, picked, seat_index[open_rows[part]], args, rng)
+        cand, valid, per_world = search_worlds(
+            model, venv, picked, seat_index[open_rows[part]], args, rng, world_base=world_base + first * worlds_max
+        )
         candidates[part] = np.where(valid, cand, -1)
         mean[part] = np.where(valid, candidate_means(per_world, valid), np.nan)
         worlds_played[part] = np.sum(~np.isnan(per_world[:, :, 0]), axis=1)

@@ -295,7 +295,9 @@ def profile(engine: Engine, policy: GreedyPolicy, dtype: str, tables: int, seed:
 def labelling(args, model, players: int) -> dict:
     """Labelled positions per second: `offline_exit.search_labels` (top 4
     moves x --label-worlds worlds, played to the end) on mid-game positions,
-    with VecEnv and with GPU rollouts. The labels must agree."""
+    with VecEnv and with GPU rollouts. The labels must agree. The GPU search
+    first runs once untimed: a labelling run takes hours, so torch.compile's
+    warm-up is not part of its rate."""
     from . import offline_exit
 
     venv, _ = mid_game(args, model, players)
@@ -316,6 +318,11 @@ def labelling(args, model, players: int) -> dict:
             value_model=None,
             rollout_device=device,
         )
+        if device == "gpu":
+            start = time.perf_counter()
+            offline_exit.search_labels(search_args, model, venv, rows, seat_index, open_rows, np.random.default_rng(args.seed))
+            sync(args.device)
+            out["gpu_warm_up_s"] = time.perf_counter() - start
         sync(args.device)
         start = time.perf_counter()
         labels[device] = offline_exit.search_labels(search_args, model, venv, rows, seat_index, open_rows, np.random.default_rng(args.seed))
@@ -326,7 +333,8 @@ def labelling(args, model, players: int) -> dict:
     log(
         f"{players}p labelling, {len(open_rows)} positions x 4 candidates x {args.label_worlds} worlds: "
         f"CPU rollouts {out['cpu_positions_s']:.1f} positions/s, GPU rollouts {out['gpu_positions_s']:.1f} positions/s "
-        f"({out['gpu_positions_s'] / out['cpu_positions_s']:.1f}x); candidate means agree on {out['agreement']:.2%}"
+        f"({out['gpu_positions_s'] / out['cpu_positions_s']:.1f}x, after a {out['gpu_warm_up_s']:.0f} s warm-up); "
+        f"candidate means agree on {out['agreement']:.2%}"
     )
     return out
 

@@ -79,9 +79,52 @@ def test_search_rollouts_match_cpu(players):
         values = {}
         for device in ("cpu", "gpu"):
             branch = venv.branch(tables, seats.tolist(), seeds)
+            if device == "gpu":
+                # GPU rollouts play several branches as one batch.
+                branch = [venv.branch(tables[:20], seats[:20].tolist(), seeds[:20]), venv.branch(tables[20:], seats[20:].tolist(), seeds[20:])]
             values[device] = trainer.rollout_values(
                 model, branch, seats, forced, counts[roots], SimpleNamespace(**vars(args), rollout_device=device)
             )
         np.testing.assert_array_equal(values["cpu"], values["gpu"])
         pick = np.floor(rng.random(len(counts)) * np.maximum(counts, 1)).astype(np.int32)
         venv.step(np.where(counts > 0, pick, -1).astype(np.int32).tobytes())
+
+
+def test_gpu_search_labels_match_cpu(monkeypatch):
+    """GPU labelling forks a chunk in several branches and plays them as one
+    batch; its labels match VecEnv's, which forks one branch per chunk."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    import torch
+
+    import py7wonders
+    from py7wonders_ml import offline_exit, trainer
+    from py7wonders_ml.action_net import ActionScoringNet
+
+    # 2 candidates x 4 worlds: VecEnv's chunk is 2 rows; the GPU's 6 rows in 3 branches.
+    monkeypatch.setattr(trainer, "BRANCH_TABLES_MAX", 16)
+    monkeypatch.setattr(trainer, "GPU_SEARCH_TABLES_MAX", 48)
+    torch.manual_seed(4)
+    model = ActionScoringNet(309, 46, 150, canonical_payments=True).eval()
+    venv = py7wonders.VecEnv(num_envs=4, players=4, seed=4, wonder_sides="random", canonical_payments=True)
+    rows, seat_index = trainer.observe_rows(venv, None, half=False)
+    open_rows = np.arange(len(seat_index))
+    labels = {}
+    for device in ("cpu", "gpu"):
+        args = SimpleNamespace(
+            candidates=2,
+            worlds=4,
+            search_worlds_max=0,
+            search_oracle=False,
+            rollout="network",
+            rollout_depth=0,
+            rollout_sample=False,
+            rollout_opponent_temperature=0.0,
+            value_model=None,
+            rollout_device=device,
+        )
+        labels[device] = offline_exit.search_labels(args, model, venv, rows, seat_index, open_rows, np.random.default_rng(4))
+    assert len(open_rows) == 16
+    for key in ("candidates", "mean", "z", "worlds_played"):
+        np.testing.assert_array_equal(labels["cpu"][key], labels["gpu"][key])
