@@ -62,8 +62,10 @@ def main(argv: list[str] | None = None) -> None:
         default=["eager"],
         help="engine modes, run in turn; compiled = torch.compile on gpu_engine.COMPILED",
     )
-    parser.add_argument("--diff-games", type=int, default=0, help="first check the engine against Rust over this many random games")
-    parser.add_argument("--diff-model-games", type=int, default=0, help="and over this many games of --model's greedy moves")
+    parser.add_argument(
+        "--diff-games", type=int, nargs="+", default=[0], help="per --engine mode: first check it against Rust over this many random games"
+    )
+    parser.add_argument("--diff-model-games", type=int, nargs="+", default=[0], help="per --engine mode: and over this many games of --model's moves")
     args = parser.parse_args(argv)
     assert 1 <= args.copies <= BRANCH_COPIES_MAX
     torch.backends.cuda.matmul.allow_tf32 = False  # exact float32 matmuls, as on the CPU
@@ -71,16 +73,18 @@ def main(argv: list[str] | None = None) -> None:
     content = Content(args.device)
     policies = {dtype: GreedyPolicy(model, content, getattr(torch, dtype)) for dtype in args.dtype}
     log(f"device {describe(args.device)}, model {args.model}, dtypes {args.dtype}, cpu threads {args.cpu_threads}")
+    diff_games = per_mode(args.engine, args.diff_games)
+    diff_model_games = per_mode(args.engine, args.diff_model_games)
     results = []
     for mode in args.engine:
         compile = mode == "compiled"
         flags = ["--compile"] if compile else []
         log(f"engine {mode}")
         # Any difference raises: no throughput is reported for an engine that is wrong.
-        if args.diff_games:
-            gpu_diff.main(["--games", str(args.diff_games), "--num-envs", "1024", "--device", args.device, *flags])
-        if args.diff_model_games:
-            gpu_diff.main(["--games", str(args.diff_model_games), "--num-envs", "512", "--device", args.device, "--model", args.model, *flags])
+        if diff_games[mode]:
+            gpu_diff.main(["--games", str(diff_games[mode]), "--num-envs", "1024", "--device", args.device, *flags])
+        if diff_model_games[mode]:
+            gpu_diff.main(["--games", str(diff_model_games[mode]), "--num-envs", "512", "--device", args.device, "--model", args.model, *flags])
         for players in args.players:
             engine = Engine(content, players, args.sides, compile)
             for result in (
@@ -93,6 +97,14 @@ def main(argv: list[str] | None = None) -> None:
             if args.out is not None:
                 args.out.mkdir(parents=True, exist_ok=True)
                 (args.out / "gpu_bench.json").write_text(json.dumps(results, indent=1))
+
+
+def per_mode(modes: list[str], counts: list[int]) -> dict[str, int]:
+    """One count for every mode, or one count per mode."""
+    if len(counts) == 1:
+        counts = counts * len(modes)
+    assert len(counts) == len(modes), f"give one count or one per --engine mode ({modes})"
+    return dict(zip(modes, counts, strict=True))
 
 
 def log(message: str) -> None:
