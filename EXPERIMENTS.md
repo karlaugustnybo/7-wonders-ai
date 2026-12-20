@@ -2966,3 +2966,17 @@ held out from every people fit):
   exactly): dx-plain-honest rates that field from the app's rating, then
   dx-plain-game and dx-plain-model. dx-game-b5 and dx-model-b5 model the
   planning field with its distillation in place of dx-game-47.
+
+## 2026-12-20: Top 16 moves (tk16-47, molab)
+
+The app's search over its top 16 moves in place of 8 (cb3b46a, otherwise
+as tk8), 320 tables per count on the clean field (1590), paired with tk8:
+
+| players | strength | win / points | rating | paired vs top 8 |
+|---|---|---|---|---|
+| 4 | 70.5 | 45.9% / 58.5 | 1742 [1713, 1772] | +1.8 ± 4.4, points +0.6 ± 1.0 |
+| 7 | 61.7 | 19.1% / 59.2 | 1673 [1649, 1698] | -0.2 ± 3.5, points -0.3 ± 0.8 |
+
+- About +0.7 ± 2.8 pooled, at twice the search time (about 4.8 s on a 7p
+  first turn here). The app stays at the top 8: the moves past the eighth
+  are rarely good enough to clear z = 1.
