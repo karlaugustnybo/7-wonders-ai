@@ -174,7 +174,11 @@ hidden hand while training), `--belief-coef` (predict hidden hands),
 `--pass-gain` (actions describe what the card gives the next holder),
 `--shaping`, `--rnad`, `--restart-share` (Go-Exploit), `imitate
 --teacher-ckpt` (distil a network), `exit --gumbel --halving
---rollout-sample`. `trainer search-arena ...` runs `search_arena` from the
+--rollout-sample`. `selfplay --sync-tables` re-deals every started table
+each iteration, so no move is thrown away: 3.3x the baseline's
+decisions/s, against 2.2x without it, at a little less strength per
+decision with 512 tables. `trainer pipe-bench --base SHA` times old and new
+trainer code alternately in one molab run. `trainer search-arena ...` runs `search_arena` from the
 queue; `python -m py7wonders_ml.soup OUT A B ...` averages checkpoints.
 `trainer label` writes self-play positions labelled by a wide rollout search
 to shards, and `trainer fit --data SHARDS...` trains on them for several
