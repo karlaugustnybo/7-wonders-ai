@@ -216,9 +216,12 @@ pub struct PaymentContext<'a> {
     own_cap: [u8; 7],
     left_cap: [u8; 7],
     right_cap: [u8; 7],
-    total_cap: [u8; 7],
+    /// `left_cap + right_cap`: the most either neighbour may be asked for.
+    trade_cap: [u8; 7],
     left_prices: [u16; 7],
     right_prices: [u16; 7],
+    /// The lower of the two prices, a bound on what a purchase costs.
+    min_prices: [u16; 7],
     left_rebate: Rebate,
     right_rebate: Rebate,
     available_coins: u16,
@@ -268,11 +271,14 @@ impl<'a> PaymentContext<'a> {
             &state.player(seat).trade_production
         };
         let start = |seat: &crate::state::PlayerState| {
+            if !p.starting_resource_rebate {
+                return None;
+            }
             let resource = state.wonder_def(seat.wonder).base_resource;
-            resource
-                .filter(|_| p.starting_resource_rebate)
-                .map(|r| r.index())
+            resource.map(|r| r.index())
         };
+        let left_prices = unit_prices(&p.discounts, Direction::Left);
+        let right_prices = unit_prices(&p.discounts, Direction::Right);
         PaymentContext {
             left_rebate: Rebate {
                 wharf: p.rebate_left,
@@ -288,13 +294,10 @@ impl<'a> PaymentContext<'a> {
             own_cap,
             left_cap,
             right_cap,
-            total_cap: std::array::from_fn(|r| {
-                own_cap[r]
-                    .saturating_add(left_cap[r])
-                    .saturating_add(right_cap[r])
-            }),
-            left_prices: unit_prices(&p.discounts, Direction::Left),
-            right_prices: unit_prices(&p.discounts, Direction::Right),
+            trade_cap: std::array::from_fn(|r| left_cap[r].saturating_add(right_cap[r])),
+            min_prices: std::array::from_fn(|r| left_prices[r].min(right_prices[r])),
+            left_prices,
+            right_prices,
             available_coins: p.coins,
             far_left: far(ExtendedDirection::LeftLeft),
             far_right: far(ExtendedDirection::RightRight),
@@ -303,52 +306,59 @@ impl<'a> PaymentContext<'a> {
         }
     }
 
-    /// [`payment_options`] for `cost`, appended to `out`.
+    /// [`payment_options`] for `cost`, appended to `out`. Inlined into its
+    /// callers, since most calls end in the cheap checks and a call's
+    /// register saves would cost more than they do.
+    #[inline]
     pub fn options_into(&self, cost: &Cost, out: &mut Vec<PaymentPlan>) {
         let required: ResourceCounts = cost.resources;
-        // Cheapest reject (most calls end here): some resource exceeds what
-        // all three seats together can make. Branch-free so it vectorizes.
-        let over = required
-            .iter()
-            .zip(&self.total_cap)
-            .fold(false, |over, (&c, &cap)| over | (c > cap));
+        // Cheap reject (most calls end here): what own production cannot
+        // cover must be bought within the neighbours' capacity, at no less
+        // than the lower of the two prices. Branch-free so it vectorizes.
+        let mut over = false;
+        let mut own_short = false;
+        let mut bought_min_coins = 0u16;
+        for r in 0..7 {
+            let must_buy = required[r].saturating_sub(self.own_cap[r]);
+            over |= must_buy > self.trade_cap[r];
+            own_short |= must_buy > 0;
+            // At most 7 x 255 x 2, so this cannot overflow.
+            bought_min_coins += self.min_prices[r] * u16::from(must_buy);
+        }
         if over {
             return;
-        }
-
-        // Cheap reject (most calls end here): what own production
-        // cannot cover must be bought within the neighbours' capacity, at no
-        // less than the lower of the two prices.
-        let mut indices = [0usize; 7];
-        let mut n = 0;
-        let mut min_coins = cost.coins;
-        let mut own_short = false;
-        for (r, &c) in required.iter().enumerate() {
-            if c == 0 {
-                continue;
-            }
-            indices[n] = r;
-            n += 1;
-            let must_buy = c.saturating_sub(self.own_cap[r]);
-            if must_buy > self.left_cap[r].saturating_add(self.right_cap[r]) {
-                return;
-            }
-            own_short |= must_buy > 0;
-            let price = self.left_prices[r].min(self.right_prices[r]);
-            min_coins = min_coins.saturating_add(price * must_buy as u16);
         }
         // No resources, or own production covers them: the only
         // non-dominated plan is the coin payment. Chaining is handled by the
         // caller via PaymentPlan::free().
-        if !own_short && (n == 0 || can_produce(&self.own, &required)) {
+        if !own_short && can_produce(&self.own, &required) {
             if cost.coins <= self.available_coins {
                 out.push(PaymentPlan::own_only(cost.coins));
             }
             return;
         }
+        let min_coins = cost.coins.saturating_add(bought_min_coins);
         let rebate_max = self.left_rebate.max() + self.right_rebate.max();
         if min_coins.saturating_sub(rebate_max) > self.available_coins {
             return;
+        }
+        self.purchases_into(cost, out);
+    }
+
+    /// Every affordable split of `cost` between the neighbours and own
+    /// production, appended to `out` in (coins, left, right) order. Kept out
+    /// of line: most calls to `options_into` end before it, and its large
+    /// stack frame would otherwise cost every one of them.
+    #[inline(never)]
+    fn purchases_into(&self, cost: &Cost, out: &mut Vec<PaymentPlan>) {
+        let required = cost.resources;
+        let mut indices = [0usize; 7];
+        let mut n = 0;
+        for (r, &c) in required.iter().enumerate() {
+            if c > 0 {
+                indices[n] = r;
+                n += 1;
+            }
         }
         let start = out.len();
         let partitions = Partitions {
@@ -357,14 +367,41 @@ impl<'a> PaymentContext<'a> {
             base_coins: cost.coins,
         };
         partitions.enumerate(&indices[..n], Split::default(), out);
-        // Each (left, right) split is visited once, so the key is unique.
-        out[start..].sort_unstable_by(|a, b| {
-            a.coins
-                .cmp(&b.coins)
-                .then(a.left.cmp(&b.left))
-                .then(a.right.cmp(&b.right))
-        });
+        // Each (left, right) split is visited once, so the key is unique and
+        // the order does not depend on how the enumeration visits them.
+        let plans = &mut out[start..];
+        if plans.len() > 1 {
+            plans.sort_unstable_by_key(plan_order);
+        }
     }
+}
+
+/// [`PaymentContext::options_into`]'s order, (coins, left, right), packed
+/// into one integer: one integer compare is much cheaper than comparing
+/// three fields, two of them arrays.
+fn plan_order(plan: &PaymentPlan) -> u128 {
+    let coins = u128::from(plan.coins);
+    (coins << 112) | (u128::from(packed(&plan.left)) << 56) | u128::from(packed(&plan.right))
+}
+
+/// [`PaymentContext::plans_into`]'s order, (coins, bank, left, right,
+/// far_left, far_right), packed like [`plan_order`].
+fn plan_order_with_purchases(plan: &PaymentPlan) -> (u128, u128, u64) {
+    let coins = (u128::from(plan.coins) << 64) | (u128::from(plan.bank) << 56);
+    let near = (u128::from(packed(&plan.right)) << 56) | u128::from(packed(&plan.far_left));
+    (
+        coins | u128::from(packed(&plan.left)),
+        near,
+        packed(&plan.far_right),
+    )
+}
+
+/// Seven counts as a 56-bit integer, the first most significant, so it
+/// compares like the array.
+fn packed(counts: &ResourceCounts) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes[1..].copy_from_slice(counts);
+    u64::from_be_bytes(bytes)
 }
 
 /// Everything one action pays for, with the powers that change it.
@@ -407,35 +444,28 @@ impl PaymentContext<'_> {
     /// A free resource is always taken first: it never costs more than the
     /// bank one. Bank and far purchases are offered only when own
     /// production cannot cover the rest, since otherwise they waste coins.
+    #[inline]
     pub fn plans_into(&self, purchase: &Purchase, out: &mut Vec<PaymentPlan>) {
         if self.is_plain(purchase) {
             self.options_into(purchase.item, out);
-            return;
+        } else {
+            self.plans_with_powers_into(purchase, out);
         }
+    }
+
+    /// [`PaymentContext::plans_into`] for a purchase that is more than its
+    /// item. Out of line, so the plain path stays small where it is inlined.
+    #[inline(never)]
+    fn plans_with_powers_into(&self, purchase: &Purchase, out: &mut Vec<PaymentPlan>) {
         let start = out.len();
-        let navals = || match purchase.naval {
-            Some(naval) => variants(naval, purchase.naval_fewer),
-            None => variants(&FREE, false),
-        };
-        let bases = variants(purchase.item, purchase.item_fewer)
-            .flat_map(|item| navals().map(move |naval| combine(&item, &naval, purchase.coins)));
-        for base in bases {
-            self.far_options_into(&base, out);
-            if !purchase.bank || can_produce(&self.own, &base.resources) {
-                continue;
-            }
-            let bank_start = out.len();
-            for mut reduced in cost_minus_one(&base) {
-                reduced.coins += 1;
-                self.far_options_into(&reduced, out);
-            }
-            for plan in &mut out[bank_start..] {
-                plan.bank = 1;
-            }
-        }
+        let naval = purchase.naval.unwrap_or(&FREE);
+        for_each_variant(purchase.item, purchase.item_fewer, |item| {
+            for_each_variant(naval, purchase.naval_fewer, |naval| {
+                self.base_plans_into(purchase, &combine(item, naval, purchase.coins), out);
+            });
+        });
         // Different removed resources often give the same plan.
-        out[start..]
-            .sort_unstable_by_key(|p| (p.coins, p.bank, p.left, p.right, p.far_left, p.far_right));
+        out[start..].sort_unstable_by_key(plan_order_with_purchases);
         let mut end = start;
         for index in start..out.len() {
             if end == start || out[index] != out[end - 1] {
@@ -444,6 +474,23 @@ impl PaymentContext<'_> {
             }
         }
         out.truncate(end);
+    }
+
+    /// [`PaymentContext::plans_into`] for one item and naval variant
+    /// `base`: far purchases, and with Bilkis one resource from the bank.
+    fn base_plans_into(&self, purchase: &Purchase, base: &Cost, out: &mut Vec<PaymentPlan>) {
+        self.far_options_into(base, out);
+        if !purchase.bank || can_produce(&self.own, &base.resources) {
+            return;
+        }
+        let bank_start = out.len();
+        for mut reduced in cost_minus_one(base) {
+            reduced.coins += 1;
+            self.far_options_into(&reduced, out);
+        }
+        for plan in &mut out[bank_start..] {
+            plan.bank = 1;
+        }
     }
 
     /// Whether `plan` is one of [`PaymentContext::plans_into`] for
@@ -590,14 +637,17 @@ const FREE: Cost = Cost {
     resources: [0; 7],
 };
 
-/// `cost`, or when a power lets the player pay 1 fewer resource, `cost`
-/// less each resource it needs in turn.
-fn variants(cost: &Cost, fewer: bool) -> impl Iterator<Item = Cost> + '_ {
+/// Call `visit` with `cost`, or when a power lets the player pay 1 fewer
+/// resource, with `cost` less each resource it needs in turn.
+fn for_each_variant(cost: &Cost, fewer: bool, mut visit: impl FnMut(&Cost)) {
     let reduce = fewer && cost.resources.iter().any(|&n| n > 0);
-    let whole = (!reduce).then(|| cost.clone());
-    whole
-        .into_iter()
-        .chain(cost_minus_one(cost).filter(move |_| reduce))
+    if !reduce {
+        visit(cost);
+        return;
+    }
+    for reduced in cost_minus_one(cost) {
+        visit(&reduced);
+    }
 }
 
 /// An item and naval variant paid together, plus extra coins.
@@ -684,7 +734,13 @@ impl Partitions<'_, '_> {
             return;
         };
         let total = self.required[r];
-        for a in 0..=total {
+        // Own production makes at most `own_cap` of `r` and a neighbour at
+        // most its cap, so smaller purchases leave own production short.
+        // Starting there skips only splits that would fail.
+        let own_cap = ctx.own_cap[r];
+        let a_min = total.saturating_sub(own_cap.saturating_add(ctx.right_cap[r]));
+        let a_max = total.min(ctx.left_cap[r]);
+        for a in a_min..=a_max {
             let Some(left_demand) = split.left_demand.with(ctx.left, r, a) else {
                 break;
             };
@@ -698,7 +754,9 @@ impl Partitions<'_, '_> {
             if self.coins(net_left, net_right) > ctx.available_coins {
                 break;
             }
-            for b in 0..=(total - a) {
+            let b_min = (total - a).saturating_sub(own_cap);
+            let b_max = (total - a).min(ctx.right_cap[r]);
+            for b in b_min..=b_max {
                 let Some(right_demand) = split.right_demand.with(ctx.right, r, b) else {
                     break;
                 };

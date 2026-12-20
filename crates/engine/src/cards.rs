@@ -144,6 +144,9 @@ pub struct CardRegistry {
     /// Per card id: the built cards that make it free via chaining. Derived
     /// from names on first use and reset by `register`.
     chain_sources: std::sync::OnceLock<Vec<CardSet>>,
+    /// Per card id: every card with the same name, itself included. Derived
+    /// on first use and reset by `register`, like `chain_sources`.
+    same_name: std::sync::OnceLock<Vec<CardSet>>,
     /// Armada Island cards, indexed by id.
     pub islands: Vec<crate::armada::IslandDefinition>,
     /// Armada shipyard board, shared by every seat (see [`crate::armada`]).
@@ -177,6 +180,7 @@ impl CardRegistry {
         self.by_name.insert(def.name, def.id);
         self.defs[id] = def;
         self.chain_sources = std::sync::OnceLock::new();
+        self.same_name = std::sync::OnceLock::new();
     }
 
     /// Cards whose presence among a player's built cards lets them build `id`
@@ -200,6 +204,23 @@ impl CardRegistry {
                     set
                 })
                 .collect()
+        })[id.0 as usize]
+    }
+
+    /// Every card named like `id`, `id` included. A player may not build a
+    /// card when their built cards intersect this set (the Age I and Age II
+    /// grey cards share names), and a bitset test is far cheaper in the
+    /// legal-move loop than comparing names.
+    pub fn same_name(&self, id: CardId) -> &CardSet {
+        &self.same_name.get_or_init(|| {
+            let mut by_name: std::collections::HashMap<&str, CardSet> =
+                std::collections::HashMap::new();
+            // Placeholders (empty names) fill gaps in the ids; no hand holds one.
+            for def in self.defs.iter().filter(|def| !def.name.is_empty()) {
+                by_name.entry(def.name).or_default().insert(def.id);
+            }
+            let named = |def: &CardDefinition| by_name.get(def.name).copied().unwrap_or_default();
+            self.defs.iter().map(named).collect()
         })[id.0 as usize]
     }
 
