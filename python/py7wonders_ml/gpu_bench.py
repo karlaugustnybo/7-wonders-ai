@@ -29,6 +29,7 @@ from .gpu_engine import PHASE_DISCARD_BUILD, PHASE_DRAFT, PHASE_OVER, Content, E
 from .gpu_rollout import STEPS_MAX, GreedyPolicy, play_out
 
 BRANCH_COPIES_MAX = 8192  # VecEnv.branch's limit
+PROFILE_STEPS = 6  # Age I's drafting steps
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -66,6 +67,7 @@ def main(argv: list[str] | None = None) -> None:
     for players in args.players:
         engine = Engine(content, players, args.sides)
         results.append(rollouts(args, model, policy, engine))
+        results.append(profile(engine, policy, max(args.gpu_tables), args.seed))
         results.append(engine_only(args, engine))
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -214,6 +216,36 @@ def root_counts(venv: py7wonders.VecEnv, players: int) -> np.ndarray:
     mask = np.zeros(venv.num_envs * players, np.uint8)
     counts, _, _, _ = venv.observe(mask.tobytes())
     return np.frombuffer(counts, np.int32).reshape(-1, players)[:, 0]
+
+
+def profile(engine: Engine, policy: GreedyPolicy, tables: int, seed: int) -> dict:
+    """Milliseconds per rollout step in each part, synchronised around each,
+    over the first PROFILE_STEPS steps from the deal (drafting only)."""
+    device = str(engine.device)
+    state = engine.setup(list(range(seed, seed + tables)))
+    t, n = state.tables, state.players
+    parts: dict[str, float] = {}
+
+    def timed(name, f):
+        sync(device)
+        start = time.perf_counter()
+        out = f()
+        sync(device)
+        parts[name] = parts.get(name, 0.0) + time.perf_counter() - start
+        return out
+
+    with torch.no_grad():
+        for _ in range(PROFILE_STEPS):
+            d = timed("derive", lambda: engine.derive(state))
+            legal = timed("legal", lambda: engine.legal(state, d))
+            obs = timed("observe", lambda: engine.observe(state, d))
+            dynamic = timed("action_dynamic", lambda: engine.action_dynamic(state, d, legal))
+            h = timed("net_state", lambda: policy.state(obs.reshape(t * n, -1)))
+            choice = timed("net_draft", lambda: policy.act_draft(h, state, legal, dynamic).reshape(t, n))
+            timed("step", lambda: engine.step(state, d, legal, choice))
+    ms = {name: seconds * 1000 / PROFILE_STEPS for name, seconds in parts.items()}
+    log(f"{n}p profile, {tables} tables, ms/step: " + ", ".join(f"{k} {v:.2f}" for k, v in ms.items()))
+    return {"kind": "profile", "players": n, "tables": tables, "ms_per_step": ms}
 
 
 # -- engine only ---------------------------------------------------------------
