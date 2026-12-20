@@ -29,6 +29,7 @@ from .gpu_engine import ENGINE_MODES, PHASE_DISCARD_BUILD, PHASE_DRAFT, PHASE_OV
 from .gpu_rollout import STEPS_MAX, GreedyPolicy, play_out
 
 BRANCH_COPIES_MAX = 8192  # VecEnv.branch's limit
+VEC_ENVS_MAX = 1024  # VecEnv's num_envs limit
 PROFILE_STEPS = 6  # Age I's drafting steps
 
 
@@ -339,7 +340,7 @@ def engine_only(args, engine: Engine) -> dict:
     rng = np.random.default_rng(args.seed)
     copies = args.copies
     base = py7wonders.VecEnv(
-        num_envs=copies,
+        num_envs=min(copies, VEC_ENVS_MAX),
         players=players,
         seed=args.seed + 99,
         wonder_sides=args.sides,
@@ -347,7 +348,8 @@ def engine_only(args, engine: Engine) -> dict:
         threads=args.cpu_threads,
     )
     # Exact copies (oracle + future) never re-deal, so each plays one game.
-    copy = base.branch(list(range(copies)), [0] * copies, [0] * copies, oracle=True, future=True)
+    # Copies of one deal share it, then part at the first random pick.
+    copy = base.branch([i % base.num_envs for i in range(copies)], [0] * copies, [0] * copies, oracle=True, future=True)
     nothing = np.zeros(copies * players, np.uint8).tobytes()
     decisions = 0
     start = time.perf_counter()
