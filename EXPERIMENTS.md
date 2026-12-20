@@ -2643,3 +2643,22 @@ the same 4p deals as the old field:
 - The two fields agree within their intervals at every count; the clean
   one reads the app 10 to 40 points higher away from 4p, where it was
   anchored. The clean field can replace the old one for judging.
+
+**Ref B's forks stage** (brefb-forks: bref1-forks-a's command at seed 1,
+2,300 iterations, 2.4 h). Its quick arena kept the first evaluation
+(iteration 500, 56.1) as best.pt. Without search on the old planning
+field, 4p, same deals as elo-bref-greedy-plan:
+
+| network | win | points | rating | vs B-ref |
+|---|---|---|---|---|
+| brefb-ppo | 18.1% | 53.9 | 1519 [1491, 1547] | -6.1 ± 4.8 |
+| brefb-forks best.pt (iteration 500) | 20.6% | 54.1 | 1524 [1496, 1553] | -5.4 ± 4.6 |
+| brefb-forks latest.pt (iteration 2300) | 20.6% | 54.8 | 1539 [1512, 1567] | -3.2 ± 4.2 |
+| bref1-forks-a (B-ref) | 23.1% | 55.3 | 1562 [1534, 1589] | |
+
+- The quick arena picked the wrong checkpoint: its spread between
+  evaluations (52.1 to 56.1) is as wide as the gain it is meant to find.
+  The last checkpoint ties B-ref, so Ref B is brefb-forks/latest.pt.
+- Across the two seeds the forks stage is worth 20 to 45 rating points
+  (+2.9 ± 4.9 and +6.3 ± 4.4 strength). For a stage this short, keep the
+  last checkpoint, or judge the candidates on the planning field.
