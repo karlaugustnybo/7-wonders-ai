@@ -4,3 +4,11 @@ PYO3_USE_ABI3_FORWARD_COMPATIBILITY = "1"
 # Project resource budget: 2 CPU cores (see AGENTS.md).
 [build]
 jobs = 2
+
+# x86 servers from 2015 on, molab's included, have AVX2, BMI and POPCNT;
+# the default x86-64 target assumes none, so a card-set count compiles to a
+# dozen instructions instead of one. Wheels are cached on the hub and
+# installed on whichever server a session gets, so this names a level, not
+# `native`, which would tie a wheel to the CPU that built it.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
