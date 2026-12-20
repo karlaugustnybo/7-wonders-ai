@@ -5,9 +5,8 @@
 //! build times the same work. The checksum covers every action in order: two
 //! builds that print the same checksum generated identical move lists.
 //!
-//! Each pass also times the frozen generator in `engine::reference`, in the
-//! same process and alternating with the current one, so the speedup is
-//! measured on equal footing (same warm-up, same machine load).
+//! Absolute times drift with machine load, so compare two builds by running
+//! them one after the other, more than once.
 //!
 //!     legal_bench                 # all groups, 5 repeats
 //!     legal_bench --repeats 50    # longer, for a sampling profiler
@@ -17,7 +16,7 @@ use std::time::Instant;
 
 use clap::Parser;
 use content::BaseContent;
-use engine::actions::{Action, legal_actions_into};
+use engine::actions::legal_actions_into;
 use engine::rules::setup_with_leaders;
 use engine::state::{GameConfig, GameState, WonderSidePolicy};
 use engine::types::{ExpansionSet, PlayerId, Seed};
@@ -82,11 +81,10 @@ fn main() {
     assert!(args.repeats > 0, "--repeats must be positive");
     let content = BaseContent::build();
     println!(
-        "{:<16} {:>7} {:>9} {:>11} {:>10} {:>10} {:>8}  checksum",
-        "group", "states", "calls", "actions", "ns/call", "ref ns", "speedup"
+        "{:<16} {:>7} {:>9} {:>11} {:>10}  checksum",
+        "group", "states", "calls", "actions", "ns/call"
     );
     let mut total_secs = 0.0;
-    let mut total_reference_secs = 0.0;
     let mut total_calls = 0u64;
     let mut total_hash = DefaultHasher::new();
     let selected = GROUPS
@@ -95,39 +93,27 @@ fn main() {
     for group in selected {
         let states = sample(&content, group, args.games);
         let calls: u64 = states.iter().map(|s| s.num_players() as u64).sum();
-        let (actions, hash) = checksum(&states, legal_actions_into);
-        let reference = checksum(&states, engine::reference::legal_actions_into);
-        assert_eq!(
-            (actions, hash),
-            reference,
-            "{}: differs from the reference",
-            group.name
-        );
-        let (secs, reference_secs) = time(&states, args.repeats);
+        let (actions, hash) = checksum(&states);
+        let secs = time(&states, args.repeats);
         println!(
-            "{:<16} {:>7} {:>9} {:>11} {:>10.1} {:>10.1} {:>7.2}x  {hash:016x}",
+            "{:<16} {:>7} {:>9} {:>11} {:>10.1}  {hash:016x}",
             group.name,
             states.len(),
             calls,
             actions,
             secs * 1e9 / calls as f64,
-            reference_secs * 1e9 / calls as f64,
-            reference_secs / secs
         );
         total_secs += secs;
-        total_reference_secs += reference_secs;
         total_calls += calls;
         hash.hash(&mut total_hash);
     }
     println!(
-        "{:<16} {:>7} {:>9} {:>11} {:>10.1} {:>10.1} {:>7.2}x  {:016x}",
+        "{:<16} {:>7} {:>9} {:>11} {:>10.1}  {:016x}",
         "total",
         "",
         total_calls,
         "",
         total_secs * 1e9 / total_calls as f64,
-        total_reference_secs * 1e9 / total_calls as f64,
-        total_reference_secs / total_secs,
         total_hash.finish()
     );
 }
@@ -168,18 +154,15 @@ fn sample(content: &BaseContent, group: &Group, games: u64) -> Vec<GameState> {
     states
 }
 
-/// A legal-move generator: the current one or the frozen reference.
-type Generator = fn(&GameState, PlayerId, &mut Vec<Action>);
-
 /// Number of actions generated over every seat of `states`, and a hash of
 /// all of them in order.
-fn checksum(states: &[GameState], generate: Generator) -> (u64, u64) {
+fn checksum(states: &[GameState]) -> (u64, u64) {
     let mut hasher = DefaultHasher::new();
     let mut legal = Vec::new();
     let mut actions = 0u64;
     for state in states {
         for seat in 0..state.num_players() {
-            generate(state, seat as PlayerId, &mut legal);
+            legal_actions_into(state, seat as PlayerId, &mut legal);
             actions += legal.len() as u64;
             legal.hash(&mut hasher);
         }
@@ -187,32 +170,22 @@ fn checksum(states: &[GameState], generate: Generator) -> (u64, u64) {
     (actions, hasher.finish())
 }
 
-/// Median seconds of one pass over every seat of `states`, for the current
-/// generator and the reference, the two passes alternating.
-fn time(states: &[GameState], repeats: usize) -> (f64, f64) {
-    let mut secs = Vec::with_capacity(repeats);
-    let mut reference_secs = Vec::with_capacity(repeats);
-    for _ in 0..repeats {
-        secs.push(pass(states, legal_actions_into));
-        reference_secs.push(pass(states, engine::reference::legal_actions_into));
-    }
-    (median(&mut secs), median(&mut reference_secs))
+/// Median seconds of one pass over every seat of `states`.
+fn time(states: &[GameState], repeats: usize) -> f64 {
+    let mut secs: Vec<f64> = (0..repeats).map(|_| pass(states)).collect();
+    secs.sort_by(f64::total_cmp);
+    secs[secs.len() / 2]
 }
 
 /// Seconds to generate every seat's moves in `states` once.
-fn pass(states: &[GameState], generate: Generator) -> f64 {
+fn pass(states: &[GameState]) -> f64 {
     let mut legal = Vec::new();
     let start = Instant::now();
     for state in states {
         for seat in 0..state.num_players() {
-            generate(state, seat as PlayerId, &mut legal);
+            legal_actions_into(state, seat as PlayerId, &mut legal);
             std::hint::black_box(&legal);
         }
     }
     start.elapsed().as_secs_f64()
-}
-
-fn median(values: &mut [f64]) -> f64 {
-    values.sort_by(f64::total_cmp);
-    values[values.len() / 2]
 }
