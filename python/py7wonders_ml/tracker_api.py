@@ -109,14 +109,14 @@ class SearchSettings(NamedTuple):
 # The other seats as people-a sampled at T=0.3 (q15: +3.6 over y5's own
 # rollouts at 3p against people-b at T=0.3), or as pf2-a with a pinch of y5
 # (piKL-like rollouts; f9: +4.3 over people-a at 4p against the planning
-# field, which matches real 4p tables).
+# field, which matches real 4p tables; f11: +11.3 at 3p).
 PEOPLE_ROLLOUTS = "checkpoints_hub/people-a/best.pt@0.3"
 PIKL_ROLLOUTS = "checkpoints_hub/pf2-a-e120/best.pt@1^0.05:checkpoints_hub/y5-heavy-forks/best.pt"
 # The search per player count, the best measured against a human-like field
 # (EXPERIMENTS.md; f11 compares the rollouts at 3, 5 and 7 players). The app
 # has no settings: the server picks these, gated at z = 1 client-side (f10).
 SEARCH_SETTINGS = {
-    3: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
+    3: SearchSettings(256, 4, PIKL_ROLLOUTS),
     4: SearchSettings(256, 4, PIKL_ROLLOUTS),
     5: SearchSettings(256, 4, PEOPLE_ROLLOUTS),
     6: SearchSettings(256, 4, PEOPLE_ROLLOUTS),

@@ -2424,6 +2424,13 @@ T = 0.3 make the better rollout personas.
   noise and the points match. The app keeps 256 fixed worlds.
   f11-fixed-1k-r (1024 fixed worlds, rerun after the molab session died)
   checks whether more worlds help at all.
-- 3p, pf2-a personas (f11-3p-pikl): 56.2% wins, 58.3 points, opponents
-  52.4. Its people-a twin (f11-3p-ppl) and the 5p and 7p pairs were lost
-  with the session and are queued again.
+- 3p, at 3 players against the planning field:
+
+  | rollout personas | AI wins | points | opponents | strength |
+  |---|---|---|---|---|
+  | people-a at T = 0.3 (f11-3p-ppl) | 45.9% | 56.1 | 52.9 | 61.2 ± 4.4 |
+  | pf2-a with a pinch of y5 (f11-3p-pikl) | 56.2% | 58.3 | 52.4 | 72.5 ± 3.8 |
+
+  Paired, pf2-a personas win by +11.3 ± 4.9 strength and +2.1 ± 1.0
+  points, as at 4p (f9). The app now uses them at 3p too. 5p and 7p
+  (lost with an earlier session) are queued again.
