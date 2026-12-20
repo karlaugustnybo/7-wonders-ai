@@ -112,6 +112,7 @@ pub fn encode_state(state: &GameState, retired: bool, out: &mut [i32]) -> PyResu
 /// `{"cards": [...], "wonders": [...]}`. Each card is a dict with `id`,
 /// `name`, `age` (0-2), `color` (index), `cost` (coins then 7 resources),
 /// `effects`, `chain_sources` (ids whose building makes this card free),
+/// `chains_to` (how many cards this one makes free),
 /// `copies` and `expansion`; each Wonder side has `id`, `name`, `night`,
 /// `expansion`, `base_resource` (-1 for none), `stages` (cost, effects) and
 /// `power`. Effects are tuples `(kind, a, b, c)`; kinds outside the base
@@ -138,6 +139,7 @@ pub fn base_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
             .map(|c| c.0)
             .collect();
         card.set_item("chain_sources", sources)?;
+        card.set_item("chains_to", def.chains_to.len())?;
         card.set_item("copies", def.copies.to_vec())?;
         card.set_item("expansion", def.expansion)?;
         cards.append(card)?;

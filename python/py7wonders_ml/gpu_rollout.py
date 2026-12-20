@@ -1,0 +1,151 @@
+"""Search rollouts on the GPU: a persona network plays every seat of every
+table to the end, with the engine (`gpu_engine`) and the network on one device.
+
+The network is an `ActionScoringNet` without hand inputs (y5-heavy-forks,
+pf2-a-e120, ...). It scores the engine's 21 dense slots per seat, the illegal
+ones masked, so a step has fixed shapes and needs no ragged packing. A
+discard-build seat scores its pile positions instead. Greedy play takes the
+first best slot, which is the first best action in `VecEnv`'s order, as
+`trainer.greedy_act` does.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+from torch import nn
+
+from .action_net import ActionScoringNet
+from .gpu_engine import PHASE_DISCARD_BUILD, PHASE_OVER, Engine, State
+
+STEPS_MAX = 64  # a base game takes 18-24 steps from the start; the bound only guards a stall
+
+
+class GreedyPolicy:
+    """`ActionScoringNet`'s greedy move on dense slots, inference only.
+
+    The same function as `action_net.flat_heads`, laid out for padded rows:
+    the card embedding goes through the action encoder's first layer as a
+    [vocab, H] table, and the scorer's first layer runs as three blocks, so
+    the state block is computed once per seat, not once per slot.
+    """
+
+    def __init__(self, model: ActionScoringNet, dtype: torch.dtype = torch.float32):
+        assert type(model) is ActionScoringNet, "GreedyPolicy reads ActionScoringNet weights"
+        config = model.config
+        for key in ("style", "rating", "latent"):
+            assert not config.get(key), f"GreedyPolicy has no {key} input"
+        assert model.memory_encoder is None, "GreedyPolicy reads no hands"
+        self.dtype = dtype
+        self.width = config["action_size"]
+        with torch.no_grad():
+            first = model.action_encoder[0][0]
+            weight_features, weight_cards = first.weight[:, : self.width], first.weight[:, self.width :]
+            self.card_table = torch.addmm(first.bias, model.card_embedding.weight, weight_cards.T).to(dtype)
+            self.weight_features = weight_features.T.contiguous().to(dtype)
+            self.action_rest = _layers(model.action_encoder[0][1:], dtype)
+            self.state_layers = _layers(model.state_encoder[0], dtype)
+            scorer_first = model.scorer[0]
+            hidden = config["hidden"]
+            w_h, w_a, w_ha = scorer_first.weight.split(hidden, dim=1)
+            self.scorer_bias = scorer_first.bias.to(dtype)
+            self.w_h, self.w_a, self.w_ha = (w.T.contiguous().to(dtype) for w in (w_h, w_a, w_ha))
+            self.scorer_rest = _layers(model.scorer[1:], dtype)
+
+    def state(self, obs: torch.Tensor) -> torch.Tensor:
+        """The state encoding [B, H] of observations [B, D]."""
+        return _run(self.state_layers, obs.to(self.dtype)).relu_()
+
+    def logits(self, h: torch.Tensor, features: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
+        """Logits [B, S] for states [B, H], features [B, S, F] and card ids [B, S]."""
+        b, s, _ = features.shape
+        a = torch.addmm(
+            self.card_table[ids.reshape(-1)],
+            features.reshape(b * s, -1)[:, : self.width].to(self.dtype),
+            self.weight_features,
+        )
+        a = _run(self.action_rest, a).relu_().reshape(b, s, -1)
+        z = torch.addmm(self.scorer_bias, h, self.w_h).unsqueeze(1) + a @ self.w_a
+        z = z + (h.unsqueeze(1) * a) @ self.w_ha
+        return _run(self.scorer_rest, z.reshape(b * s, -1)).reshape(b, s)
+
+    def act(self, h: torch.Tensor, features: torch.Tensor, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """The first best legal slot per row [B]; -1 where no slot is legal."""
+        logits = self.logits(h, features, ids).float().masked_fill(~mask, -torch.inf)
+        return torch.where(mask.any(1), logits.argmax(1), -1)
+
+
+def _layers(sequence: nn.Sequential, dtype) -> list[tuple[torch.Tensor, torch.Tensor] | None]:
+    """Linear layers as (weight^T, bias) in `dtype`; None for a ReLU."""
+    out = []
+    for layer in sequence:
+        if isinstance(layer, nn.ReLU):
+            out.append(None)
+        else:
+            assert isinstance(layer, nn.Linear), f"unexpected layer {layer}"
+            out.append((layer.weight.T.contiguous().to(dtype), layer.bias.to(dtype)))
+    return out
+
+
+def _run(layers, x: torch.Tensor) -> torch.Tensor:
+    for layer in layers:
+        x = x.relu_() if layer is None else torch.addmm(layer[1], x, layer[0])
+    return x
+
+
+@dataclass
+class Rollout:
+    rank_score: torch.Tensor  # [T, N] float32, each seat's final rank score
+    decisions: int  # seat decisions played (acting seats summed over steps)
+    steps: int
+
+
+def play_out(engine: Engine, state: State, policy: GreedyPolicy, forced: torch.Tensor | None = None) -> Rollout:
+    """Play every table of `state` to the end with `policy` in every seat.
+
+    `forced` [T, N] (slot or pile position, -1 = the network decides) fixes
+    the first step's moves, as a search plays its candidate at the root.
+    Tables already over keep their zero result; retired ones sit out.
+    """
+    t, n = state.tables, state.players
+    dev = engine.device
+    rank_score = torch.zeros((t, n), dtype=torch.float32, device=dev)
+    pending = (state.phase != PHASE_OVER) & ~state.retired
+    decisions = torch.zeros((), dtype=torch.int64, device=dev)
+    for step in range(STEPS_MAX):
+        if not bool(pending.any()):
+            return Rollout(rank_score, int(decisions), step)
+        d = engine.derive(state)
+        legal = engine.legal(state, d)
+        choice = choose(engine, state, d, legal, policy)
+        if step == 0 and forced is not None:
+            choice = torch.where(forced >= 0, forced, choice)
+        decisions += (choice >= 0).sum()
+        done, rank, _ = engine.step(state, d, legal, choice)
+        rank_score = torch.where(done.unsqueeze(1), rank, rank_score)
+        pending &= ~done
+    raise AssertionError(f"rollouts did not finish in {STEPS_MAX} steps")
+
+
+def choose(engine: Engine, state: State, d, legal, policy: GreedyPolicy) -> torch.Tensor:
+    """`policy`'s move per seat [T, N]: a slot while drafting, the builder's
+    pile position in a discard build, -1 for a seat that sits out."""
+    t, n = state.tables, state.players
+    obs = engine.observe(state, d)
+    features, ids = engine.features(state, d, legal)
+    h = policy.state(obs.reshape(t * n, -1))
+    choice = policy.act(
+        h,
+        features.reshape(t * n, *features.shape[2:]),
+        ids.reshape(t * n, -1),
+        legal.mask.reshape(t * n, -1),
+    ).reshape(t, n)
+    building = (state.phase == PHASE_DISCARD_BUILD) & ~state.retired
+    if bool(building.any()):
+        tables = building.nonzero().squeeze(1)
+        builder, pile_mask = engine.discard_builds(state, d, tables)
+        pile_features, pile_ids = engine.discard_build_features(state, d, tables, builder)
+        rows = tables * n + builder
+        choice[tables, builder] = policy.act(h[rows], pile_features, pile_ids * pile_mask, pile_mask)
+    return choice

@@ -108,6 +108,13 @@ def main(argv: list[str] | None = None) -> None:
         rest[rest.index("--out") + 1] = str(out / "regret.json")
         real_regret.main(["judge", *rest])
         return
+    if argv[:1] == ["gpu-bench"]:
+        # A measurement: the GPU engine against Rust (gpu_diff), then its
+        # throughput (gpu_bench), results in train.log and gpu_bench.json.
+        from . import gpu_bench
+
+        gpu_bench.main(argv[1:])
+        return
     if argv[:1] == ["persona-archive"]:
         from . import persona_archive
 
