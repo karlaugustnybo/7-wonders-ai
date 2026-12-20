@@ -131,6 +131,12 @@ assert sorted(SEARCH_SETTINGS) == list(range(PLAYERS_MIN, PLAYERS_MAX + 1)), "a 
 # that all win (or all lose) every world, too little to trade a place for
 # points (ten points weigh as much as losing a place in 1 world of 300 at 4p).
 POINTS_TIEBREAK = 1e-4
+# The search's win share for a move is too sure of itself at real tables: a
+# move shown at 5% wins about 11% of the time, one shown at 86% about 78%.
+# The app shows win = sigmoid(a logit(share) + b), fitted on base-v2 val
+# for piKL rollouts at 256 worlds (EXPERIMENTS.md, "Calibrated win
+# chances", c2). c4 refits it for the app's current rollouts.
+WIN_CALIBRATION = (0.77, -0.04)
 # How often people pick a board's Night side on BGA in the base game, fitted
 # on base-v2's train split (41,391 seats, 67% Night): a share per board and
 # one per player count, added as log-odds (``night_share``). On val it beats
@@ -608,9 +614,10 @@ class Advisor:
             score_mean = scores[0] / done
             spread = np.sqrt(np.maximum(scores[1] / done - score_mean**2, 0) / done)
             z = paired_z(differences, done)
+            win = calibrated_win(mean[0], done)
             results: list[dict | None] = [None] * count
-            for i, w, p, r, sc, e, zi in zip(searched, mean[0], mean[1], mean[2], score_mean, spread, z):
-                results[i] = {"win": float(w), "points": float(p), "rank": float(r), "score": float(sc), "spread": float(e), "z": float(zi)}
+            for i, w, wr, p, r, sc, e, zi in zip(searched, win, mean[0], mean[1], mean[2], score_mean, spread, z):
+                results[i] = {"win": float(w), "win_raw": float(wr), "points": float(p), "rank": float(r), "score": float(sc), "spread": float(e), "z": float(zi)}
             event = {"type": "progress", "worlds": done, "results": results}
             last[:] = [event]
             yield event
@@ -853,6 +860,17 @@ def is_action_network(path: Path) -> bool:
     except Exception:  # a broken or foreign file is not offered; it never was a network
         return False
     return isinstance(checkpoint, dict) and checkpoint.get("architecture") in action_net.ARCHITECTURES
+
+
+def calibrated_win(share: np.ndarray, worlds: int) -> np.ndarray:
+    """The win chance the app shows for each move's win ``share`` over
+    ``worlds`` worlds (``WIN_CALIBRATION``). A share of 0 or 1 is moved half
+    a world inward first, so a move that won no world still shows a chance."""
+    assert worlds >= 1, "a win share needs a world"
+    a, b = WIN_CALIBRATION
+    edge = 0.5 / worlds
+    clipped = np.clip(share, edge, 1.0 - edge)
+    return 1.0 / (1.0 + np.exp(-(a * np.log(clipped / (1.0 - clipped)) + b)))
 
 
 def paired_z(differences: np.ndarray, worlds: int) -> np.ndarray:

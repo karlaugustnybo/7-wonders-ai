@@ -148,6 +148,8 @@ export interface Advice {
  * `rank`, and `z` the paired z-score of its rank score against the network's
  * top move over the shared worlds (0 for the top move itself). */
 export interface SearchResult {
+  /** A move's win chance, mapped to what wins at real tables
+   * (`WIN_CALIBRATION` in tracker_api); a side's raw share of won worlds. */
   win: number;
   points: number;
   rank: number;
