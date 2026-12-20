@@ -16,6 +16,11 @@ with each seat's BGA rating; never test):
    regret relative to the table. The raised seat meets its table's real
    points and real ratings; its performance rating is the estimate. The
    bootstrap resamples games and refits the transfer in every draw.
+   A seat's regret is a sum of search means over a few dozen worlds, so
+   part of its spread across seats is sampling noise, which biases the
+   fitted transfer towards zero. The corrected row subtracts each regret's
+   sampling covariance (from the spread over worlds) from the fit, the
+   standard errors-in-variables correction.
 
 Observational: the transfer is a regression across seats, the other seats'
 points are held as they were, and the judged moves are the person's, from
@@ -55,8 +60,8 @@ def main() -> None:
     pairs = rated_pairs(games)
     print(f"{len(games)} tables, {len(pairs)} rated pairs")
     elo_check(pairs, rng, args.boot)
-    regrets = seat_regrets(args.regret, args.z)
-    seats = seat_table(games, regrets)
+    regrets, noise = seat_regrets(args.regret, args.z)
+    seats = seat_table(games, regrets, noise)
     counterfactual(seats, rng, args.boot)
 
 
@@ -131,52 +136,72 @@ def advice_index(rank, points, top, z_min):
     return best if z[best] > z_min else top
 
 
-def seat_regrets(path: Path, z_min: float) -> dict[tuple[int, int], np.ndarray]:
-    """Per (game number, seat): summed regret against the network's top move and against the advice.
+def seat_regrets(path: Path, z_min: float) -> tuple[dict[tuple[int, int], np.ndarray], dict[tuple[int, int], np.ndarray]]:
+    """Per (game number, seat): summed regret against the network's top move
+    and against the advice, and the sampling covariance [2, 2] of the
+    regret against the top move and the advice's extra over it.
 
     Cross-fitted like real_regret_analysis: the advice is picked on the
     first half of the worlds, and both regrets are measured on the second.
     """
     regrets: dict[tuple[int, int], np.ndarray] = {}
+    noise: dict[tuple[int, int], np.ndarray] = {}
     for d in stream_decisions(path):
         rank, points = np.array(d["rank"]), np.array(d["points"])
         half = rank.shape[1] // 2
         advice = advice_index(rank[:, :half], points[:, :half], d["top"], z_min)
-        later = points[:, half:].mean(1)
+        later = points[:, half:]
+        worlds = later.shape[1]
+        assert worlds >= 2, "a sampling covariance needs two worlds"
         human = d["human"]
-        top = 0.0 if d["top"] in d["played_set"] else later[d["top"]] - later[human]
-        advised = 0.0 if advice in d["played_set"] else later[advice] - later[human]
+        top = np.zeros(worlds) if d["top"] in d["played_set"] else later[d["top"]] - later[human]
+        advised = np.zeros(worlds) if advice in d["played_set"] else later[advice] - later[human]
         key = (d["game"], d["seat"])
-        regrets[key] = regrets.get(key, np.zeros(2)) + (top, advised)
-    return regrets
+        regrets[key] = regrets.get(key, np.zeros(2)) + (top.mean(), advised.mean())
+        noise[key] = noise.get(key, np.zeros((2, 2))) + np.cov(np.stack([top, advised - top])) / worlds
+    return regrets, noise
 
 
-def seat_table(games: list[dict], regrets: dict[tuple[int, int], np.ndarray]) -> dict[str, np.ndarray]:
-    """Every seat of every judged game, with its regrets relative to its table."""
+def seat_table(games: list[dict], regrets: dict[tuple[int, int], np.ndarray], noise: dict[tuple[int, int], np.ndarray]) -> dict[str, np.ndarray]:
+    """Every seat of every judged game, with its regrets relative to its
+    table and their sampling covariance (top, extra) after that centring."""
     judged = sorted({number for number, _ in regrets})
     rows = []
     for number in judged:
         game = games[number - 1]  # judge numbers games from 1 (no --skip in these runs)
         scores = np.array(game["scores"], float)
-        regret = np.array([regrets.get((number, seat), np.zeros(2)) for seat in range(len(scores))])
+        players = len(scores)
+        regret = np.array([regrets.get((number, seat), np.zeros(2)) for seat in range(players)])
         relative = regret - regret.mean(0)
+        covariance = np.array([noise.get((number, seat), np.zeros((2, 2))) for seat in range(players)])
         for seat, points in enumerate(scores):
-            rows.append((number - 1, len(scores), game["elo"][seat], points, points - scores.mean(), *regret[seat], *relative[seat]))
+            # x_k - mean_j x_j, the x_j independent: (1 - 2/N) C_k + sum_j C_j / N^2
+            centred = (1 - 2 / players) * covariance[seat] + covariance.sum(0) / players**2
+            rows.append((number - 1, players, game["elo"][seat], points, points - scores.mean(), *regret[seat], *relative[seat],
+                         centred[0, 0], centred[1, 1], centred[0, 1]))
     table = np.array(rows, float)
-    names = ("game", "players", "elo", "points", "points_rel", "top", "advice", "top_rel", "advice_rel")
+    names = ("game", "players", "elo", "points", "points_rel", "top", "advice", "top_rel", "advice_rel",
+             "noise_top", "noise_extra", "noise_both")
     print(f"\njudged tables {len(judged)}, seats {len(table)}; mean seat-game regret {table[:, 5].mean():.1f} points "
           f"against the network's top move, {table[:, 6].mean():.1f} against the advice")
     return {name: table[:, i] for i, name in enumerate(names)}
 
 
-def transfer(seats: dict[str, np.ndarray], weights: np.ndarray) -> np.ndarray:
-    """Real points per point of regret, (network top, search's extra), fitted together and weighted."""
+def transfer(seats: dict[str, np.ndarray], weights: np.ndarray, corrected: bool) -> np.ndarray:
+    """Real points per point of regret, (network top, search's extra), fitted
+    together and weighted; ``corrected`` takes the regrets' sampling noise
+    out of their covariance first."""
     x = np.stack([seats["top_rel"], seats["advice_rel"] - seats["top_rel"]], 1)
     y = seats["points_rel"]
     w = weights / weights.sum()
     xc = x - w @ x
     yc = y - w @ y
-    coefficients = np.linalg.solve(xc.T @ (w[:, None] * xc), xc.T @ (w * yc))
+    covariance = xc.T @ (w[:, None] * xc)
+    if corrected:
+        both = w @ seats["noise_both"]
+        covariance = covariance - np.array([[w @ seats["noise_top"], both], [both, w @ seats["noise_extra"]]])
+        assert np.linalg.eigvalsh(covariance).min() > 0, "the regrets' noise exceeds their spread"
+    coefficients = np.linalg.solve(covariance, xc.T @ (w * yc))
     return -coefficients
 
 
@@ -184,17 +209,18 @@ def counterfactual(seats: dict[str, np.ndarray], rng, boot: int) -> None:
     pairs = seat_pairs(seats)
     games = int(seats["game"].max()) + 1
     ones = np.ones(len(seats["game"]))
-    rates = transfer(seats, ones)
-    print(f"transfer to real points: network top {rates[0]:.2f}, search's extra {rates[1]:.2f}")
+    rates, fixed = transfer(seats, ones, corrected=False), transfer(seats, ones, corrected=True)
+    print(f"transfer to real points: network top {rates[0]:.2f}, search's extra {rates[1]:.2f}; "
+          f"corrected for the regrets' noise: {fixed[0]:.2f}, {fixed[1]:.2f}")
     groups = [("all", np.ones(len(pairs["seat"]), bool))] + [
         (f"{p}p", pairs["players"] == p) for p in sorted(set(pairs["players"].astype(int)))
     ]
-    variants = ("people as played", "network top", "advice", "advice at full credit")
-    point = ratings(seats, pairs, groups, rates, ones)
+    variants = ("people as played", "network top", "advice", "advice, noise-corrected", "advice at full credit")
+    point = ratings(seats, pairs, groups, rates, fixed, ones)
     draws = []
     for _ in range(boot):
         weights = np.bincount(rng.choice(games, games), minlength=games)[seats["game"].astype(int)].astype(float)
-        draws.append(ratings(seats, pairs, groups, transfer(seats, weights), weights))
+        draws.append(ratings(seats, pairs, groups, transfer(seats, weights, False), transfer(seats, weights, True), weights))
     low, high = np.percentile(np.array(draws), [2.5, 97.5], axis=0)
     print("\nperformance rating of a seat that played as below, against its table's real points and ratings (95%):")
     print(f"  {'':22s}" + "".join(f"{name:>20s}" for name, _ in groups))
@@ -219,12 +245,14 @@ def seat_pairs(seats: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {"seat": table[:, 0].astype(int), "opponent_points": table[:, 1], "opponent_elo": table[:, 2], "players": table[:, 3]}
 
 
-def ratings(seats, pairs, groups, rates, weights) -> np.ndarray:
-    """Performance rating per variant (rows) and group (columns) for one set of game weights."""
+def ratings(seats, pairs, groups, rates, fixed, weights) -> np.ndarray:
+    """Performance rating per variant (rows) and group (columns) for one
+    set of game weights, at the fitted and the noise-corrected transfer."""
     raises = (
         np.zeros(len(seats["points"])),
         rates[0] * seats["top"],
         rates[0] * seats["top"] + rates[1] * (seats["advice"] - seats["top"]),
+        fixed[0] * seats["top"] + fixed[1] * (seats["advice"] - seats["top"]),
         seats["advice"],
     )
     s = pairs["seat"]
