@@ -471,6 +471,34 @@ impl PyVecEnv {
         })
     }
 
+    /// Re-deal every table whose game has started, so all tables stand at
+    /// their first turn and next finish together; returns how many were
+    /// re-dealt. Self-play calls it at the start of each batch of games, so
+    /// every move of a game lands in the batch that trains on it instead of
+    /// tables drifting apart and splitting games between batches.
+    fn redeal_started(&mut self) -> PyResult<usize> {
+        if !self.redeal {
+            return Err(PyValueError::new_err("branch copies are never re-dealt"));
+        }
+        if self.restart_share > 0.0 {
+            return Err(PyValueError::new_err(
+                "redeal_started would discard restarts from the archive",
+            ));
+        }
+        let mut count = 0;
+        for e in 0..self.envs.len() {
+            if at_start(&self.envs[e]) {
+                continue;
+            }
+            let (state, deal_seed) = self.deal()?;
+            self.envs[e] = state;
+            self.seeds[e] = deal_seed;
+            count += 1;
+        }
+        self.observed = false;
+        Ok(count)
+    }
+
     /// Stop branch copies `tables` for good, as if their games had ended:
     /// from the next `observe` on they have no legal actions, sit out every
     /// `step` and never report `done`. A search calls it once a copy has
@@ -519,14 +547,31 @@ impl PyVecEnv {
 
     /// Built-in `agent`'s choice per (table, seat) for the last `observe`, as
     /// int32 bytes; -1 for a seat that sits out. Only the deterministic
-    /// agents ("greedy", "heuristic", "tuned") are accepted.
-    fn agent_choices<'py>(&self, py: Python<'py>, agent: &str) -> PyResult<Bound<'py, PyBytes>> {
+    /// agents ("greedy", "heuristic", "tuned") are accepted. `seats`, one
+    /// byte per row like `observe`'s mask, limits the work to the rows that
+    /// play the agent; the others get -1 too.
+    #[pyo3(signature = (agent, seats=None))]
+    fn agent_choices<'py>(
+        &self,
+        py: Python<'py>,
+        agent: &str,
+        seats: Option<&[u8]>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
         if !matches!(agent, "greedy" | "heuristic" | "tuned") {
             return Err(PyValueError::new_err(format!(
                 "agent_choices takes \"greedy\", \"heuristic\" or \"tuned\", got {agent:?}"
             )));
         }
         self.require_observed()?;
+        if let Some(mask) = seats
+            && mask.len() != self.legal.len()
+        {
+            return Err(PyValueError::new_err(format!(
+                "seats takes one byte per row ({}), got {}",
+                self.legal.len(),
+                mask.len()
+            )));
+        }
         let players = self.players();
         // These agents are deterministic, so each thread can hold
         // its own and the choices match a serial pass.
@@ -544,10 +589,10 @@ impl PyVecEnv {
                     move || {
                         let mut agent = agents::make_agent(agent, 0);
                         for (offset, (actions, choice)) in legal.iter().zip(choices).enumerate() {
-                            if actions.is_empty() {
+                            let row = first + offset;
+                            if actions.is_empty() || seats.is_some_and(|m| m[row] == 0) {
                                 continue;
                             }
-                            let row = first + offset;
                             let state = &envs[row / players];
                             let chosen = agent.choose(state, (row % players) as PlayerId, actions);
                             let index = actions.iter().position(|a| *a == chosen);

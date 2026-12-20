@@ -197,7 +197,8 @@ def flat_heads(
     a = _linear_relu_chain(model.action_encoder[0][1:], a).relu_()
     scorer_first = model.scorer[0]
     w_h, w_a, w_ha = scorer_first.weight.split(h.shape[1], dim=1)
-    row = torch.repeat_interleave(torch.arange(len(counts), device=counts.device), counts)
+    # output_size spares a read back of counts.sum(), which would stall the device.
+    row = torch.repeat_interleave(torch.arange(len(counts), device=counts.device), counts, output_size=len(card_ids))
     z = torch.addmm(torch.addmm(scorer_first.bias, h, w_h.T)[row], a, w_a.T)
     z.addmm_(h[row].mul_(a), w_ha.T)
     logits = _linear_relu_chain(model.scorer[1:], z).squeeze(-1)
