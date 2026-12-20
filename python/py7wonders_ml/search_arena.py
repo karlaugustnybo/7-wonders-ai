@@ -81,6 +81,7 @@ from .trainer import (  # noqa: E402
     policy_act,
     sample_moves,
     search,
+    search_tables_max,
     search_worlds,
     step,
 )
@@ -175,6 +176,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         type=float,
         default=0.0,
         help="the other seats in the rollouts sample the network at this temperature (0: greedy)",
+    )
+    ap.add_argument(
+        "--rollout-device",
+        choices=["cpu", "gpu"],
+        default="cpu",
+        help="gpu: the searcher's and pikl@ seats' rollouts run on gpu_engine, on --device (spoilers stay on VecEnv)",
     )
     ap.add_argument(
         "--rollout-personas",
@@ -514,12 +521,12 @@ def opponent_act(style, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, 
 
 def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rng) -> np.ndarray:
     """The searcher's move for rows ``mine``: greedy, or searched in chunks
-    that fit one branch."""
+    that fit one search round (``search_tables_max``)."""
     choice = policy_act(model, rows.select(torch.from_numpy(mine)), sample=False)[0].numpy()
     if args.candidates == 1:
         return choice
     open_rows = np.nonzero(rows.counts.numpy()[mine] > 1)[0]
-    chunk = BRANCH_TABLES_MAX // (args.candidates * args.worlds)
+    chunk = search_tables_max(args) // (args.candidates * args.worlds)
     for start in range(0, len(open_rows), chunk):
         part = open_rows[start : start + chunk]
         picked = rows.select(torch.from_numpy(mine[part]))
@@ -533,7 +540,10 @@ def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np
     rank score, negated, or for a rival by finishing ahead of it. It draws
     from ``rng`` (the deal-seeded generator) and plays its own network in
     every rollout seat."""
-    budget = argparse.Namespace(**{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0})
+    # GPU rollouts value the root only, so a spoiler's search stays on VecEnv.
+    budget = argparse.Namespace(
+        **{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0, "rollout_device": "cpu"}
+    )
     model = spoiler.model
     choice = policy_act(model, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
     open_rows = np.nonzero(rows.counts.numpy()[theirs] > 1)[0]
@@ -585,7 +595,7 @@ def planned(args, planner: Planner, venv, rows, seat_index: np.ndarray, candidat
     valid = np.isfinite(prior)
     per_world = np.full((len(open_rows), worlds, candidates_count), np.nan)
     budget = argparse.Namespace(**{**vars(args), "candidates": candidates_count, "worlds": worlds, "search_worlds_max": 0})
-    chunk = BRANCH_TABLES_MAX // (candidates_count * worlds)
+    chunk = search_tables_max(budget) // (candidates_count * worlds)
     for start in range(0, len(open_rows), chunk):
         part = np.arange(start, min(len(open_rows), start + chunk))
         chosen = (candidates[part], valid[part])
