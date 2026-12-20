@@ -2980,3 +2980,26 @@ as tk8), 320 tables per count on the clean field (1590), paired with tk8:
 - About +0.7 ± 2.8 pooled, at twice the search time (about 4.8 s on a 7p
   first turn here). The app stays at the top 8: the moves past the eighth
   are rarely good enough to clear z = 1.
+
+## 2026-12-20: Ceilings I: hidden hands and the field's people nets (dx, molab)
+
+Diagnostics, not strength (search_arena `--see`, `--allow-leak`,
+c6b511b). The app's search (B-ref, top 8 x 256, z = 1) on the clean
+field (1590), 320 tables per count, paired with tk8 (the same search,
+honest):
+
+| run | what the search knows | 4p | 7p |
+|---|---|---|---|
+| tk8 (honest) | its own view; held-out people rollouts | 68.8, 1727 | 61.9, 1675 |
+| dx-model-47 | the field's own people nets in its rollouts | +0.2 ± 4.5 (1728) | -0.7 ± 3.8 (1669) |
+| dx-hands-47 | every hidden hand | -1.9 ± 4.5 (1712) | +2.3 ± 3.7 (1692) |
+
+- Neither is worth anything measurable. Seeing every hand matches the
+  old oracle result (+0-2). Rolling out with the field's own people nets
+  in place of the held-out ones gains nothing either: the held-out
+  people nets already model the field's base play as well as its own.
+- What dx-model-47 leaves out is the field's planning step (pikl@0.03);
+  dx-model-b5-r models it with the distilled field, and dx-game-b5-r
+  adds the real game. If those also gain little, the limit is the
+  search itself (one ply over the top 8, the network playing out its
+  own later moves), not what it knows.
