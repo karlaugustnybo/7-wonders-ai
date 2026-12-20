@@ -58,6 +58,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--label-rows", type=int, default=0, help="time offline_exit's search on this many positions, CPU and GPU rollouts (0: skip)")
     parser.add_argument("--label-worlds", type=int, default=64)
+    parser.add_argument("--arena-rows", type=int, default=0, help="time search_arena's search on this many positions, CPU and GPU rollouts (0: skip)")
+    parser.add_argument("--arena-worlds", type=int, default=256)
+    parser.add_argument("--arena-personas", help="the arena search's --rollout-personas (default: --model greedy)")
     parser.add_argument(
         "--engine",
         nargs="+",
@@ -94,6 +97,7 @@ def main(argv: list[str] | None = None) -> None:
                 *(profile(engine, policies[dtype], dtype, max(args.gpu_tables), args.seed) for dtype in policies),
                 engine_only(args, engine),
                 *([labelling(args, model, players)] if args.label_rows and mode == args.engine[0] else []),
+                *([arena(args, model, players)] if args.arena_rows and mode == args.engine[0] else []),
             ):
                 results.append({"engine": mode, **result})
             # Written after every configuration, so a later failure keeps these.
@@ -337,6 +341,102 @@ def labelling(args, model, players: int) -> dict:
         f"candidate means agree on {out['agreement']:.2%}"
     )
     return out
+
+
+def arena(args, model, players: int) -> dict:
+    """Searched positions per second as search_arena's searcher plays them:
+    top 4 moves x --arena-worlds worlds, the other seats played by
+    --arena-personas, chunked by `search_tables_max`, with VecEnv and with
+    GPU rollouts. Both play the same worlds, but sampled seats draw
+    different moves, so the check is statistical: per (position,
+    candidate), the difference of the two means against its standard
+    error, and how often the gated search picks the same move, beside how
+    often VecEnv agrees with itself when it samples with another seed."""
+    from . import search_arena
+
+    venv, _ = mid_game(args, model, players)
+    rows, seat_index = trainer.observe_rows(venv, None, half=False)
+    open_rows = np.flatnonzero(rows.counts.numpy() > 1)[: args.arena_rows]
+    personas = search_arena.rollout_personas(args.arena_personas, model, args.device, {}) if args.arena_personas else None
+    out = {"kind": "arena", "players": players, "rows": len(open_rows), "worlds": args.arena_worlds, "personas": args.arena_personas}
+    per_world = {}
+    for device in ("gpu", "cpu"):  # GPU first: its warm-up run is untimed.
+        search_args = SimpleNamespace(
+            candidates=4,
+            worlds=args.arena_worlds,
+            search_worlds_max=0,
+            search_oracle=False,
+            rollout="network",
+            rollout_depth=0,
+            rollout_sample=False,
+            rollout_opponent_temperature=0.0,
+            value_model=None,
+            rollout_device=device,
+        )
+        chunk = trainer.search_tables_max(search_args) // (4 * args.arena_worlds)
+        if device == "gpu":
+            start = time.perf_counter()
+            arena_worlds(search_args, model, venv, rows, seat_index, open_rows[:chunk], chunk, personas, args.seed, args.seed)
+            sync(args.device)
+            out["gpu_warm_up_s"] = time.perf_counter() - start
+        sync(args.device)
+        start = time.perf_counter()
+        valid, per_world[device] = arena_worlds(search_args, model, venv, rows, seat_index, open_rows, chunk, personas, args.seed, args.seed)
+        sync(args.device)
+        out[f"{device}_positions_s"] = len(open_rows) / (time.perf_counter() - start)
+    out.update(arena_agreement(per_world["cpu"], per_world["gpu"], valid))
+    if personas is not None:
+        _, resampled = arena_worlds(search_args, model, venv, rows, seat_index, open_rows, chunk, personas, args.seed, args.seed + 1)
+        out["same_move_cpu"] = arena_agreement(per_world["cpu"], resampled, valid)["same_move"]
+    log(
+        f"{players}p arena search, {len(open_rows)} positions x 4 candidates x {args.arena_worlds} worlds, personas {args.arena_personas}: "
+        f"CPU rollouts {out['cpu_positions_s']:.2f} positions/s, GPU rollouts {out['gpu_positions_s']:.2f} positions/s "
+        f"({out['gpu_positions_s'] / out['cpu_positions_s']:.1f}x, after a {out['gpu_warm_up_s']:.0f} s warm-up); "
+        f"CPU minus GPU mean {out['bias']:+.4f} (s.e. {out['bias_se']:.4f}), |z| > 2 on {out['z_over_2']:.1%} of candidates "
+        f"(about 4.6% by chance), same move on {out['same_move']:.1%} of positions"
+        f" (CPU against itself, resampled: {out.get('same_move_cpu', 1.0):.1%})"
+    )
+    return out
+
+
+def arena_worlds(search_args, model, venv, rows, seat_index, open_rows, chunk, personas, seed, sample_seed) -> tuple[np.ndarray, np.ndarray]:
+    """`trainer.search_worlds` over ``open_rows`` in chunks, as
+    `search_arena.choose` plays them, with worlds seeded by row from
+    ``seed`` so both devices fork the same worlds; sampled moves draw from
+    ``sample_seed``."""
+    valid = np.zeros((len(open_rows), 4), bool)
+    per_world = np.full((len(open_rows), search_args.worlds, 4), np.nan)
+    rng = np.random.default_rng(sample_seed)
+    for start in range(0, len(open_rows), chunk):
+        part = np.arange(start, min(len(open_rows), start + chunk))
+        picked = rows.select(torch.from_numpy(open_rows[part]))
+        world_base = seed * 1_000_000_007 + start * search_args.worlds
+        _, valid[part], per_world[part] = trainer.search_worlds(
+            model, venv, picked, seat_index[open_rows[part]], search_args, rng, personas=personas, world_base=world_base
+        )
+    return valid, per_world
+
+
+def arena_agreement(cpu: np.ndarray, gpu: np.ndarray, valid: np.ndarray) -> dict:
+    """Per (row, candidate) that exists: the difference of the CPU and GPU
+    mean rank scores over the same worlds, as a z-score against the two
+    means' standard errors; and per row, whether the search with gate z = 1
+    picks the same move from both."""
+    worlds = cpu.shape[1]
+    difference = (cpu.mean(1) - gpu.mean(1))[valid]
+    se = np.sqrt((cpu.var(1, ddof=1) + gpu.var(1, ddof=1)) / worlds)[valid]
+    z = difference / np.maximum(se, 1e-9)
+
+    def pick(per_world):
+        best = trainer.candidate_means(per_world, valid).argmax(1)
+        return np.where(trainer.paired_z(per_world, best) > 1.0, best, 0)
+
+    return {
+        "bias": float(difference.mean()),
+        "bias_se": float(np.sqrt((se**2).mean() / len(se))),
+        "z_over_2": float((np.abs(z) > 2).mean()),
+        "same_move": float((pick(cpu) == pick(gpu)).mean()),
+    }
 
 
 # -- engine only ---------------------------------------------------------------
