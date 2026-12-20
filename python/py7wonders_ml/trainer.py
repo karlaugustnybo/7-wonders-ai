@@ -51,7 +51,7 @@ import os  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
 from collections import defaultdict  # noqa: E402
-from collections.abc import Iterator  # noqa: E402
+from collections.abc import Generator, Iterator  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
@@ -1300,7 +1300,7 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
     assert on_device or not args.parallel_tables, "--parallel-tables needs every seat on the device path"
     games_per_venv = max(1, args.games // len(venvs))
 
-    def play(venv, venv_rng, venv_clock) -> TablesPlayed:
+    def play(venv, venv_rng, venv_clock) -> Generator[None, None, TablesPlayed]:
         return play_tables(args, model, venv, games_per_venv, slots, on_device, opponents.members, weights, venv_rng, venv_clock, regulariser)
 
     if args.parallel_tables:
@@ -1311,12 +1311,12 @@ def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opp
         with ThreadPoolExecutor(len(venvs)) as pool:
             # A generator is not shared between threads: each count draws from its own.
             rngs = [np.random.default_rng(seed) for seed in rng.integers(2**63, size=len(venvs))]
-            parts = list(pool.map(play, venvs, rngs, clocks))
+            parts = list(pool.map(lambda *a: drain(play(*a)), venvs, rngs, clocks))
         for venv_clock in clocks:
             for phase, seconds in venv_clock.seconds.items():
                 clock.seconds[phase] += seconds
     else:
-        parts = [play(venv, rng, clock) for venv in venvs]
+        parts = interleave([play(venv, rng, clock) for venv in venvs])
     with clock("book"):
         # Rows of tables still playing keep NaN targets and are left out.
         data, counts = finished_data([p for part in parts for p in part.played], [f for part in parts for f in part.forked], device_of(model))
@@ -1353,9 +1353,33 @@ class TablesPlayed:
     league_rank: list[np.ndarray]
 
 
-def play_tables(args, model, venv, games: int, slots: int, on_device: bool, members, weights, rng, clock: Stopwatch, regulariser) -> TablesPlayed:
+def interleave(players: list[Generator[None, None, TablesPlayed]]) -> list[TablesPlayed]:
+    """Run ``play_tables`` generators round-robin on this thread until each
+    returns, and return their results in order. While one waits for the
+    device after yielding, the next steps its tables on the host, so the
+    device's work hides behind the engine's without another core."""
+    results: list[TablesPlayed | None] = [None] * len(players)
+    live = list(range(len(players)))
+    while live:
+        for i in list(live):
+            try:
+                next(players[i])
+            except StopIteration as stop:
+                results[i] = stop.value
+                live.remove(i)
+    assert all(r is not None for r in results), "a player count returned nothing"
+    return results
+
+
+def drain(player: Generator[None, None, TablesPlayed]) -> TablesPlayed:
+    """Run one ``play_tables`` generator to its result."""
+    return interleave([player])[0]
+
+
+def play_tables(args, model, venv, games: int, slots: int, on_device: bool, members, weights, rng, clock: Stopwatch, regulariser) -> Generator[None, None, TablesPlayed]:
     """Step ``venv`` until ``games`` of its tables finish, recording the
-    learner's decisions, then settle their returns."""
+    learner's decisions, then settle their returns. A generator: it yields
+    while the device scores a step's rows, and returns what it played."""
     players = venv.players
     if args.sync_tables:
         with clock("table"):
@@ -1387,9 +1411,15 @@ def play_tables(args, model, venv, games: int, slots: int, on_device: bool, memb
         with clock("act"):
             owner = seat_opponent[seat_index]
             if on_device:
-                step_played = act_on_device(model, members, rows, seat_index, owner, choices)
+                pending = act_on_device_launch(model, members, rows, seat_index, owner)
             else:
                 step_played = act_on_host(args, model, members, rows, seat_index, owner, choices, table_style, rng, regulariser)
+        if on_device:
+            # The device scores these rows while the caller steps another
+            # player count's tables (``interleave``).
+            yield
+            with clock("act"):
+                step_played = pending.finish(choices)
         if step_played is not None:
             if args.shaping:
                 with clock("book"):
@@ -1463,18 +1493,48 @@ def samples_on_device(persona) -> bool:
 
 
 def act_on_device(model, members: list, rows: Rows, seat_index: np.ndarray, owner: np.ndarray, choices: np.ndarray) -> Played | None:
+    """``act_on_device_launch`` and its ``finish`` back to back."""
+    return act_on_device_launch(model, members, rows, seat_index, owner).finish(choices)
+
+
+@dataclass
+class PendingAct:
+    """``act_on_device_launch``'s moves on their way back from the device."""
+
+    back: torch.Tensor  # [rows] moves, then the learner's values, float32 on the host
+    ready: torch.cuda.Event | None  # recorded after the copy back; None when nothing is in flight
+    seat_index: np.ndarray
+    learner: Played | None  # its ``value`` is filled in by ``finish``
+
+    def finish(self, choices: np.ndarray) -> Played | None:
+        """Wait for the copy back, write the moves into ``choices`` and
+        return the learner's decisions (None when it had no rows)."""
+        if self.ready is not None:
+            self.ready.synchronize()
+        back = self.back.numpy()
+        n = len(self.seat_index)
+        assert len(back) == n + (0 if self.learner is None else len(self.learner.seat_index)), "copy back has the wrong length"
+        choices[self.seat_index] = back[:n].astype(np.int32)
+        if self.learner is not None:
+            self.learner.value = back[n:].astype(np.float32)
+        return self.learner
+
+
+def act_on_device_launch(model, members: list, rows: Rows, seat_index: np.ndarray, owner: np.ndarray) -> PendingAct:
     """Every acting row's move in one round trip to the device: the rows go
     there in one upload, each owner's network scores its own rows (``owner``
     -1 is the learner, which samples from its policy; k is league member k,
     which samples at its temperature, greedy at 0), and the moves come back
-    in one copy with the learner's values. Writes the moves into
-    ``choices``; the learner's rows stay on the device for the update.
+    in one copy with the learner's values. The copy back is only started:
+    the host is free until ``PendingAct.finish``, so another player count's
+    tables can step while the device works. The learner's rows stay on the
+    device for the update.
 
     The same moves as ``act_on_host`` in distribution: Gumbel-max draws
     from softmax(logits / temperature) like ``sample_moves`` and
     ``Categorical``, on the device instead of the host."""
     if len(rows) == 0:
-        return None
+        return PendingAct(torch.zeros(0), None, seat_index, None)
     device = device_of(model)
     counts = rows.counts.numpy()
     offsets = rows.offsets.numpy()
@@ -1507,11 +1567,15 @@ def act_on_device(model, members: list, rows: Rows, seat_index: np.ndarray, owne
             if k < 0:
                 logp = logits[local_offsets + choice] - segment_logsumexp(logits, row_d, len(index[g]))
                 learner = (g, obs_k, features_k, ids_k, counts_d, local_offsets, hands_k, choice, logp, value)
-        # One copy back, and the only wait on the device this step.
-        back = torch.cat([chosen.float()] + ([] if learner is None else [learner[-1].float()])).cpu().numpy()
-    choices[seat_index] = back[: len(rows)].astype(np.int32)
+        # One copy back, the only wait on the device this step. Without
+        # blocking, the copy lands in pinned memory, so the event says when.
+        back = torch.cat([chosen.float()] + ([] if learner is None else [learner[-1].float()])).to("cpu", non_blocking=True)
+    ready = None
+    if device.type == "cuda":
+        ready = torch.cuda.Event()
+        ready.record()
     if learner is None:
-        return None
+        return PendingAct(back, ready, seat_index, None)
     g, obs_k, features_k, ids_k, counts_d, local_offsets, hands_k, choice, logp, _ = learner
     n = len(index[g])
     inputs = Rows(
@@ -1531,7 +1595,8 @@ def act_on_device(model, members: list, rows: Rows, seat_index: np.ndarray, owne
         hands=hands_k,
     )
     zeros = np.zeros(n, np.float32)
-    return Played(inputs, counts[index[g]], seat_index[index[g]], back[len(rows) :].astype(np.float32), zeros, zeros.copy())
+    played = Played(inputs, counts[index[g]], seat_index[index[g]], np.empty(0, np.float32), zeros, zeros.copy())
+    return PendingAct(back, ready, seat_index, played)
 
 
 def act_on_host(args, model, members: list, rows: Rows, seat_index, owner, choices, table_style, rng, regulariser) -> Played | None:

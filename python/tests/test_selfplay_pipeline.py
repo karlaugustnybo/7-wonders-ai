@@ -218,3 +218,18 @@ def test_greedy_act_matches_policy_act():
         choices = np.full(32 * 5, -1, np.int32)
         choices[seat_index] = choice.numpy()
         trainer.step(venv, choices)
+
+
+def test_interleave_takes_turns_and_keeps_order():
+    trace = []
+
+    def player(name: str, waits: int):
+        for k in range(waits):
+            trace.append((name, k))
+            yield
+        return name
+
+    # The shorter player finishes first; results still come back in order.
+    assert trainer.interleave([player("long", 3), player("short", 1)]) == ["long", "short"]
+    assert trace == [("long", 0), ("short", 0), ("long", 1), ("long", 2)]
+    assert trainer.drain(player("alone", 0)) == "alone"
