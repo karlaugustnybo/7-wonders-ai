@@ -964,16 +964,16 @@ def greedy_act(model: ActionScoringNet, rows: Rows) -> tuple[torch.Tensor, torch
         return choice, value
     logits, value = flat
     device = logits.device
-    counts = rows.counts.to(device)
-    n = len(counts)
-    row = torch.repeat_interleave(torch.arange(n, device=device), counts)
-    best = torch.full((n,), -math.inf, device=device).scatter_reduce(0, row, logits, "amax")
-    position = torch.arange(len(logits), device=device)
-    at_best = logits == best[row]
-    first = torch.full((n,), len(logits), device=device).scatter_reduce(0, row[at_best], position[at_best], "amin")
-    choice = first - rows.offsets.to(device)
-    assert bool(((choice >= 0) & (choice < counts)).all()), "a row's argmax fell outside its actions"
-    return choice.cpu(), value.float().cpu()
+    n = len(rows)
+    if n == 0:
+        return torch.zeros(0, dtype=torch.int64), torch.zeros(0)
+    # output_size spares reading the total back; one copy returns both results.
+    row = torch.repeat_interleave(torch.arange(n, device=device), rows.counts.to(device), output_size=len(logits))
+    first = segment_argmax(logits, row, rows.offsets.to(device), n)
+    choice_value = torch.stack([first.double(), value.double()]).cpu()
+    choice = choice_value[0].long()
+    assert bool(((choice >= 0) & (choice < rows.counts)).all()), "a row's argmax fell outside its actions"
+    return choice, choice_value[1].float()
 
 
 def sampled_act(model, rows: Rows, temperature: float, rng) -> np.ndarray:

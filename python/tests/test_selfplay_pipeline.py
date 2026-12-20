@@ -203,3 +203,18 @@ def test_rows_select_with_positions_matches_without():
     for name in vars(a):
         torch.testing.assert_close(getattr(a, name), getattr(b, name), equal_nan=True)
     assert isinstance(a, Rows)
+
+
+def test_greedy_act_matches_policy_act():
+    """Rollouts' argmax: the same moves and values as the padded path, across several steps."""
+    model = action_net.load(CHAMPION).eval()
+    venv = py7wonders.VecEnv(num_envs=32, players=5, seed=3, canonical_payments=action_net.plays_canonical(model))
+    for _ in range(4):
+        rows, seat_index = trainer.observe_rows(venv, None, half=False, hand_slots=trainer.acting_hand_slots(model))
+        choice, value = trainer.greedy_act(model, rows)
+        expected, _, expected_value = trainer.policy_act(model, rows, sample=False)
+        assert torch.equal(choice, expected)
+        assert torch.allclose(value, expected_value, atol=1e-5)
+        choices = np.full(32 * 5, -1, np.int32)
+        choices[seat_index] = choice.numpy()
+        trainer.step(venv, choices)
