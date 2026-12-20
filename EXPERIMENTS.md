@@ -2662,3 +2662,23 @@ field, 4p, same deals as elo-bref-greedy-plan:
 - Across the two seeds the forks stage is worth 20 to 45 rating points
   (+2.9 ± 4.9 and +6.3 ± 4.4 strength). For a stage this short, keep the
   last checkpoint, or judge the candidates on the planning field.
+
+**The clean fields, distilled and anchored.** planner-b5-label ran the
+clean field's planner in every seat with GPU rollouts: 16 shards in
+240 minutes, about 6.6 times the CPU labels' rate. planner-b5-fit (30
+epochs on them, from pf5-b-brefb): held-out policy loss 0.781, agreement
+77.1% (planner-b-fit2: 0.769, 76.4%). B-ref without search against it,
+same deals as f15-bref-greedy (45.5, 19.1%, opponents 54.1 on the live
+field):
+
+| T | strength | win | points | opponents |
+|---|---|---|---|---|
+| 0.2 | 52.3 ± 3.9 | 24.7% | 56.0 | 55.0 |
+| 0.5 | 55.7 ± 4.0 | 29.1% | 55.9 | 54.2 |
+| 1 | 65.3 ± 3.6 | 37.2% | 56.7 | 51.9 |
+
+- T = 0.2 matches, as it did for planner-b-fit2: the opponents score
+  like the live field, and the network wins about 6 points more often.
+- The clean half-A field (`pikl@0.03:pf5-a-bref@1^0.05:bref1-forks-a`,
+  held out from Ref B) rates about 1575: brefb-forks/latest.pt scores
+  44.2 there (1580 from its 1539), brefb-ppo 43.2 (1567 from 1519).
