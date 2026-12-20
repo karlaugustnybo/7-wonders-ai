@@ -124,13 +124,21 @@ class GreedyPolicy:
         return _run(self.scorer_rest, z.reshape(b * s, -1).float()).reshape(b, s)
 
     def act_draft(self, h: torch.Tensor, state: State, legal: Legal, dynamic: torch.Tensor) -> torch.Tensor:
-        """The first best legal drafting slot per seat [T * N]; -1 for none.
+        """The first best legal drafting slot per seat [T * N]; -1 for none."""
+        logits = self.draft_logits(h, state, legal, dynamic)
+        return torch.where(legal.mask.reshape(len(logits), SLOTS).any(1), logits.argmax(1), -1)
+
+    def draft_logits(self, h: torch.Tensor, state: State, legal: Legal, dynamic: torch.Tensor, seats: torch.Tensor | None = None) -> torch.Tensor:
+        """Logits [T * N, SLOTS] of the legal drafting slots, -inf elsewhere
+        and at seats outside the mask `seats` [T * N] when given.
 
         Only legal slots are scored: about half of the 21, and the costly
         part of the network runs per slot. Costs one host sync (`nonzero`).
         """
         b = state.tables * state.players
         mask = legal.mask.reshape(b, SLOTS)
+        if seats is not None:
+            mask = mask & seats.unsqueeze(1)
         row, slot = mask.nonzero(as_tuple=True)
         verb = slot % 3
         card = state.hand.reshape(b, -1)[row, slot // 3]
@@ -145,12 +153,75 @@ class GreedyPolicy:
         logit = _run(self.scorer_rest, z.float()).squeeze(1)
         logits = torch.full((b, SLOTS), -torch.inf, dtype=torch.float32, device=h.device)
         logits[row, slot] = logit
-        return torch.where(mask.any(1), logits.argmax(1), -1)
+        return logits
 
     def act(self, h: torch.Tensor, features: torch.Tensor, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         """The first best legal slot per row [B]; -1 where no slot is legal."""
         logits = self.logits(h, features, ids).float().masked_fill(~mask, -torch.inf)
         return torch.where(mask.any(1), logits.argmax(1), -1)
+
+    def choose(self, engine: Engine, state: State, d, legal: Legal) -> torch.Tensor:
+        """`play_out`'s move per seat [T, N]: this network in every seat."""
+        return choose(engine, state, d, legal, self)
+
+
+class MixedPolicy:
+    """Personas sharing one batch, as `trainer.rollout_values` seats them:
+    seat (t, s) plays persona `who[t, s]`. A persona's logits are its
+    networks' logits summed at their weights (`personas.Persona`: its
+    network at 1, its anchor at the anchor weight); it plays their first
+    best move at temperature 0, else draws one from softmax(logits / T) by
+    Gumbel-max with `generator`. Each network scores only the seats of the
+    personas that use it, so a mix costs what its seats ask for.
+    """
+
+    def __init__(self, policies: list[GreedyPolicy], weights: torch.Tensor, temperature: torch.Tensor, who: torch.Tensor, generator: torch.Generator):
+        assert weights.shape == (len(temperature), len(policies)), "one weight per (persona, network)"
+        assert bool((weights >= 0).all()), "networks add to a persona's logits"
+        assert bool((weights > 0).any(1).all()), "every persona plays some network"
+        assert bool((temperature >= 0).all()), "a temperature is not negative"
+        assert bool(((0 <= who) & (who < len(temperature))).all()), "every seat plays a persona"
+        self.policies = policies
+        self.weights = weights
+        self.temperature = temperature
+        self.who = who
+        self.generator = generator
+
+    def choose(self, engine: Engine, state: State, d, legal: Legal) -> torch.Tensor:
+        """`play_out`'s move per seat [T, N]: a slot while drafting, the
+        builder's pile position in a discard build, -1 for a seat that sits out."""
+        t, n = state.tables, state.players
+        b = t * n
+        persona = self.who.reshape(b)
+        weight = self.weights[persona]  # [T * N, networks]
+        obs = engine.observe(state, d).reshape(b, -1)
+        dynamic = engine.action_dynamic(state, d, legal)
+        states = [policy.state(obs) for policy in self.policies]
+        logits = torch.zeros((b, SLOTS), dtype=torch.float32, device=obs.device)
+        for k, policy in enumerate(self.policies):
+            uses = weight[:, k] > 0
+            # A seat whose persona skips this network adds nothing (its weight is 0, its logits -inf).
+            logits += torch.where(uses.unsqueeze(1), weight[:, k, None] * policy.draft_logits(states[k], state, legal, dynamic, uses), 0.0)
+        choice = self.pick(logits, legal.mask.reshape(b, SLOTS), persona).reshape(t, n)
+        building = (state.phase == PHASE_DISCARD_BUILD) & ~state.retired
+        if bool(building.any()):
+            tables = building.nonzero().squeeze(1)
+            builder, pile_mask = engine.discard_builds(state, d, tables)
+            pile_features, pile_ids = engine.discard_build_features(state, d, tables, builder)
+            rows = tables * n + builder
+            pile_logits = torch.zeros(pile_mask.shape, dtype=torch.float32, device=obs.device)
+            for k, policy in enumerate(self.policies):
+                w = weight[rows, k, None]
+                pile_logits += torch.where(w > 0, w * policy.logits(states[k][rows], pile_features, pile_ids * pile_mask).float(), 0.0)
+            choice[tables, builder] = self.pick(pile_logits, pile_mask, persona[rows])
+        return choice
+
+    def pick(self, logits: torch.Tensor, mask: torch.Tensor, persona: torch.Tensor) -> torch.Tensor:
+        """A legal slot per row of `logits` [B, S] for row `i`'s persona; -1 where none is legal."""
+        temperature = self.temperature[persona].unsqueeze(1)
+        gumbel = -torch.empty_like(logits).exponential_(generator=self.generator).log()
+        scores = torch.where(temperature > 0, logits / temperature + gumbel, logits).masked_fill(~mask, -torch.inf)
+        return torch.where(mask.any(1), scores.argmax(1), -1)
 
 
 def _layers(sequence: nn.Sequential, dtype) -> list[tuple[torch.Tensor, torch.Tensor] | None]:
@@ -178,7 +249,7 @@ class Rollout:
     steps: int
 
 
-def play_out(engine: Engine, state: State, policy: GreedyPolicy, forced: torch.Tensor | None = None) -> Rollout:
+def play_out(engine: Engine, state: State, policy: GreedyPolicy | MixedPolicy, forced: torch.Tensor | None = None) -> Rollout:
     """Play every table of `state` to the end with `policy` in every seat.
 
     `forced` [T, N] (slot or pile position, -1 = the network decides) fixes
@@ -195,7 +266,7 @@ def play_out(engine: Engine, state: State, policy: GreedyPolicy, forced: torch.T
             return Rollout(rank_score, int(decisions), step)
         d = engine.derive(state)
         legal = engine.legal(state, d)
-        choice = choose(engine, state, d, legal, policy)
+        choice = policy.choose(engine, state, d, legal)
         if step == 0 and forced is not None:
             choice = torch.where(forced >= 0, forced, choice)
         decisions += (choice >= 0).sum()
@@ -224,43 +295,112 @@ def choose(engine: Engine, state: State, d, legal, policy: GreedyPolicy) -> torc
 
 # -- search backend ------------------------------------------------------------
 
-# One engine and policy per (network, player count), built on first use.
-_BACKENDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# Card content per device, engines per (device, player count) and policies
+# per network, built on first use.
+_CONTENTS: dict[str, Content] = {}
+_ENGINES: dict[tuple[str, int], Engine] = {}
+_POLICIES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
-def rollout_values(model: ActionScoringNet, branches: list[py7wonders.VecEnv], seats: np.ndarray, forced: np.ndarray, counts: np.ndarray) -> np.ndarray:
-    """`trainer.rollout_values` for greedy network rollouts played to the
-    end, on the network's device. The branches' tables play as one batch,
-    in order: table `i`'s root seat `seats[i]` plays its move `forced[i]` of
-    `counts[i]` (in `VecEnv`'s action order), then the network plays every
-    seat. Returns the roots' rank scores [tables]."""
+def rollout_values(
+    model: ActionScoringNet,
+    branches: list[py7wonders.VecEnv],
+    seats: np.ndarray,
+    forced: np.ndarray,
+    counts: np.ndarray,
+    personas: list | None = None,
+    continuation: np.ndarray | None = None,
+    temperature: float = 0.0,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
+    """`trainer.rollout_values` for network rollouts played to the end, on
+    the network's device. The branches' tables play as one batch, in order:
+    table `i`'s root seat `seats[i]` plays its move `forced[i]` of
+    `counts[i]` (in `VecEnv`'s action order), then `model` plays it
+    greedily. The other seats play `model` greedily, or sample it at
+    `temperature`, or play `personas` (`personas.Persona`s), seat `s` of
+    table `i` persona `continuation[i, s]`. Sampling draws its seed from
+    `rng`. Returns the roots' rank scores [tables]."""
     players = branches[0].players
     assert all(branch.players == players for branch in branches), "one batch has one player count"
     # concatenate copies, so torch gets a writable array.
     words = np.concatenate([np.frombuffer(branch.export_states(), np.int32).reshape(branch.num_envs, -1) for branch in branches])
     assert len(words) == len(seats), "one root seat per table"
-    engine, policy = _backend(model, players)
+    device = next(model.parameters()).device
+    engine = _engine(device, players)
     with torch.no_grad():
         state = engine.from_words(torch.from_numpy(words))
-        roots = torch.as_tensor(seats, dtype=torch.int64, device=engine.device)
-        choice = forced_choices(engine, state, roots, torch.as_tensor(forced, device=engine.device), torch.as_tensor(counts, device=engine.device))
+        roots = torch.as_tensor(seats, dtype=torch.int64, device=device)
+        choice = forced_choices(engine, state, roots, torch.as_tensor(forced, device=device), torch.as_tensor(counts, device=device))
+        if personas is None and temperature == 0:
+            policy = _policy(model)
+        else:
+            assert rng is not None, "sampled seats draw their seed from a generator"
+            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)))
         result = play_out(engine, state, policy, choice)
-        value = result.rank_score[torch.arange(state.tables, device=engine.device), roots]
+        value = result.rank_score[torch.arange(state.tables, device=device), roots]
     return value.cpu().numpy()
 
 
-def _backend(model: ActionScoringNet, players: int) -> tuple[Engine, GreedyPolicy]:
-    per_model = _BACKENDS.setdefault(model, {})
-    if players not in per_model:
-        device = next(model.parameters()).device
-        content = Content(device)
+def mixed_policy(
+    model: ActionScoringNet, personas: list | None, continuation: np.ndarray | None, temperature: float, roots: torch.Tensor, players: int, seed: int
+) -> MixedPolicy:
+    """`rollout_values`' seats as a `MixedPolicy`: persona 0, `model`
+    greedy, at the roots; persona 1 + `continuation[i, s]` elsewhere, or
+    `model` at `temperature` without personas."""
+    tables = len(roots)
+    device = roots.device
+    if personas is None:
+        assert continuation is None, "a continuation picks among personas"
+        mixes = [([(model, 1.0)], temperature)]
+        who = torch.ones((tables, players), dtype=torch.int64, device=device)
+    else:
+        assert temperature == 0, "personas carry their own temperatures"
+        assert continuation is not None and continuation.shape == (tables, players), "one persona per seat of each table"
+        mixes = []
+        for persona in personas:
+            # The GPU policy reads plain observations and adds no move biases.
+            assert not persona.bias.any(), "GPU rollout personas have no move biases"
+            assert persona.style is None and persona.rating is None and persona.latent is None, "GPU rollout personas read no extra inputs"
+            anchor = [] if persona.anchor is None else [(persona.anchor, persona.anchor_weight)]
+            mixes.append(([(persona.model, 1.0), *anchor], persona.temperature))
+        who = 1 + torch.as_tensor(continuation, dtype=torch.int64, device=device)
+    who[torch.arange(tables, device=device), roots] = 0
+    mixes.insert(0, ([(model, 1.0)], 0.0))
+    # Each network once, by identity: personas sharing a network share its forward pass.
+    networks = list({id(network): network for parts, _ in mixes for network, _ in parts}.values())
+    index = {id(network): k for k, network in enumerate(networks)}
+    weights = torch.zeros((len(mixes), len(networks)), dtype=torch.float32)
+    for p, (parts, _) in enumerate(mixes):
+        for network, weight in parts:
+            weights[p, index[id(network)]] += weight
+    temperatures = torch.tensor([t for _, t in mixes], dtype=torch.float32)
+    generator = torch.Generator(device=device)
+    generator.manual_seed(seed)
+    return MixedPolicy([_policy(network) for network in networks], weights.to(device), temperatures.to(device), who, generator)
+
+
+def _engine(device: torch.device, players: int) -> Engine:
+    key = (str(device), players)
+    if key not in _ENGINES:
         # Sides only pick the deal; branch copies arrive dealt and never re-deal.
-        # A search's chunks are small for a GPU (VecEnv.branch makes at most
-        # 8192 copies), so there fused kernels matter most; compiling on the
-        # CPU only costs time.
-        engine = Engine(content, players, "day", "compiled" if device.type == "cuda" else "eager")
-        per_model[players] = (engine, GreedyPolicy(model, content))
-    return per_model[players]
+        # A search's chunks are small for a GPU (32768 tables at most), so
+        # there fused kernels matter most; compiling on the CPU only costs time.
+        _ENGINES[key] = Engine(_content(device), players, "day", "compiled" if device.type == "cuda" else "eager")
+    return _ENGINES[key]
+
+
+def _content(device: torch.device) -> Content:
+    if str(device) not in _CONTENTS:
+        _CONTENTS[str(device)] = Content(device)
+    return _CONTENTS[str(device)]
+
+
+def _policy(model: ActionScoringNet) -> GreedyPolicy:
+    if model not in _POLICIES:
+        device = next(model.parameters()).device
+        _POLICIES[model] = GreedyPolicy(model, _content(device))
+    return _POLICIES[model]
 
 
 def forced_choices(engine: Engine, state: State, roots: torch.Tensor, forced: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:

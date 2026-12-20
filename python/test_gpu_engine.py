@@ -128,3 +128,143 @@ def test_gpu_search_labels_match_cpu(monkeypatch):
     assert len(open_rows) == 16
     for key in ("candidates", "mean", "z", "worlds_played"):
         np.testing.assert_array_equal(labels["cpu"][key], labels["gpu"][key])
+
+
+def _sharp_net(seed: int):
+    """A random ActionScoringNet whose logits spread over several units, so
+    temperatures and anchor weights change which moves it plays."""
+    import torch
+
+    from py7wonders_ml.action_net import ActionScoringNet
+
+    torch.manual_seed(seed)
+    model = ActionScoringNet(309, 46, 150, canonical_payments=True).eval()
+    with torch.no_grad():
+        model.scorer[-1].weight.mul_(300.0)
+    return model
+
+
+def test_gpu_greedy_personas_match_cpu():
+    """Greedy personas on two networks, one per seat: the GPU plays exactly
+    as VecEnv, as with one network."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    import py7wonders
+    from py7wonders_ml import trainer
+    from py7wonders_ml.personas import Persona
+
+    players = 5
+    model, other = _sharp_net(1), _sharp_net(2)
+    cast = [Persona(model), Persona(other)]
+    rng = np.random.default_rng(5)
+    venv = py7wonders.VecEnv(num_envs=8, players=players, seed=5, wonder_sides="random", canonical_payments=True)
+    args = SimpleNamespace(rollout="network", rollout_depth=0, value_model=None, rollout_sample=False, rollout_opponent_temperature=0.0)
+    for _ in range(6):
+        counts = np.frombuffer(venv.observe(None)[0], np.int32)
+        roots = rng.choice(np.flatnonzero(counts > 0), size=48)
+        forced = rng.integers(counts[roots])
+        seeds = rng.integers(2**40, size=48).tolist()
+        tables, seats = (roots // players).tolist(), roots % players
+        continuation = rng.integers(len(cast), size=(48, players))
+        values = {}
+        for device in ("cpu", "gpu"):
+            branch = venv.branch(tables, seats.tolist(), seeds)
+            values[device] = trainer.rollout_values(
+                model,
+                branch,
+                seats,
+                forced,
+                counts[roots],
+                SimpleNamespace(**vars(args), rollout_device=device),
+                rng=np.random.default_rng(0),
+                personas=cast,
+                continuation=continuation,
+            )
+        np.testing.assert_array_equal(values["cpu"], values["gpu"])
+        venv.step(np.where(counts > 0, rng.integers(np.maximum(counts, 1)), -1).astype(np.int32).tobytes())
+
+
+def test_gpu_personas_sample_as_cpu():
+    """At one position copied 4096 times, each sampled persona (one anchored)
+    plays each move about as often as softmax(its CPU logits / T)."""
+    import numpy as np
+    import torch
+
+    import py7wonders
+    from py7wonders_ml import gpu_rollout, trainer
+    from py7wonders_ml.gpu_engine import Content, Engine
+    from py7wonders_ml.personas import Persona
+
+    players, copies = 4, 4096
+    model, other = _sharp_net(3), _sharp_net(4)
+    cast = [Persona(model, 0.7, anchor=other, anchor_weight=0.5), Persona(other, 1.5)]
+    venv = py7wonders.VecEnv(num_envs=1, players=players, seed=7, wonder_sides="random", canonical_payments=True)
+    branch = venv.branch([0] * copies, [0] * copies, [0] * copies, oracle=True, future=True)
+    engine = Engine(Content("cpu"), players, "day", "eager")
+    words = np.frombuffer(branch.export_states(), np.int32).reshape(copies, -1).copy()
+    seat_persona = np.array([0, 0, 1, 0])  # seat 0 is the root
+    with torch.no_grad():
+        state = engine.from_words(torch.from_numpy(words))
+        roots = torch.zeros(copies, dtype=torch.int64)
+        policy = gpu_rollout.mixed_policy(model, cast, np.tile(seat_persona, (copies, 1)), 0.0, roots, players, seed=11)
+        d = engine.derive(state)
+        legal = engine.legal(state, d)
+        choice = policy.choose(engine, state, d, legal)
+    rows, seat_index = trainer.observe_rows(venv, None, half=False)
+    assert list(seat_index) == list(range(players))
+    for seat in range(1, players):
+        persona = cast[seat_persona[seat]]
+        logits = np.asarray(persona.logits(rows.select(torch.tensor([seat]))), np.float64) / persona.temperature
+        expected = np.exp(logits - logits.max())
+        expected /= expected.sum()
+        # VecEnv's k-th action is the k-th legal slot.
+        mask = legal.mask[:, seat]
+        action = (mask.long().cumsum(1) - 1)[torch.arange(copies), choice[:, seat]].numpy()
+        seen = np.bincount(action, minlength=len(expected)) / copies
+        assert len(seen) == len(expected)
+        assert expected.max() < 0.95, "the test needs a spread distribution"
+        np.testing.assert_array_less(np.abs(seen - expected), 5 * np.sqrt(expected * (1 - expected) / copies) + 2e-3)
+
+
+def test_gpu_persona_rollouts_value_as_cpu():
+    """Sampled, anchored personas in full rollouts: per root, the GPU's mean
+    rank score over 768 shared worlds matches VecEnv's within noise."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    import py7wonders
+    from py7wonders_ml import trainer
+    from py7wonders_ml.personas import Persona
+
+    players, worlds = 4, 768
+    model, other = _sharp_net(5), _sharp_net(6)
+    cast = [Persona(other, 1.0, anchor=model, anchor_weight=0.5), Persona(model, 0.5)]
+    venv = py7wonders.VecEnv(num_envs=2, players=players, seed=9, wonder_sides="random", canonical_payments=True)
+    roots = np.repeat([1, 6], worlds)  # seat 1 of table 0, seat 2 of table 1
+    tables, seats = roots // players, roots % players
+    counts = np.frombuffer(venv.observe(None)[0], np.int32)
+    forced = np.zeros(len(roots), np.int64)
+    seeds = np.tile(np.arange(worlds), 2).tolist()
+    continuation = np.random.default_rng(1).integers(len(cast), size=(len(roots), players))
+    args = SimpleNamespace(rollout="network", rollout_depth=0, value_model=None, rollout_sample=False, rollout_opponent_temperature=0.0)
+    values = {}
+    for device in ("cpu", "gpu"):
+        branch = venv.branch(tables.tolist(), seats.tolist(), seeds)
+        values[device] = trainer.rollout_values(
+            model,
+            branch,
+            seats,
+            forced,
+            counts[roots],
+            SimpleNamespace(**vars(args), rollout_device=device),
+            rng=np.random.default_rng(2),
+            personas=cast,
+            continuation=continuation,
+        ).reshape(2, worlds)
+    assert (values["cpu"] != values["gpu"]).any(), "sampled seats draw differently on each path"
+    difference = values["gpu"] - values["cpu"]  # paired by world: the same deal
+    standard_error = difference.std(1, ddof=1) / np.sqrt(worlds)
+    np.testing.assert_array_less(np.abs(difference.mean(1)), 4 * standard_error)

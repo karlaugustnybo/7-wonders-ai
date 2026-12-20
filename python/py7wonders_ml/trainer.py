@@ -2362,13 +2362,13 @@ def rollout_values(
         # Callers that build their own namespaces (bench, value net) have no flag: CPU.
         assert args.rollout == "network", "GPU rollouts are network rollouts"
         assert args.rollout_depth == 0 and not args.value_model, "GPU rollouts play to the end"
-        assert not args.rollout_sample, "GPU rollouts are greedy"
-        assert args.rollout_opponent_temperature == 0, "GPU rollouts are greedy"
-        assert personas is None, "GPU rollouts have no personas"
+        assert not args.rollout_sample, "GPU rollouts keep the roots greedy"
         assert successor is None and target is None, "GPU rollouts value the root"
         from . import gpu_rollout
 
-        return gpu_rollout.rollout_values(model, branch if isinstance(branch, list) else [branch], seats, forced, counts)
+        branches = branch if isinstance(branch, list) else [branch]
+        temperature = args.rollout_opponent_temperature
+        return gpu_rollout.rollout_values(model, branches, seats, forced, counts, personas, continuation, temperature, rng)
     assert not isinstance(branch, list), "only GPU rollouts play several branches as one"
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
     assert successor is None or args.rollout == "network", "successors are observed by network rollouts"
