@@ -2935,6 +2935,6 @@ and reads the top 25 (15 to 152 tables each):
 So the best real player is about 1760 to 1840, not 1880. The app reads
 about 1700 (own games 1696, val tables 1699, arena 1675-1812 by count).
 That is the pool of the top 25, and about 60 to 140 points under the best
-one. Clearing the best player's whole interval still needs a lower bound
-near 1840 to 1910. The ceiling diagnostics (dx-*) test whether any
+one. The goal then needs the app's own lower bound above the best
+player: above 1760 against the shrunk estimate, 1840 against the raw one. The ceiling diagnostics (dx-*) test whether any
 searcher can get there in this game.
