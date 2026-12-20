@@ -2912,3 +2912,29 @@ first 281 games (B-ref, the app's current rollouts):
 
 The corrected reading lands on the user's own games (1696) and near the
 arena's 1720. The full c4 rerun follows.
+
+## 2026-12-20: How strong are the top players really? (local)
+
+The goal's bar was the best peak rating seen, about 1880. A peak follows a
+lucky run, so `top_players` measures the top players' performance rating
+(own_rating's pairwise Elo against the ratings they met) over the
+2026-12-18 snapshot's ranked base-game tables: 11,799 tables, train and
+val only (2,493 sealed test tables and 47 of the user's own skipped). It
+ranks the 755 people with at least 15 tables by their median rating there
+and reads the top 25 (15 to 152 tables each):
+
+- Their performance averages 13 points under their median rating, so the
+  ratings at the top are about right on average.
+- Pooled, the 25 perform at 1721. The true spread between them is only
+  about 22 points (Q = 29 on 24 df): most of the spread in their measured
+  performances is noise.
+- The top-rated player by median rating performs 1759 [1656, 1885] over
+  40 tables. The strongest by performance gets 1842 [1783, 1913] over 89
+  tables, 1759 ± 36 shrunk towards the pool.
+
+So the best real player is about 1760 to 1840, not 1880. The app reads
+about 1700 (own games 1696, val tables 1699, arena 1675-1812 by count).
+That is the pool of the top 25, and about 60 to 140 points under the best
+one. Clearing the best player's whole interval still needs a lower bound
+near 1840 to 1910. The ceiling diagnostics (dx-*) test whether any
+searcher can get there in this game.
