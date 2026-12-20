@@ -17,7 +17,21 @@ import torch
 from torch import nn
 
 from .action_net import ActionScoringNet
-from .gpu_engine import PHASE_DISCARD_BUILD, PHASE_OVER, Engine, State
+from .gpu_engine import (
+    COL_COINS,
+    COL_PAYMENT,
+    COL_VP_CONDITIONAL,
+    PHASE_DISCARD_BUILD,
+    PHASE_OVER,
+    SLOTS,
+    STAGES_MAX,
+    VERB_DISCARD,
+    VERB_WONDER,
+    Content,
+    Engine,
+    Legal,
+    State,
+)
 
 STEPS_MAX = 64  # a base game takes 18-24 steps from the start; the bound only guards a stall
 
@@ -31,7 +45,7 @@ class GreedyPolicy:
     the state block is computed once per seat, not once per slot.
     """
 
-    def __init__(self, model: ActionScoringNet, dtype: torch.dtype = torch.float32):
+    def __init__(self, model: ActionScoringNet, content: Content, dtype: torch.dtype = torch.float32):
         assert type(model) is ActionScoringNet, "GreedyPolicy reads ActionScoringNet weights"
         config = model.config
         for key in ("style", "rating", "latent"):
@@ -52,6 +66,33 @@ class GreedyPolicy:
             self.scorer_bias = scorer_first.bias.to(dtype)
             self.w_h, self.w_a, self.w_ha = (w.T.contiguous().to(dtype) for w in (w_h, w_a, w_ha))
             self.scorer_rest = _layers(model.scorer[1:], dtype)
+            self._fold(content)
+
+    def _fold(self, content: Content) -> None:
+        """Fold the action encoder's first layer over the static features.
+
+        A drafting action's features are its card and verb's static row, the
+        stage's row for a Wonder stage, and 8 columns that depend on the
+        table (`Engine.action_dynamic`). The first layer is linear, so it is
+        a table lookup per (card, verb) and per (Wonder, stage) plus an
+        [8, H] product, and no [.., 46] feature tensor is built.
+        """
+        dynamic = [COL_VP_CONDITIONAL, COL_COINS, *range(COL_PAYMENT, COL_PAYMENT + 6)]
+        assert COL_PAYMENT + 6 == self.width, "payment columns close the action features"
+        weight = self.weight_features.float()  # [46, H]
+        static = content.act_static.clone()  # [cards, 3, 46]
+        stages = content.stage_feat.clone()  # [wonders, stages, 46]
+        # These columns are overwritten per table, never added to.
+        static[:, 1:, dynamic] = 0.0
+        stages[..., dynamic] = 0.0
+        assert bool((static[:, VERB_DISCARD, dynamic] == 0).all()), "discards have no dynamic columns"
+        weight = weight.to(static.device)
+        card_table = self.card_table.float().to(static.device)
+        # Ids are card + 1; the vocabulary also covers expansion cards.
+        assert card_table.shape[0] > content.num_cards, "the vocabulary covers the base cards"
+        self.slot_table = (card_table[1 : 1 + content.num_cards].unsqueeze(1) + static @ weight).to(self.dtype)
+        self.stage_table = (stages @ weight).to(self.dtype)
+        self.weight_dynamic = weight[dynamic].contiguous().to(self.dtype)
 
     def state(self, obs: torch.Tensor) -> torch.Tensor:
         """The state encoding [B, H] of observations [B, D]."""
@@ -69,6 +110,31 @@ class GreedyPolicy:
         z = torch.addmm(self.scorer_bias, h, self.w_h).unsqueeze(1) + a @ self.w_a
         z = z + (h.unsqueeze(1) * a) @ self.w_ha
         return _run(self.scorer_rest, z.reshape(b * s, -1)).reshape(b, s)
+
+    def act_draft(self, h: torch.Tensor, state: State, legal: Legal, dynamic: torch.Tensor) -> torch.Tensor:
+        """The first best legal drafting slot per seat [T * N]; -1 for none.
+
+        Only legal slots are scored: about half of the 21, and the costly
+        part of the network runs per slot. Costs one host sync (`nonzero`).
+        """
+        b = state.tables * state.players
+        mask = legal.mask.reshape(b, SLOTS)
+        row, slot = mask.nonzero(as_tuple=True)
+        verb = slot % 3
+        card = state.hand.reshape(b, -1)[row, slot // 3]
+        stage = state.stages.clamp(max=STAGES_MAX).reshape(b)[row]
+        wonder = state.wonder.reshape(b)[row]
+        a = torch.addmm(self.slot_table[card, verb], dynamic.reshape(b, SLOTS, -1)[row, slot].to(self.dtype), self.weight_dynamic)
+        a = torch.where((verb == VERB_WONDER).unsqueeze(1), a + self.stage_table[wonder, stage], a)
+        a = _run(self.action_rest, a).relu_()
+        state_part = torch.addmm(self.scorer_bias, h, self.w_h)
+        hr = h[row]
+        z = torch.addmm(state_part[row], a, self.w_a)
+        z = torch.addmm(z, hr * a, self.w_ha)
+        logit = _run(self.scorer_rest, z).squeeze(1).float()
+        logits = torch.full((b, SLOTS), -torch.inf, dtype=torch.float32, device=h.device)
+        logits[row, slot] = logit
+        return torch.where(mask.any(1), logits.argmax(1), -1)
 
     def act(self, h: torch.Tensor, features: torch.Tensor, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         """The first best legal slot per row [B]; -1 where no slot is legal."""
@@ -133,14 +199,8 @@ def choose(engine: Engine, state: State, d, legal, policy: GreedyPolicy) -> torc
     pile position in a discard build, -1 for a seat that sits out."""
     t, n = state.tables, state.players
     obs = engine.observe(state, d)
-    features, ids = engine.features(state, d, legal)
     h = policy.state(obs.reshape(t * n, -1))
-    choice = policy.act(
-        h,
-        features.reshape(t * n, *features.shape[2:]),
-        ids.reshape(t * n, -1),
-        legal.mask.reshape(t * n, -1),
-    ).reshape(t, n)
+    choice = policy.act_draft(h, state, legal, engine.action_dynamic(state, d, legal)).reshape(t, n)
     building = (state.phase == PHASE_DISCARD_BUILD) & ~state.retired
     if bool(building.any()):
         tables = building.nonzero().squeeze(1)

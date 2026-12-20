@@ -131,7 +131,7 @@ def lockstep(
     state = engine.setup(list(range(seed, seed + num_envs)))
     next_seed = seed + num_envs
     choice_rng = np.random.default_rng(seed)
-    policy = None if model is None else GreedyPolicy(model.to(device))
+    policy = None if model is None else GreedyPolicy(model.to(device), engine.c)
     finished = steps = decisions = actions_seen = discard_builds = disagreements = 0
     words = state_words_rust(venv, num_envs)
     _compare("initial state words", words, engine.to_words(state).cpu().numpy())

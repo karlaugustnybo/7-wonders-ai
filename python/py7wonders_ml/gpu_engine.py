@@ -1128,6 +1128,24 @@ class Engine:
         feat = c.act_static[card].clone()  # [T, N, 7, 3, 46]
         stage = state.stages.clamp(max=STAGES_MAX)
         feat[:, :, :, VERB_WONDER] += c.stage_feat[state.wonder, stage].unsqueeze(2)
+        feat = feat.reshape(t, n, SLOTS, ACTION_FEATURES)
+        dynamic = self.action_dynamic(state, d, legal)
+        # Building and staging overwrite their static value and coin columns;
+        # a discard's dynamic columns are zero, as its static ones are.
+        feat[:, :, :, COL_VP_CONDITIONAL] = dynamic[..., 0]
+        feat[:, :, :, COL_COINS] = dynamic[..., 1]
+        feat[:, :, :, COL_PAYMENT:] = dynamic[..., 2:]
+        feat = feat * legal.mask.unsqueeze(3)
+        ids = (state.hand + 1).repeat_interleave(3, dim=2) * legal.mask
+        return feat, ids
+
+    def action_dynamic(self, state: State, d: Derived, legal: Legal) -> torch.Tensor:
+        """The action features that depend on the table, [T, N, 21, 8]: value
+        (column 16), coins (36) and payment (40-45), zero for discards."""
+        c = self.c
+        t, n = state.tables, state.players
+        card = state.hand.clamp(min=0)  # [T, N, 7]
+        stage = state.stages.clamp(max=STAGES_MAX)
         around = d.around.unsqueeze(2)  # [T, N, 1, 30]
         complete = d.complete.unsqueeze(2)
         build_points = (c.card_points_per[card] * around).sum(
@@ -1141,22 +1159,16 @@ class Engine:
             c.stage_coins_per[state.wonder, stage] * d.around
         ).sum(2)
         f = torch.float32
-        feat[:, :, :, VERB_BUILD, COL_VP_CONDITIONAL] = build_points.to(f) / 5.0
-        feat[:, :, :, VERB_BUILD, COL_COINS] = build_coins.to(f) / 5.0
-        feat[:, :, :, VERB_WONDER, COL_VP_CONDITIONAL] = (
-            stage_points.to(f) / 5.0
-        ).unsqueeze(2)
-        feat[:, :, :, VERB_WONDER, COL_COINS] = (stage_coins.to(f) / 5.0).unsqueeze(2)
+        out = torch.zeros((t, n, HAND_MAX, 3, 8), dtype=f, device=self.device)
+        out[:, :, :, VERB_BUILD, 0] = build_points.to(f) / 5.0
+        out[:, :, :, VERB_BUILD, 1] = build_coins.to(f) / 5.0
+        out[:, :, :, VERB_WONDER, 0] = (stage_points.to(f) / 5.0).unsqueeze(2)
+        out[:, :, :, VERB_WONDER, 1] = (stage_coins.to(f) / 5.0).unsqueeze(2)
         pay = legal.payment.reshape(t, n, HAND_MAX, 3, 4)[:, :, :, 1:]
-        # Payment columns: to the left, to the right, total coins.
-        feat[:, :, :, 1:, COL_PAYMENT : COL_PAYMENT + 3] = (
-            pay[..., [1, 2, 0]].to(f) / 5.0
-        )
-        kind = torch.nn.functional.one_hot(pay[..., 3], 3).to(f)
-        feat[:, :, :, 1:, COL_PAYMENT + 3 :] = kind
-        feat = feat.reshape(t, n, SLOTS, ACTION_FEATURES) * legal.mask.unsqueeze(3)
-        ids = (state.hand + 1).repeat_interleave(3, dim=2) * legal.mask
-        return feat, ids
+        # Payment columns: to the left, to the right, total coins, then the kind.
+        out[:, :, :, 1:, 2:5] = pay[..., [1, 2, 0]].to(f) / 5.0
+        out[:, :, :, 1:, 5:] = torch.nn.functional.one_hot(pay[..., 3], 3).to(f)
+        return out.reshape(t, n, SLOTS, 8)
 
     def discard_build_features(self, state, d, tables, builder):
         """Features [M, PILE_MAX, 46] and ids for each pile card built by `builder`."""

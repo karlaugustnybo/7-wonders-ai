@@ -54,8 +54,8 @@ def main(argv: list[str] | None = None) -> None:
     assert 1 <= args.copies <= BRANCH_COPIES_MAX
     torch.backends.cuda.matmul.allow_tf32 = False  # exact float32 matmuls, as on the CPU
     model = action_net.load(args.model).to(args.device).eval()
-    policy = GreedyPolicy(model, getattr(torch, args.dtype))
     content = Content(args.device)
+    policy = GreedyPolicy(model, content, getattr(torch, args.dtype))
     log(f"device {describe(args.device)}, model {args.model}, dtype {args.dtype}, cpu threads {args.cpu_threads}")
     # Any difference raises: no throughput is reported for an engine that is wrong.
     if args.diff_games:
