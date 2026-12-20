@@ -28,6 +28,12 @@ impl RngState {
         RngState { s: state }
     }
 
+    /// The generator's four state words, for engines that must continue
+    /// the same stream (the GPU engine's exports).
+    pub fn words(&self) -> [u64; 4] {
+        self.s
+    }
+
     /// Generate the next 64-bit value.
     pub fn next_u64(&mut self) -> u64 {
         let result = self.s[1]

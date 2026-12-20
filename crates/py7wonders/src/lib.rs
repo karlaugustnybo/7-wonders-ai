@@ -47,6 +47,7 @@ use engine::wonders::WonderRegistry;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
+mod gpu_export;
 mod tracker;
 mod vec_env;
 
@@ -1418,6 +1419,7 @@ fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBatch>()?;
     m.add_class::<vec_env::PyVecEnv>()?;
     m.add_class::<PyGameState>()?;
+    m.add_function(wrap_pyfunction!(gpu_export::base_content, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::track, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::table_view, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::catalog, m)?)?;

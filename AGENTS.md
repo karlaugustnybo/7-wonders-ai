@@ -178,7 +178,11 @@ hidden hand while training), `--belief-coef` (predict hidden hands),
 queue; `python -m py7wonders_ml.soup OUT A B ...` averages checkpoints.
 `trainer label` writes self-play positions labelled by a wide rollout search
 to shards, and `trainer fit --data SHARDS...` trains on them for several
-epochs (offline ExIt, `offline_exit.py`). `trainer value --policy MODEL`
+epochs (offline ExIt, `offline_exit.py`). `label --rollout-device gpu`
+plays its greedy network rollouts on `gpu_engine.py`, a torch port of
+the base game that matches Rust exactly (`test_gpu_engine.py`;
+`trainer gpu-bench` diffs and times it on molab), about 6x the CPU
+labelling rate. `trainer value --policy MODEL`
 trains a separate value net (`value_net.py`) on fresh greedy self-play
 outcomes; search scores cut rollouts with it via `--value-model PATH`
 (with `--rollout-depth`), and `selfplay --critic PATH` uses it, frozen, as

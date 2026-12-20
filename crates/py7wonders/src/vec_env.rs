@@ -213,6 +213,23 @@ impl PyVecEnv {
         self.seeds.clone()
     }
 
+    /// Every table's state as int32 bytes `[num_envs, state_words]` for the
+    /// GPU engine (`crate::gpu_export` has the layout), which continues the
+    /// games, RNG stream included, exactly as this env would.
+    fn export_states<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let words = crate::gpu_export::state_words(self.players());
+        let mut out = vec![0i32; self.envs.len() * words];
+        for ((env, &retired), chunk) in self
+            .envs
+            .iter()
+            .zip(&self.retired)
+            .zip(out.chunks_mut(words))
+        {
+            crate::gpu_export::encode_state(env, retired, chunk)?;
+        }
+        Ok(i32_bytes(py, &out))
+    }
+
     /// Legal actions for every (table, seat), and the encoding of the rows
     /// that act and that `encode` selects. Returns `(counts, obs, features,
     /// card_ids)`; see the module docs for shapes. `encode` is one uint8 per
