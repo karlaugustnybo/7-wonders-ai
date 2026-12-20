@@ -57,6 +57,9 @@ class Leg:
 
 def main(argv: list[str]) -> None:
     args = parse_args(argv)
+    # hub_sync stops a run with SIGTERM; exiting through Python runs the
+    # finally blocks that stop the running leg and remove the base worktree.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="pipe-bench-"))
@@ -207,10 +210,34 @@ def run_leg(
     )
     lines: queue.Queue[str | None] = queue.Queue()
     threading.Thread(target=pump, args=(process, lines), daemon=True).start()
-    deadline = time.monotonic() + seconds + STARTUP_SECONDS_MAX
     iterations: list[
         tuple[int, int, int, int]
     ] = []  # (iteration, seconds, games, rows)
+    try:
+        labelled = read_leg(process, lines, leg, seconds, iterations)
+    finally:
+        # A leg in its own session outlives this process unless stopped here.
+        if process.poll() is None:
+            stop(process)
+    returncode = process.wait(timeout=60)
+    if mode == "label":
+        assert labelled is not None, (
+            f"leg {leg.name} exited ({returncode}) without its done line"
+        )
+        return {"labelled_per_s": labelled / seconds}
+    return iteration_rates(leg, iterations)
+
+
+def read_leg(
+    process: subprocess.Popen,
+    lines: queue.Queue,
+    leg: Leg,
+    seconds: float,
+    iterations: list[tuple[int, int, int, int]],
+) -> int | None:
+    """Echo a leg's output until it ends or has run ``seconds`` of
+    iterations, collecting its iteration lines; returns label's count."""
+    deadline = time.monotonic() + seconds + STARTUP_SECONDS_MAX
     labelled = None
     while True:
         try:
@@ -232,13 +259,7 @@ def run_leg(
         match = LABEL_DONE_LINE.match(line)
         if match:
             labelled = int(match.group(1))
-    returncode = process.wait(timeout=60)
-    if mode == "label":
-        assert labelled is not None, (
-            f"leg {leg.name} exited ({returncode}) without its done line"
-        )
-        return {"labelled_per_s": labelled / seconds}
-    return iteration_rates(leg, iterations)
+    return labelled
 
 
 def pump(process: subprocess.Popen, lines: queue.Queue) -> None:
