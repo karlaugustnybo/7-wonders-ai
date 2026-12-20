@@ -2405,6 +2405,26 @@ y5 greedy against each field (4p, random sides, 320 tables, same deals):
   the distilled field, compared with f9-pikl-rollouts (44.4%, 58.1), checks
   that the match holds with search too.
 
+Fits on every shard (molab, 30 epochs, about 3 minutes each):
+planner-b-fit2 on 26 shards (382,892 rows) and planner-a-fit1 on the
+half-A planner's 24 shards. Both level off by epoch 25: held-out policy
+loss 0.769 and 0.766, agreement 76.4% and 76.5% (fit1: 0.796, 74.6%).
+y5 greedy against them, as above:
+
+| field | y5 wins | y5 points | opponents |
+|---|---|---|---|
+| planner-b-fit2, T = 1 | 39.7% | 57.3 | 52.4 |
+| planner-b-fit2, T = 0.5 | 29.7% | 55.7 | 54.3 |
+| planner-b-fit2, T = 0.2 | 25.3% | 55.9 | 55.0 |
+| planner-a-fit1, T = 0.2 | 28.1% | 56.4 | 54.9 |
+| planning field (f9-greedy) | 23.4% | 54.4 | 54.3 |
+
+- Four times the rows barely moves the match: the planners' play is
+  mostly learnt from one shard. At T = 0.2 both halves score like the
+  planning field (opponents within 0.6 points, y5 wins 2-5 points high).
+  planner-a-fit1@0.2 is the held-out field for B-half training (bref3),
+  planner-b-fit2@0.2 the training field.
+
 ## 2026-12-19: Search more when unsure, and personas per count (f11, molab)
 
 The app's search (y5, top 4 moves, z = 1) against f7-l003's planning
