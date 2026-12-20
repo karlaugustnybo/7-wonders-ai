@@ -1,60 +1,60 @@
 {
-  "commit": "68bc921",
+  "commit": "cdb642b",
   "dirty": true,
   "quick": false,
   "repeats": 5,
   "schema": 1,
-  "unix_time": 1797757649,
+  "unix_time": 1797759092,
   "workloads": {
     "heuristic/base/7p": {
       "decisions": 126380,
-      "decisions_per_sec": 1233321.0479411252,
+      "decisions_per_sec": 1570345.9245429025,
       "fingerprint": "f5928763cd255760",
       "games": 1000,
-      "games_per_sec": 9758.830890497904,
-      "max_secs": 0.102565166,
-      "median_secs": 0.102471291,
-      "min_secs": 0.102338334
+      "games_per_sec": 12425.588894943048,
+      "max_secs": 0.080630625,
+      "median_secs": 0.080479083,
+      "min_secs": 0.079912333
     },
     "random/all/7p": {
       "decisions": 672184,
-      "decisions_per_sec": 1549680.9701067794,
+      "decisions_per_sec": 1829905.734226686,
       "fingerprint": "829c54b7ad28d5ef",
       "games": 3000,
-      "games_per_sec": 6916.324860931439,
-      "max_secs": 0.434569125,
-      "median_secs": 0.433756375,
-      "min_secs": 0.427645042
+      "games_per_sec": 8166.985829296826,
+      "max_secs": 0.368064166,
+      "median_secs": 0.367332583,
+      "min_secs": 0.365675417
     },
     "random/base/3p": {
       "decisions": 541663,
-      "decisions_per_sec": 1730741.178439568,
+      "decisions_per_sec": 2216483.351067912,
       "fingerprint": "e3da3589541d6151",
       "games": 10000,
-      "games_per_sec": 31952.36112563657,
-      "max_secs": 0.323306084,
-      "median_secs": 0.312965917,
-      "min_secs": 0.312061833
+      "games_per_sec": 40919.96963181742,
+      "max_secs": 0.247372834,
+      "median_secs": 0.244379458,
+      "min_secs": 0.243866542
     },
     "random/base/7p": {
       "decisions": 631465,
-      "decisions_per_sec": 1794313.3560611794,
+      "decisions_per_sec": 2289379.3229135773,
       "fingerprint": "bce6636654c4031a",
       "games": 5000,
-      "games_per_sec": 14207.544013216722,
-      "max_secs": 0.352589084,
-      "median_secs": 0.351925709,
-      "min_secs": 0.347239875
+      "games_per_sec": 18127.52348042708,
+      "max_secs": 0.276580542,
+      "median_secs": 0.275823667,
+      "min_secs": 0.274173917
     },
     "rollout/base/7p": {
       "decisions": 350417,
-      "decisions_per_sec": 1723982.2956394888,
+      "decisions_per_sec": 2238792.400808323,
       "fingerprint": "172194c6479104bd",
       "games": 5000,
-      "games_per_sec": 24599.0105451432,
-      "max_secs": 0.203518292,
-      "median_secs": 0.203260208,
-      "min_secs": 0.200184
+      "games_per_sec": 31944.68876807237,
+      "max_secs": 0.15692575,
+      "median_secs": 0.156520542,
+      "min_secs": 0.156229458
     }
   }
 }
