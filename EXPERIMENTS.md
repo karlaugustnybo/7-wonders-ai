@@ -2682,3 +2682,33 @@ field):
 - The clean half-A field (`pikl@0.03:pf5-a-bref@1^0.05:bref1-forks-a`,
   held out from Ref B) rates about 1575: brefb-forks/latest.pt scores
   44.2 there (1580 from its 1539), brefb-ppo 43.2 (1567 from 1519).
+
+## 2026-12-20: Prediction for the app's next real games (written before them)
+
+The field's rating (1560) was anchored on the same 43 real games that
+chose the field (f1-f7), so "the app plays at about 1720" is in-sample.
+The games played from 2026-12-21 on are the out-of-sample check. The app
+as of 67ca039: B-ref advising, pf5-a-bref piKL rollouts, top 4 moves x
+256 worlds, z = 1, calibrated win chances.
+
+**Prediction** (base game, the user following the advice):
+
+| players | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|
+| expected performance | 1750-1785 | 1720 | 1665-1695 | 1655 | 1640-1655 |
+
+**The rival reading.** c1-c3 found that only 9-17% of the search's gain
+over the network's top move shows up at real tables. If that is right
+and the arena's +160 for search is not, the app plays near the network
+alone: about 1580 at 4p.
+
+**Check** (`python -m py7wonders_ml.own_rating COPY --since 2026-12-21`,
+on a copy of the watcher's tables):
+- At about 0.33 pairwise score per game (the 26 games at 4p), 50 games
+  at 3-4p give a 95% interval of about ±75 rating points.
+- 4p performance (3p alongside) with the interval above 1640: the arena's
+  search gain transfers, and search stays the lever.
+- Below 1640: the arena overstates search at real tables, and the
+  network and the people model come first.
+- Caveats: the user may not follow every piece of advice, and the
+  opponents met may drift in rating.
