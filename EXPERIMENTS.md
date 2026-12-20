@@ -2454,6 +2454,11 @@ T = 0.3 make the better rollout personas.
   Paired, pf2-a personas win by +11.3 ± 4.9 strength and +2.1 ± 1.0
   points, as at 4p (f9). The app now uses them at 3p too. 5p and 7p
   (lost with an earlier session) are queued again.
+- f13-bref-3p-r repeats f11-3p-pikl with B-ref (bref1-forks-a) searching
+  and anchoring the personas in place of y5: 61.6% / 59.0, opponents
+  52.4, strength 75.7 ± 3.7. Paired with f11-3p-pikl: +3.2 ± 4.6
+  strength, +0.7 ± 1.0 points. B-ref ties y5 at 3p as at 4p (f9), so the
+  app's move off y5 costs nothing here.
 
 ## 2026-12-20: PPO against the distilled planning field (bref3, molab + local)
 
