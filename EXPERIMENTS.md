@@ -2454,3 +2454,25 @@ T = 0.3 make the better rollout personas.
   Paired, pf2-a personas win by +11.3 ± 4.9 strength and +2.1 ± 1.0
   points, as at 4p (f9). The app now uses them at 3p too. 5p and 7p
   (lost with an earlier session) are queued again.
+
+## 2026-12-20: PPO against the distilled planning field (bref3, molab + local)
+
+bref3-plan33-r and bref3-plan67-r rerun bref1-ppo-a's recipe (from
+bref1-imitate, 22,000 iterations, shaping 0.5, self-play share 0.25) with
+a third or two thirds of the opponent seats played by planner-b-fit1 at
+T = 0.2, the distilled half-B planning field. Quick strength against the
+champion: 55.2 and 53.9 (bref1-ppo-a: 54.0).
+
+Greedy at 4p, 320 tables, random sides, paired with bref1-ppo-a on the
+same deals, on two held-out half-A fields:
+
+| field | bref1-ppo-a | plan33 | plan67 | plan33 - ctl | plan67 - ctl |
+|---|---|---|---|---|---|
+| distilled planners (planner-a-fit1@0.2) | 23.8% / 55.3 | 24.1% / 55.2 | 31.2% / 56.0 | -0.3 ± 4.1, pts -0.1 ± 0.9 | +3.5 ± 4.2, pts +0.7 ± 0.9 |
+| people, no planning (pf2-a@1^0.05:big-ppo-shaping-2) | 46.6% / 56.3 | 44.4% / 55.7 | 42.2% / 56.8 | -0.1 ± 4.5, pts -0.6 ± 1.0 | +0.5 ± 4.6, pts +0.6 ± 1.1 |
+
+- A third of the seats changes nothing. Two thirds leans ahead against
+  the planners it never met (7 more wins in 100) and costs nothing
+  against plain people, but +3.5 ± 4.2 is short of significance.
+- j1 (queued) plays plan67 and the control at every count, 640 tables
+  each, on the distilled half-A field to settle it.
