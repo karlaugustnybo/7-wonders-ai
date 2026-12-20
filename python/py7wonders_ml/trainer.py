@@ -2237,7 +2237,7 @@ def fork_worlds(venv: py7wonders.VecEnv, tables: np.ndarray, seats: np.ndarray, 
     assert count <= search_tables_max(args), "a search round forks too many worlds"
     tables, seats, seeds = tables.tolist(), seats.tolist(), seeds.tolist()
     branches = [
-        venv.branch(tables[first : first + BRANCH_TABLES_MAX], seats[first : first + BRANCH_TABLES_MAX], seeds[first : first + BRANCH_TABLES_MAX], oracle=args.search_oracle)
+        venv.branch(tables[first : first + BRANCH_TABLES_MAX], seats[first : first + BRANCH_TABLES_MAX], seeds[first : first + BRANCH_TABLES_MAX], oracle=args.search_oracle, future=getattr(args, "search_future", False))
         for first in range(0, count, BRANCH_TABLES_MAX)
     ]
     return branches[0] if len(branches) == 1 else branches

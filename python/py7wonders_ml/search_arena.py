@@ -48,6 +48,15 @@ opponent's weights: a search that models the real opponents measures a
 leak, not strength. Without personas the rollouts play ``--model``, so a
 field of ``--model`` itself is the same leak; read it as an upper bound.
 
+Two diagnostics measure ceilings, not strength, and their results must be
+labelled as such. ``--allow-leak`` lets the rollout personas be the
+field's own networks: the search models its opponents perfectly (up to
+the planners' own playouts), which bounds what better people models can
+add. ``--see hands`` keeps every seat's real hand in the searcher's
+worlds (later ages still dealt afresh); ``--see game`` plays the real
+game, later deals included, so only the opponents' own sampling is left
+unknown. The field's planners and spoilers always search honestly.
+
 Table ``t`` gets deal ``DEAL_BASE + t`` and seat ``t % players`` in every
 run, so ``compare`` pairs runs table by table. The deals are held out from
 training but are not the strength arena's.
@@ -134,12 +143,14 @@ def main(argv: list[str] | None = None) -> None:
             if isinstance(style, Planner):
                 style.rollout = personas.network(args.pikl_rollout, args.device, models)
     args.personas = rollout_personas(args.rollout_personas, model, args.device, models) if args.rollout_personas else None
-    if args.personas:
+    if args.personas and not args.allow_leak:
         # By weights, not by object: a persona archive saves its own copy of
         # the network it styles (a1b's model.pt is the champion's weights).
         opponents = {weights_digest(network) for network in field.networks()}
         mine = {weights_digest(network) for persona in args.personas for network in persona.networks()}
         assert not mine & opponents, "a rollout persona plays an opponent's own network"
+    if args.allow_leak or args.see != "own":
+        print(f"DIAGNOSTIC, not strength: see={args.see} allow_leak={args.allow_leak}", flush=True)
     for players in args.players:
         start = time.perf_counter()
         outcome = play(args, model, field, players, rng)
@@ -213,6 +224,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=0.0,
         help="with --rollout-personas: one persona per world, and a move scores the soft minimum (this sharpness, on rank score) of its mean under each",
     )
+    ap.add_argument(
+        "--allow-leak",
+        action="store_true",
+        help="diagnostic: rollout personas may share the field's weights (a perfect opponent model), not a strength result",
+    )
+    ap.add_argument(
+        "--see",
+        choices=("own", "hands", "game"),
+        default="own",
+        help="diagnostic: the searcher's worlds keep every real hand (hands) or are the real game, later deals included (game)",
+    )
     ap.add_argument("--spoiler-candidates", type=int, default=4, help="a hostile seat's candidate moves")
     ap.add_argument("--spoiler-worlds", type=int, default=256, help="a hostile seat's worlds per candidate")
     ap.add_argument("--pikl-candidates", type=int, default=4, help="a pikl@ seat's candidate moves")
@@ -241,7 +263,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     # arena plays the play-time search: full network rollouts, fixed worlds
     # unless --search-worlds-max.
     args.rollout, args.rollout_depth, args.value_model, args.rollout_sample = "network", 0, None, False
-    args.search_oracle = False
+    assert not args.allow_leak or args.rollout_personas, "--allow-leak names the rollout personas"
+    if args.see != "own":
+        assert args.search_worlds_max == 0, "a diagnostic search plays fixed worlds"
+    args.search_oracle = args.see != "own"
+    args.search_future = args.see == "game"
     return args
 
 
@@ -575,6 +601,10 @@ def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rn
     return choice
 
 
+# The field's own searches never see the searcher's diagnostic (--see).
+HONEST = {"search_oracle": False, "search_future": False}
+
+
 def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, target: np.ndarray, rng) -> np.ndarray:
     """A spoiler's moves for rows ``theirs``: the search of ``choose``, with
     its own budget, scoring each move by row ``i``'s ``target[i]`` seat's
@@ -583,7 +613,7 @@ def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np
     every rollout seat."""
     # GPU rollouts value the root only, so a spoiler's search stays on VecEnv.
     budget = argparse.Namespace(
-        **{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0, "rollout_device": "cpu"}
+        **{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0, "rollout_device": "cpu", **HONEST}
     )
     model = spoiler.model
     choice = policy_act(model, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
@@ -635,7 +665,7 @@ def planned(args, planner: Planner, venv, rows, seat_index: np.ndarray, candidat
     candidates, prior = candidates[open_rows], prior[open_rows] / persona.temperature
     valid = np.isfinite(prior)
     per_world = np.full((len(open_rows), worlds, candidates_count), np.nan)
-    budget = argparse.Namespace(**{**vars(args), "candidates": candidates_count, "worlds": worlds, "search_worlds_max": 0})
+    budget = argparse.Namespace(**{**vars(args), "candidates": candidates_count, "worlds": worlds, "search_worlds_max": 0, **HONEST})
     chunk = search_tables_max(budget) // (candidates_count * worlds)
     for start in range(0, len(open_rows), chunk):
         part = np.arange(start, min(len(open_rows), start + chunk))
