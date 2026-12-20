@@ -2778,3 +2778,23 @@ since 2026-12-21, all counts pooled as BGA pools them, using the
 three-look interval. On the 43 games so far: 1692, 95% [1616, 1774],
 three looks [1598, 1792]. The two estimates to tell apart are the
 arena's (about 1720 at 4p) and the val tables' (about 1640).
+
+## 2026-12-20: Rollout seats that plan (pr, molab)
+
+Outside review #2's top lever: the app's rollout seats play a distilled
+planner (planner-a-fit1, half A, pf2-a-e120 planning with
+big-ppo-shaping-2 anchoring), the way real players and the judging field
+plan. Otherwise the app as it is (B-ref, 4 x 256, z = 1) on the clean
+half-B planning field (rated 1590), paired with f15 on the same deals.
+
+| rollout seats | players | win | points | rating | vs f15 (paired) |
+|---|---|---|---|---|---|
+| pf5-a-bref piKL (f15, the app) | 3 | 63.7% | 58.4 | 1785 | |
+| planner-a-fit1 @ 0.2 | 3 | 53.4% | 57.3 | 1724 | -7.0 ± 4.9, points -1.1 ± 0.9 |
+| pf5-a-bref piKL (f15, the app) | 4 | 45.0% | 57.9 | 1723 | |
+| planner-a-fit1 @ 0.2 | 4 | 40.0% | 57.4 | 1700 | -2.9 ± 4.5, points -0.5 ± 1.0 |
+| planner-a-fit1 @ 0.5 | 4 | 38.4% | 57.5 | 1717 | -0.7 ± 4.2, points -0.5 ± 0.9 |
+
+- Planning rollout seats do not help, and hurt at 3p. The piKL rollouts
+  stay. planner-a5-label (a clean half-A planner for this use) is
+  stopped.
