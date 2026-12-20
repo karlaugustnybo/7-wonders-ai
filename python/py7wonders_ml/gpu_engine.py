@@ -29,7 +29,7 @@ that phase.
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, fields
 
 import numpy as np
 import torch
@@ -45,9 +45,10 @@ PILE_MAX = 152
 assert PILE_MAX >= 7 * 3 * HAND_MAX  # seats * ages * cards per hand
 COMPILED = ("derive", "legal", "observe", "action_dynamic", "features")
 # Engine modes: torch.compile's mode for the COMPILED parts, None = eager.
-# "graphs" also records them as CUDA graphs and replays those, which removes
-# their launch overhead on a GPU; on the CPU it compiles as "compiled" does.
-ENGINE_MODES = {"eager": None, "compiled": "default", "graphs": "reduce-overhead"}
+# CUDA graphs (mode "reduce-overhead") were slower than "compiled" at every
+# size on molab (gpu-bench-12): outputs must be copied out of each replay,
+# and varying sizes re-record.
+ENGINE_MODES = {"eager": None, "compiled": "default"}
 COMPILED_SHAPES_MAX = 128  # (engine, table count) pairs one process compiles
 STAGES_MAX = 4
 TURNS = 6
@@ -749,8 +750,7 @@ class Engine:
             limit = torch._dynamo.config.recompile_limit
             torch._dynamo.config.recompile_limit = max(limit, COMPILED_SHAPES_MAX)
             for name in COMPILED:
-                compiled = torch.compile(getattr(self, name), mode=ENGINE_MODES[mode], dynamic=None)
-                setattr(self, name, _owning(compiled) if mode == "graphs" else compiled)
+                setattr(self, name, torch.compile(getattr(self, name), mode=ENGINE_MODES[mode], dynamic=None))
 
     # -- setup ---------------------------------------------------------------
 
@@ -1397,31 +1397,6 @@ class Legal:
     mask: torch.Tensor  # [T, N, 21] bool
     payment: torch.Tensor  # [T, N, 21, 4] coins, to left, to right, free kind
     left_ahead: torch.Tensor  # [T, N] bool
-
-
-def _owning(compiled):
-    """`compiled` (a CUDA-graph function) returning copies of its outputs.
-
-    Without a backward pass, CUDA-graph trees start a new generation at
-    every call of a compiled function, and that frees the previous call's
-    outputs: `legal(state, derive(state))` would read a `Derived` the
-    `legal` replay has overwritten (molab raised exactly that). Copies own
-    their memory, so outputs live as long as eager ones.
-    """
-
-    def run(*args):
-        return _copy(compiled(*args))
-
-    return run
-
-
-def _copy(out):
-    if isinstance(out, torch.Tensor):
-        return out.clone()
-    if isinstance(out, tuple):
-        return tuple(_copy(x) for x in out)
-    assert is_dataclass(out), f"unexpected output {type(out)}"
-    return replace(out, **{f.name: _copy(getattr(out, f.name)) for f in fields(out)})
 
 
 def _ratio(x: torch.Tensor, divisor: int) -> torch.Tensor:
