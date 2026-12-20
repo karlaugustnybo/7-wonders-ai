@@ -116,11 +116,11 @@ class SearchSettings(NamedTuple):
 PIKL_ROLLOUTS = "checkpoints_hub/pf5-a-bref/best.pt@1^0.05:checkpoints_hub/bref1-forks-a/best.pt"
 # The search per player count, the best measured against a human-like field
 # (EXPERIMENTS.md). Searching 1024 worlds in place of 256 gains nothing
-# (f11-fixed-1k). At 5-7p the top 8 moves beat the top 4 by +2.1, +2.6 and
-# +2.8 (tk8-567, about +2.5 ± 2.2 pooled) for 2.4 s in place of 1.2 s on a
-# 7p first turn here. The app has no settings: the server picks these,
-# gated at z = 1 client-side (f10).
-SEARCH_SETTINGS = {players: SearchSettings(256, 4 if players < 5 else 8, PIKL_ROLLOUTS) for players in range(3, 8)}
+# (f11-fixed-1k). The top 8 moves beat the top 4 at every count: +2.7,
+# +0.6, +2.1, +2.6 and +2.8 at 3-7p (tk8-34, tk8-567; about +2.2 pooled),
+# for 2.4 s in place of 1.2 s on a 7p first turn here. The app has no
+# settings: the server picks these, gated at z = 1 client-side (f10).
+SEARCH_SETTINGS = {players: SearchSettings(256, 8, PIKL_ROLLOUTS) for players in range(3, 8)}
 TEMPERATURE_MAX = 100.0  # beyond it a softmax is uniform; above it the request is broken
 # An anchor nudges the rollout network (piKL, ``Persona``); past 1 it would
 # outweigh it, and then that network should play instead.

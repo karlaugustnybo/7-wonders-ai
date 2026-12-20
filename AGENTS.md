@@ -223,7 +223,7 @@ The table-tracker app (`tracker/web`, served with `tracker_api`) logs games
 played against people. It has no search settings: the server picks them
 per player count (`SEARCH_SETTINGS` in `tracker_api.py`), the best measured
 against a human-like field. B-ref (bref1-forks-a, our own rebuild that ties
-y5) advises and searches its top 4 moves (top 8 at 5-7p) x 256
+y5) advises and searches its top 8 moves x 256
 worlds, gated at z = 1; the other seats in the rollouts are pf5-a-bref (a
 people fit from B-ref) with a pinch of B-ref, the best measured at every
 count (f11, f14). The server saves every game it sees to

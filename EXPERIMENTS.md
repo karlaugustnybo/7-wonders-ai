@@ -2886,7 +2886,11 @@ deals, 320 tables per count.
 - Each count alone is within noise, but all three point the same way:
   about +2.5 ± 2.2 pooled. On this laptop a 7p first-turn search takes
   2.4 s in place of 1.2 s.
-- The app now searches the top 8 at 5-7p. tk8-34 checks 3-4p.
+- tk8-34 at 3-4p, paired with f15: 3p 78.2 (66.9% / 58.7, 1812),
+  +2.7 ± 4.3, points +0.3 ± 0.9; 4p 68.8 (46.2% / 57.9, 1727), +0.6 ± 4.6,
+  points -0.1 ± 1.0.
+- All five counts are positive, about +2.2 ± 1.8 pooled: the app now
+  searches the top 8 at every count.
 
 ## 2026-12-20: Regret noise in the val-table transfer (local)
 
