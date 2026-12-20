@@ -2469,6 +2469,28 @@ T = 0.3 make the better rollout personas.
   5-7p, pikl rollouts gain +2.8 ± 2.3 strength and +0.8 ± 0.5 points, and
   they won at 3p and 4p already. The app now rolls out pikl at every
   count, and people-a leaves it.
+- f11-fixed-1k-g3 searches 1024 worlds per move in place of 256 (4p,
+  B-ref, pf2-a pikl rollouts): 45.0% / 58.7, paired with f14-pf2-4p
+  (256 worlds, otherwise the same): -0.2 ± 4.0 strength, +0.3 ± 0.9
+  points, at 2.5 times the time. More worlds buy nothing; 256 stays.
+
+### f14: a people fit from B-ref as the rollout persona
+
+pf5-a-bref fits half A of BGA base-v2 from B-ref in place of y5 (120
+epochs, as pf2-a-e120). At each run's best held-out epoch: held-out
+log-loss 1.0044 against 1.0090, val 0.9878 / 59.4% against 0.9914 /
+58.9%. f14 runs the app's search (B-ref, 4 x 256, z = 1) on GPU
+rollouts against the planning field, with pf2-a or pf5-a-bref (each
+@1^0.05:B-ref) in the rollouts, paired on the same deals:
+
+| players | pf2-a | pf5-a-bref | pf5 - pf2 |
+|---|---|---|---|
+| 3 | 65.3% / 59.1 | 62.8% / 59.0 | -2.2 ± 4.7, pts -0.2 ± 0.9 |
+| 4 | 43.8% / 58.4 | 45.9% / 58.4 | +3.1 ± 4.2, pts -0.1 ± 0.9 |
+
+- A tie, so the app rolls out pf5-a-bref and holds no y5 weights. The
+  opponent field still does (pf2-b, anchored to big-ppo-shaping-2);
+  brefb-ppo, a second B-ref at seed 1, starts the clean field.
 - f12-pikl-distilled-g3 runs f9-bref-pikl's search against the distilled
   planning field (planner-b-fit2@0.2) in place of the planning field
   itself: 53.8% / 59.6, opponents 53.6, strength 75.4 ± 3.4. Paired with

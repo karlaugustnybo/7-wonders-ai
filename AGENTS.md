@@ -33,7 +33,7 @@ uvx --from huggingface_hub hf download Hourglass4566/7-wonders-checkpoints \
 
 **`checkpoints_hub/` is a disposable cache, not an archive.** Hugging Face
 holds every run, so the laptop keeps only what the code loads by local path:
-y5-heavy-forks, bref1-forks-a, people-a, people-b, pf2-a-e120, ppo-v1, r1-a-control,
+y5-heavy-forks, bref1-forks-a, people-a, people-b, pf5-a-bref, ppo-v1, r1-a-control,
 s1b-td and big-ppo-shaping-2. Once a newly fetched model has been judged (strength,
 compare), delete its folder locally unless it is the new best model or is
 worth keeping for another stated reason, such as a script that now loads it.
@@ -224,8 +224,9 @@ played against people. It has no search settings: the server picks them
 per player count (`SEARCH_SETTINGS` in `tracker_api.py`), the best measured
 against a human-like field. B-ref (bref1-forks-a, our own rebuild that ties
 y5) advises and searches its top 4 moves x 256
-worlds, gated at z = 1; the other seats in the rollouts are pf2-a with a
-pinch of B-ref, the best measured at every count (f11). The server saves every game it sees to
+worlds, gated at z = 1; the other seats in the rollouts are pf5-a-bref (a
+people fit from B-ref) with a pinch of B-ref, the best measured at every
+count (f11, f14). The server saves every game it sees to
 `data/tracker-games/` (gitignored: it holds friends' names): the log after
 each step, each model the app advised with and the step it started at, and
 per decision the network's probabilities and the search's results (a

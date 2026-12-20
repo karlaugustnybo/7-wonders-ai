@@ -107,14 +107,17 @@ class SearchSettings(NamedTuple):
     rollouts: str
 
 
-# The other seats as pf2-a with a pinch of the advising network (piKL-like
-# rollouts). Against the planning field, which matches real 4p tables, they
-# beat people-a sampled at T=0.3 at every count: +4.3 at 4p (f9), +11.3 at
-# 3p, +3.9 at 5p, +3.6 at 6p and +0.8 at 7p (f11).
-PIKL_ROLLOUTS = "checkpoints_hub/pf2-a-e120/best.pt@1^0.05:checkpoints_hub/bref1-forks-a/best.pt"
+# The other seats as a people fit with a pinch of the advising network
+# (piKL-like rollouts). Against the planning field, which matches real 4p
+# tables, they beat people-a sampled at T=0.3 at every count: +4.3 at 4p
+# (f9), +11.3 at 3p, +3.9 at 5p, +3.6 at 6p and +0.8 at 7p (f11). The fit is
+# pf5-a-bref, fine-tuned from B-ref, which ties pf2-a (from y5) here (f14),
+# so the app holds no y5 weights.
+PIKL_ROLLOUTS = "checkpoints_hub/pf5-a-bref/best.pt@1^0.05:checkpoints_hub/bref1-forks-a/best.pt"
 # The search per player count, the best measured against a human-like field
-# (EXPERIMENTS.md). The app has no settings: the server picks these, gated
-# at z = 1 client-side (f10).
+# (EXPERIMENTS.md). Searching 1024 worlds in place of 256 gains nothing
+# (f11-fixed-1k). The app has no settings: the server picks these, gated at
+# z = 1 client-side (f10).
 SEARCH_SETTINGS = {players: SearchSettings(256, 4, PIKL_ROLLOUTS) for players in range(3, 8)}
 TEMPERATURE_MAX = 100.0  # beyond it a softmax is uniform; above it the request is broken
 # An anchor nudges the rollout network (piKL, ``Persona``); past 1 it would
