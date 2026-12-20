@@ -512,8 +512,16 @@ class _Pricing:
         self.t_b = t(self.split_b)
         self.t_o = t(self.split_o)
         self.t_q = t(self.split_q)
-        self.t_count_a = t(self.split_count_a)
-        self.t_count_b = t(self.split_count_b)
+        # The canonical key of every split for each pricing case: bit 2 the
+        # left sells at 1, bit 1 the right sells at 1, bit 0 the left leads.
+        keys = np.zeros((8, len(self.split_a)), np.int64)
+        for case in range(8):
+            coins_left = (1 if case & 4 else 2) * self.split_count_a
+            coins_right = (1 if case & 2 else 2) * self.split_count_b
+            lead = coins_left if case & 1 else coins_right
+            keys[case] = (coins_left + coins_right) * KEY_SCALE + (KEY_SCALE - 1 - lead)
+        assert keys.max() < KEY_NONE
+        self.t_key = t(keys, torch.int32)
 
     def producible(self, fixed, choice):
         """[..., |closure|] bool: which sub-costs `fixed` + `choice` can make."""
@@ -523,22 +531,21 @@ class _Pricing:
         return (need <= supply.unsqueeze(-2)).all(-1)
 
     def best(self, own_ok, left_ok, right_ok, price_left, price_right, left_ahead):
-        """[..., parts] canonical key per part, KEY_NONE if no split works."""
+        """[..., parts] int32 canonical key per part, KEY_NONE if no split works."""
         feasible = (
-            left_ok[..., self.t_a] & right_ok[..., self.t_b] & own_ok[..., self.t_o]
+            left_ok.index_select(-1, self.t_a)
+            & right_ok.index_select(-1, self.t_b)
+            & own_ok.index_select(-1, self.t_o)
         )
-        coins_left = price_left.unsqueeze(-1) * self.t_count_a
-        coins_right = price_right.unsqueeze(-1) * self.t_count_b
-        lead = torch.where(left_ahead.unsqueeze(-1), coins_left, coins_right)
-        key = (coins_left + coins_right) * KEY_SCALE + (KEY_SCALE - 1 - lead)
-        key = torch.where(feasible, key, KEY_NONE)
+        case = (price_left == 1) * 4 + (price_right == 1) * 2 + left_ahead
+        key = self.t_key[case].masked_fill_(~feasible, KEY_NONE)
         out = torch.full(
             (*key.shape[:-1], len(self.parts)),
             KEY_NONE,
             dtype=key.dtype,
             device=key.device,
         )
-        return out.scatter_reduce(-1, self.t_q.expand_as(key), key, "amin")
+        return out.scatter_reduce_(-1, self.t_q.expand_as(key), key, "amin")
 
 
 @dataclass
