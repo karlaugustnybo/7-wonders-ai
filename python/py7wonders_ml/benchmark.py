@@ -105,9 +105,12 @@ SUITES: dict[str, list[Suite]] = {
     ],
     # The trainer's quick check for a run that trains on random sides: it
     # keeps the best.pt that plays the boards it trained on, not Day alone.
+    # At 40 and 20 deals its spread between checkpoints (52 to 56) was as
+    # wide as a forks stage's gain, and best.pt fell on the wrong one
+    # (EXPERIMENTS, Ref B's forks stage); eight times the deals cost seconds.
     "quick-random": [
-        Suite("3p-vs-champion-random", 3, CHAMPION, 40, True, "random"),
-        Suite("7p-vs-champion-random", 7, CHAMPION, 20, True, "random"),
+        Suite("3p-vs-champion-random", 3, CHAMPION, 320, True, "random"),
+        Suite("7p-vs-champion-random", 7, CHAMPION, 160, True, "random"),
     ],
     # Training only deals 3 and 7 players; this checks the counts in between.
     # The champion saw the same counts, so tuned (count-agnostic rules) is the
