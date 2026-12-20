@@ -2769,3 +2769,12 @@ The advice by player count, c2: 3p 1641, 4p 1642, 5p 1652, 6p 1651,
 - c4 (B-ref with the app's current rollouts) reruns this for today's app.
 
     cd python && uv run python -m py7wonders_ml.val_rating base-v2-val-games.json.gz c2-regret-pikl/regret.json
+
+**Look schedule for the real-game check** (added before any of those
+games). `own_rating` now prints each performance rating with a
+bootstrap-by-game interval, at 95% for one look and at 95% shared over
+three looks. The claim is read only at 50, 100 and 200 own base games
+since 2026-12-21, all counts pooled as BGA pools them, using the
+three-look interval. On the 43 games so far: 1692, 95% [1616, 1774],
+three looks [1598, 1792]. The two estimates to tell apart are the
+arena's (about 1720 at 4p) and the val tables' (about 1640).

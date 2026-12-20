@@ -27,6 +27,11 @@ from . import bga_games, bga_own, bga_watch
 
 RATING_SCALE = 400.0  # BGA's Elo: a 400-point gap is 10:1 odds
 BISECTION_STEPS = 60
+# The claim is checked at three pre-registered sizes (EXPERIMENTS.md,
+# "Prediction for the app's next real games"), so its interval splits the
+# 5% over three looks; checking after every game would need a wider one.
+LOOKS = 3
+BOOTSTRAP_DRAWS = 2000
 
 
 def main() -> None:
@@ -37,14 +42,13 @@ def main() -> None:
     since = None if args.since is None else datetime.datetime.combine(args.since, datetime.time()).timestamp()
     games, status = own_games(args.tables, bga_own.load(), since)
     print(dict(status))
-    every_pair = []
+    every_row = []
     for players in sorted(games):
         rows = games[players]
-        pairs = [pair for game, _ in rows for pair in game]
-        every_pair += pairs
-        print(summary(players, rows, pairs))
-    if every_pair:
-        print(f"all  pairs {len(every_pair)}  performance {performance(every_pair):.0f}")
+        every_row += rows
+        print(summary(players, rows))
+    if every_row:
+        print(f"all  games {len(every_row)}  performance {intervals(every_row)}")
 
 
 def own_games(directory: Path, own: bga_own.Own, since: float | None):
@@ -114,13 +118,27 @@ def performance_weighted(scores: np.ndarray, ratings: np.ndarray, weights: np.nd
     return (low + high) / 2
 
 
-def summary(players: int, rows: list, pairs: list[tuple[float, float]]) -> str:
+def intervals(rows: list) -> str:
+    """The performance rating with bootstrap-by-game intervals: 95% for one
+    look, and 95% shared over the ``LOOKS`` pre-registered ones."""
+    point = performance([pair for game, _ in rows for pair in game])
+    if len(rows) < 2:
+        return f"{point:.0f}"
+    rng = np.random.default_rng(0)
+    draws = [performance([pair for k in rng.choice(len(rows), len(rows)) for pair in rows[k][0]]) for _ in range(BOOTSTRAP_DRAWS)]
+    tail = 2.5 / LOOKS
+    lo, hi, lo_looks, hi_looks = np.percentile(draws, [2.5, 97.5, tail, 100 - tail])
+    return f"{point:.0f} [95%: {lo:.0f}, {hi:.0f}] [over {LOOKS} looks: {lo_looks:.0f}, {hi_looks:.0f}]"
+
+
+def summary(players: int, rows: list) -> str:
+    pairs = [pair for game, _ in rows for pair in game]
     per_game = np.array([np.mean([score for score, _ in game]) for game, _ in rows])
     half = 1.96 * per_game.std(ddof=1) / np.sqrt(len(per_game)) if len(per_game) > 1 else float("nan")
     wins = np.mean([all(score == 1.0 for score, _ in game) for game, _ in rows])
     return (
         f"{players}p games {len(rows):3d}  pairwise score {per_game.mean():.3f} ± {half:.3f}  win {wins:.0%}"
-        f"  opponents' rating {np.mean([rating for _, rating in pairs]):.0f}  performance {performance(pairs):.0f}"
+        f"  opponents' rating {np.mean([rating for _, rating in pairs]):.0f}  performance {intervals(rows)}"
     )
 
 
