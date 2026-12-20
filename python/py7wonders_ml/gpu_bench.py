@@ -55,6 +55,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--label-rows", type=int, default=0, help="time offline_exit's search on this many positions, CPU and GPU rollouts (0: skip)")
+    parser.add_argument("--label-worlds", type=int, default=64)
     parser.add_argument(
         "--engine",
         nargs="+",
@@ -91,6 +93,7 @@ def main(argv: list[str] | None = None) -> None:
                 rollouts(args, model, policies, engine),
                 *(profile(engine, policies[dtype], dtype, max(args.gpu_tables), args.seed) for dtype in policies),
                 engine_only(args, engine),
+                *([labelling(args, model, players)] if args.label_rows and mode == args.engine[0] else []),
             ):
                 results.append({"engine": mode, **result})
             # Written after every configuration, so a later failure keeps these.
@@ -287,6 +290,45 @@ def profile(engine: Engine, policy: GreedyPolicy, dtype: str, tables: int, seed:
     ms = {name: seconds * 1000 / PROFILE_STEPS for name, seconds in parts.items()}
     log(f"{n}p profile, {dtype}, {tables} tables, ms/step: " + ", ".join(f"{k} {v:.2f}" for k, v in ms.items()))
     return {"kind": "profile", "players": n, "dtype": dtype, "tables": tables, "ms_per_step": ms}
+
+
+def labelling(args, model, players: int) -> dict:
+    """Labelled positions per second: `offline_exit.search_labels` (top 4
+    moves x --label-worlds worlds, played to the end) on mid-game positions,
+    with VecEnv and with GPU rollouts. The labels must agree."""
+    from . import offline_exit
+
+    venv, _ = mid_game(args, model, players)
+    rows, seat_index = trainer.observe_rows(venv, None, half=False)
+    open_rows = np.arange(min(args.label_rows, len(seat_index)))
+    out = {"kind": "label", "players": players, "rows": len(open_rows), "worlds": args.label_worlds}
+    labels = {}
+    for device in ("cpu", "gpu"):
+        search_args = SimpleNamespace(
+            candidates=4,
+            worlds=args.label_worlds,
+            search_worlds_max=0,
+            search_oracle=False,
+            rollout="network",
+            rollout_depth=0,
+            rollout_sample=False,
+            rollout_opponent_temperature=0.0,
+            value_model=None,
+            rollout_device=device,
+        )
+        sync(args.device)
+        start = time.perf_counter()
+        labels[device] = offline_exit.search_labels(search_args, model, venv, rows, seat_index, open_rows, np.random.default_rng(args.seed))
+        sync(args.device)
+        out[f"{device}_positions_s"] = len(open_rows) / (time.perf_counter() - start)
+    same = labels["cpu"]["mean"] == labels["gpu"]["mean"]
+    out["agreement"] = float(same[~np.isnan(labels["cpu"]["mean"])].mean())
+    log(
+        f"{players}p labelling, {len(open_rows)} positions x 4 candidates x {args.label_worlds} worlds: "
+        f"CPU rollouts {out['cpu_positions_s']:.1f} positions/s, GPU rollouts {out['gpu_positions_s']:.1f} positions/s "
+        f"({out['gpu_positions_s'] / out['cpu_positions_s']:.1f}x); candidate means agree on {out['agreement']:.2%}"
+    )
+    return out
 
 
 # -- engine only ---------------------------------------------------------------

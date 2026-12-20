@@ -2230,6 +2230,12 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         help="cut rollouts after this many steps and score them with the value head (0: play to the end)",
     )
     ap.add_argument(
+        "--rollout-device",
+        choices=["cpu", "gpu"],
+        default="cpu",
+        help="gpu: greedy network rollouts to the end run on gpu_engine, on the network's device (cpu: VecEnv)",
+    )
+    ap.add_argument(
         "--value-model",
         help="value net (trainer value) that scores cut rollouts in place of the rollout network's value head",
     )
@@ -2325,6 +2331,17 @@ def rollout_values(
     at the first step after its move where it acts (where a depth-1 search
     cuts); rows stay NaN where the game ended first.
     """
+    if getattr(args, "rollout_device", "cpu") == "gpu":
+        # Callers that build their own namespaces (bench, value net) have no flag: CPU.
+        assert args.rollout == "network", "GPU rollouts are network rollouts"
+        assert args.rollout_depth == 0 and not args.value_model, "GPU rollouts play to the end"
+        assert not args.rollout_sample, "GPU rollouts are greedy"
+        assert args.rollout_opponent_temperature == 0, "GPU rollouts are greedy"
+        assert personas is None, "GPU rollouts have no personas"
+        assert successor is None and target is None, "GPU rollouts value the root"
+        from . import gpu_rollout
+
+        return gpu_rollout.rollout_values(model, branch, seats, forced, counts)
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
     assert successor is None or args.rollout == "network", "successors are observed by network rollouts"
     temperature = args.rollout_opponent_temperature

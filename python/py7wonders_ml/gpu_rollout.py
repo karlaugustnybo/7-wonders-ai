@@ -11,18 +11,24 @@ first best slot, which is the first best action in `VecEnv`'s order, as
 
 from __future__ import annotations
 
+import weakref
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 from torch import nn
 
+import py7wonders
+
 from .action_net import ActionScoringNet
 from .gpu_engine import (
+    PHASE_DRAFT,
     COL_COINS,
     COL_PAYMENT,
     COL_VP_CONDITIONAL,
     PHASE_DISCARD_BUILD,
     PHASE_OVER,
+    PILE_MAX,
     SLOTS,
     STAGES_MAX,
     VERB_DISCARD,
@@ -213,4 +219,65 @@ def choose(engine: Engine, state: State, d, legal, policy: GreedyPolicy) -> torc
         pile_features, pile_ids = engine.discard_build_features(state, d, tables, builder)
         rows = tables * n + builder
         choice[tables, builder] = policy.act(h[rows], pile_features, pile_ids * pile_mask, pile_mask)
+    return choice
+
+
+# -- search backend ------------------------------------------------------------
+
+# One engine and policy per (network, player count), built on first use.
+_BACKENDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def rollout_values(model: ActionScoringNet, branch: py7wonders.VecEnv, seats: np.ndarray, forced: np.ndarray, counts: np.ndarray) -> np.ndarray:
+    """`trainer.rollout_values` for greedy network rollouts played to the
+    end, on the network's device: table `i`'s root seat `seats[i]` plays its
+    move `forced[i]` of `counts[i]` (in `VecEnv`'s action order), then the
+    network plays every seat. Returns the roots' rank scores [tables]."""
+    engine, policy = _backend(model, branch.players)
+    words = np.frombuffer(branch.export_states(), np.int32).reshape(branch.num_envs, -1)
+    with torch.no_grad():
+        state = engine.from_words(torch.from_numpy(words.copy()))
+        roots = torch.as_tensor(seats, dtype=torch.int64, device=engine.device)
+        choice = forced_choices(engine, state, roots, torch.as_tensor(forced, device=engine.device), torch.as_tensor(counts, device=engine.device))
+        result = play_out(engine, state, policy, choice)
+        value = result.rank_score[torch.arange(state.tables, device=engine.device), roots]
+    return value.cpu().numpy()
+
+
+def _backend(model: ActionScoringNet, players: int) -> tuple[Engine, GreedyPolicy]:
+    per_model = _BACKENDS.setdefault(model, {})
+    if players not in per_model:
+        device = next(model.parameters()).device
+        content = Content(device)
+        # Sides only pick the deal; branch copies arrive dealt and never re-deal.
+        per_model[players] = (Engine(content, players, "day"), GreedyPolicy(model, content))
+    return per_model[players]
+
+
+def forced_choices(engine: Engine, state: State, roots: torch.Tensor, forced: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:
+    """[T, N] choices for `play_out`: each table's root plays action
+    `forced` (its rank among the legal actions, `VecEnv`'s order: the k-th
+    legal slot, or in a discard build the k-th pile card on offer); every
+    other seat is -1, the network's to decide."""
+    t = state.tables
+    at = torch.arange(t, device=engine.device)
+    d = engine.derive(state)
+    legal = engine.legal(state, d)
+    offered = torch.zeros((t, max(SLOTS, PILE_MAX)), dtype=torch.bool, device=engine.device)
+    offered[:, :SLOTS] = legal.mask[at, roots]
+    drafting = state.phase[at] == PHASE_DRAFT
+    building = state.phase[at] == PHASE_DISCARD_BUILD
+    assert bool((drafting | building).all()), "a root decides in a drafting step or a discard build"
+    if bool(building.any()):
+        tables = building.nonzero().squeeze(1)
+        builder, pile_mask = engine.discard_builds(state, d, tables)
+        assert bool((builder == roots[tables]).all()), "a discard build's root is its builder"
+        offered[tables] = False
+        offered[tables, :PILE_MAX] = pile_mask
+    assert bool((offered.sum(1) == counts).all()), "the root's legal actions match VecEnv's"
+    assert bool(((0 <= forced) & (forced < counts)).all()), "a forced move is one of the root's actions"
+    rank = offered.long().cumsum(1) - 1
+    position = (offered & (rank == forced.unsqueeze(1))).long().argmax(1)
+    choice = torch.full((t, state.players), -1, dtype=torch.int64, device=engine.device)
+    choice[at, roots] = position
     return choice
