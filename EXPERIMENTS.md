@@ -2869,3 +2869,42 @@ explain at all? The same 200 deals (boards and all three ages) played
 - Item 1 is closed. The code was not kept. The real-game check stays as
   pre-registered (50, 100 and 200 games), and the val-table estimate
   (`val_rating`) stays the fast one.
+
+## 2026-12-20: Searching the top 8 moves at 5-7p (tk8, molab)
+
+Outside review #2, item 4. The app as it is (B-ref, 256 worlds, z = 1,
+pf5-a-bref rollouts) on the clean planning field (1590), searching the
+network's top 8 moves in place of 4. Paired with f15-app-3567 on the same
+deals, 320 tables per count.
+
+| players | top 4 (f15) | top 8 (tk8) | top 8 minus top 4 |
+|---|---|---|---|
+| 5 | 64.5 (33.1% / 58.7) | 66.5 (34.7% / 59.6), 1709 | +2.1 ± 3.9, points +0.9 ± 1.0 |
+| 6 | 59.8 (22.8% / 58.7) | 62.5 (26.2% / 58.8), 1679 | +2.6 ± 3.9, points +0.1 ± 0.9 |
+| 7 | 59.1 (20.9% / 58.8) | 61.9 (22.2% / 59.4), 1675 | +2.8 ± 3.7, points +0.7 ± 0.9 |
+
+- Each count alone is within noise, but all three point the same way:
+  about +2.5 ± 2.2 pooled. On this laptop a 7p first-turn search takes
+  2.4 s in place of 1.2 s.
+- The app now searches the top 8 at 5-7p. tk8-34 checks 3-4p.
+
+## 2026-12-20: Regret noise in the val-table transfer (local)
+
+`val_rating`'s transfer is a regression of real points on each seat's
+summed regret, and each regret is a search mean over 32 worlds. Their
+sampling noise is 22% of the regrets' spread across seats for the
+network's top move and 27% for the search's extra, which biases the
+transfer towards zero (errors-in-variables). `val_rating` now also fits
+it with each regret's sampling covariance subtracted (32b166a). On c4's
+first 281 games (B-ref, the app's current rollouts):
+
+| row | rating [95%] |
+|---|---|
+| people as played | 1534 |
+| network top | 1642 [1627, 1660] |
+| advice, transfer 0.43 / 0.28 | 1668 [1650, 1685] |
+| advice, noise-corrected 0.54 / 0.35 | 1699 [1678, 1725] |
+| advice at full credit | 1841 |
+
+The corrected reading lands on the user's own games (1696) and near the
+arena's 1720. The full c4 rerun follows.
