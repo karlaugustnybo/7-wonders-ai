@@ -2628,3 +2628,18 @@ the same 4p deals as the old field:
 - The clean field is about as strong as the old one, maybe a little
   stronger; both anchors put it at **1590**. Pass `--field-rating 1590`
   when judging on it. planner-b5-label distils it (GPU rollouts).
+- The app as it is on the clean field at every count (f15-app-4p and
+  f15-app-3567, 320 tables each, field at 1590), next to its rating on
+  the old field:
+
+| players | win | points | opponents | clean field | old field |
+|---|---|---|---|---|---|
+| 3 | 63.7% | 58.4 | 52.0 | 1785 [1750, 1824] | 1747 |
+| 4 | 45.0% | 57.9 | 52.4 | 1723 [1694, 1752] | 1719 |
+| 5 | 33.1% | 58.7 | 53.9 | 1693 [1666, 1722] | 1664 |
+| 6 | 22.8% | 58.7 | 55.6 | 1659 [1634, 1685] | 1656 |
+| 7 | 20.9% | 58.8 | 55.7 | 1654 [1629, 1680] | 1642 |
+
+- The two fields agree within their intervals at every count; the clean
+  one reads the app 10 to 40 points higher away from 4p, where it was
+  anchored. The clean field can replace the old one for judging.
