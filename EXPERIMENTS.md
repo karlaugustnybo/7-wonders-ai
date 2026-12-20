@@ -3026,3 +3026,28 @@ seat, paired with tk8:
 - dx-*-b5t1 rerun both at T = 1, where the fit is calibrated to the
   field's draws by construction (it trains on the planner's
   distribution). The dx-plain runs model their field exactly.
+
+## 2026-12-21: The app on all 1000 val tables (c4 + c4b, molab + local)
+
+c4b judged val games 282-1000 (c4 had 1-281): B-ref advising, 4 x 64
+worlds, the app's rollouts (pf5-a-bref piKL with B-ref). 75,752 decisions
+at 1000 tables. `val_rating` on the merged regrets:
+
+| row | all | 3p | 4p | 5p | 6p | 7p |
+|---|---|---|---|---|---|---|
+| people as played | 1532 | 1522 | 1529 | 1552 | 1510 | 1519 |
+| network top | 1636 | 1627 | 1635 | 1650 | 1625 | 1611 |
+| advice | 1657 | 1643 | 1660 | 1670 | 1641 | 1620 |
+| **advice, noise-corrected** | **1689 [1675, 1703]** | 1676 | 1696 | 1698 | 1672 | 1646 |
+| advice at full credit | 1853 | 1857 | 1861 | 1856 | 1845 | 1800 |
+
+- Transfer 0.41 / 0.22, noise-corrected 0.52 / 0.26 (281 games: 0.54 /
+  0.35). The full set settles about 10 points under the first 281
+  games' 1699, and agrees with the user's own games (1696) and the
+  arena (1675-1812 by count, about 1720 at 4p).
+- The people rated 1700-1800 here perform 1678 [1637, 1715]: the app's
+  advice plays like a strong 1700s player, short of the best (1760-1840,
+  "How strong are the top players really?").
+- Win chances: refitted on odd games, sigmoid(0.79 logit(shown) - 0.02)
+  against the app's (0.77, -0.04), at 64 worlds where the app uses 256.
+  No change.
