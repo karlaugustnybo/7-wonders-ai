@@ -17,7 +17,8 @@ iterations after the first ``WARMUP_ITERATIONS``, read from the trainer's
 own per-iteration lines, and are stopped before the final arena eval.
 ``label`` legs run for ``--seconds`` and report labelled positions per
 second from their closing line. Every child line is copied to the log, and
-the rates go to ``bench.json``.
+the rates go to ``bench.json``. With ``--profile`` each leg runs under
+cProfile and its most expensive functions follow its output.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pstats
 import queue
 import re
 import signal
@@ -42,6 +44,20 @@ STARTUP_SECONDS_MAX = 900  # model downloads and the base engine's install
 ITERATION_LINE = re.compile(r"^\[\s*(\d+)\]\s+(\d+)s\s+games=(\d+).*?\brows=(\d+)")
 LABEL_DONE_LINE = re.compile(r"^done; (\d+) labelled, (\d+) games")
 LEGS_MAX = 8
+PROFILE_LINES = 30
+# Runs the trainer under cProfile and writes the profile however the leg
+# ends: SIGTERM (how a selfplay leg is stopped) becomes SystemExit, so the
+# finally block runs. argv: PROFILE_PATH MODE ARGS...
+PROFILE_SNIPPET = """
+import cProfile, signal, sys
+from py7wonders_ml import trainer
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+profiler = cProfile.Profile()
+try:
+    profiler.runcall(trainer.main, sys.argv[2:])
+finally:
+    profiler.dump_stats(sys.argv[1])
+"""
 ROUNDS_MAX = 6
 
 
@@ -100,7 +116,7 @@ def measure(
         for leg_index, leg in enumerate(args.legs):
             root = base if leg.source == "base" else SOURCE
             leg_out = scratch / f"leg-{round_index}-{leg_index}"
-            rate = run_leg(root, leg, args.trainer, leg_out, args.seconds)
+            rate = run_leg(root, leg, args.trainer, leg_out, args.seconds, args.profile)
             results.append({"round": round_index, "leg": leg.name, **rate})
             print(
                 f"pipe-bench: round {round_index} {leg.name}: {format_rate(rate)}",
@@ -124,6 +140,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--seconds", type=float, default=300.0, help="measured seconds per leg"
     )
     parser.add_argument("--rounds", type=int, default=2)
+    parser.add_argument(
+        "--profile", action="store_true", help="run each leg under cProfile"
+    )
     parser.add_argument(
         "--leg",
         action="append",
@@ -174,16 +193,21 @@ def checkout_base(commit: str, root: Path) -> Path:
 
 
 def run_leg(
-    root: Path, leg: Leg, trainer: list[str], out: Path, seconds: float
+    root: Path, leg: Leg, trainer: list[str], out: Path, seconds: float, profile: bool
 ) -> dict:
     mode = trainer[0]
     # A selfplay leg is stopped from here once it has run long enough, so
     # its own budget only has to outlast that; a label leg ends itself.
     minutes = seconds / 60 if mode == "label" else 10 * seconds / 60
+    profile_path = out.with_suffix(".prof")
+    entry = (
+        ["-c", PROFILE_SNIPPET, str(profile_path)]
+        if profile
+        else ["-m", "py7wonders_ml.trainer"]
+    )
     command = [
         sys.executable,
-        "-m",
-        "py7wonders_ml.trainer",
+        *entry,
         mode,
         "--out",
         str(out),
@@ -198,7 +222,11 @@ def run_leg(
     }
     if root == SOURCE:
         env["PYTHONPATH"] = os.environ.get("PYTHONPATH", str(root / "python"))
-    print(f"pipe-bench: {leg.name}: {' '.join(command[1:])}", flush=True)
+    profiled = " (profiled)" if profile else ""
+    print(
+        f"pipe-bench: {leg.name}{profiled}: {' '.join(command[1 + len(entry) :])}",
+        flush=True,
+    )
     process = subprocess.Popen(
         command,
         cwd=root / "python",
@@ -220,6 +248,10 @@ def run_leg(
         if process.poll() is None:
             stop(process)
     returncode = process.wait(timeout=60)
+    if profile:
+        print(f"pipe-bench: {leg.name}: profile by own time", flush=True)
+        pstats.Stats(str(profile_path)).sort_stats("tottime").print_stats(PROFILE_LINES)
+        sys.stdout.flush()
     if mode == "label":
         assert labelled is not None, (
             f"leg {leg.name} exited ({returncode}) without its done line"
