@@ -38,9 +38,11 @@ STEPS_MAX = 100_000_000  # a guard on the play loop, far above any run
 def packed_actions(engine: Engine, state: State):
     """The GPU's legal actions packed as `VecEnv.observe(None)` packs them.
 
-    Returns (counts [T*N], obs [rows, 309], features [actions, 46],
-    ids [actions], slot of each action [actions]) with rows and actions in
-    table, seat, slot order.
+    Returns (counts [T*N] int64 numpy, obs [rows, 309], features
+    [actions, 46], ids [actions], slot of each action [actions], with a
+    discard build's pile position in place of a slot) with rows and actions
+    in table, seat, slot order. The counts are the one read back from the
+    device; the rest stays there.
     """
     t, n = state.tables, state.players
     dev = engine.device
@@ -60,7 +62,8 @@ def packed_actions(engine: Engine, state: State):
         db_rows = db_tables * n + builder
         counts[db_rows] = db_mask.sum(1)
     offsets = counts.cumsum(0) - counts
-    total = int(counts.sum())
+    counts_host = counts.cpu().numpy().astype(np.int64)
+    total = int(counts_host.sum())
     out_feat = torch.zeros((total, ACTION_FEATURES), device=dev)
     out_ids = torch.zeros(total, dtype=torch.int64, device=dev)
     out_slot = torch.zeros(total, dtype=torch.int64, device=dev)
@@ -77,9 +80,10 @@ def packed_actions(engine: Engine, state: State):
         out_feat[at] = db_feat[k, pos]
         out_ids[at] = db_ids[k, pos]
         out_slot[at] = pos
-    acting = counts > 0
+    # Indices from the host's counts: a mask would read its size back again.
+    acting = torch.from_numpy(np.flatnonzero(counts_host > 0)).to(dev)
     out_obs = obs.reshape(t * n, OBSERVATION_SIZE)[acting]
-    return counts, out_obs, out_feat, out_ids, out_slot, (d, legal)
+    return counts_host, out_obs, out_feat, out_ids, out_slot, (d, legal)
 
 
 def _compare(name, rust, gpu, rows=None):
@@ -155,7 +159,7 @@ def lockstep(
         g_counts, g_obs, g_feat, g_ids, g_slot, (d, legal) = packed_actions(
             engine, state
         )
-        _compare("counts", counts, g_counts.cpu().numpy())
+        _compare("counts", counts, g_counts)
         rows = np.flatnonzero(counts > 0)
         _compare("observations", obs, g_obs.cpu().numpy(), rows)
         action_rows = np.repeat(np.arange(len(counts)), counts)

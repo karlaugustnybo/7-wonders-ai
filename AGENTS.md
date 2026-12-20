@@ -188,7 +188,12 @@ the base game that matches Rust exactly (`test_gpu_engine.py`;
 `trainer gpu-bench` diffs and times it on molab), about 6x the CPU
 labelling rate. `search-arena --rollout-device gpu` does the same for
 the searcher's and `pikl@` seats' rollouts, persona fields included
-(7.5x at 4p, 9.3x at 7p); spoilers stay on the CPU. `trainer value --policy MODEL`
+(7.5x at 4p, 9.3x at 7p); spoilers stay on the CPU. `selfplay --rollout-device gpu`
+plays PPO's tables there too (`gpu_selfplay.py`, rows bit-equal to `VecEnv`'s,
+`tests/test_gpu_selfplay.py`): canonical payments, and only the learner and
+network opponents (no `tuned` seats, so `--opponent-share 1` or
+`--self-play-share 1`); `--games` fresh tables per iteration, each played to
+its end. `trainer value --policy MODEL`
 trains a separate value net (`value_net.py`) on fresh greedy self-play
 outcomes; search scores cut rollouts with it via `--value-model PATH`
 (with `--rollout-depth`), and `selfplay --critic PATH` uses it, frozen, as

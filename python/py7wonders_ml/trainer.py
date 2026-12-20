@@ -194,6 +194,11 @@ def main(argv: list[str] | None = None) -> None:
     # Frozen checkpoints in the non-learner seats of some tables: once the
     # learner beats the teacher, the teacher alone stops teaching it much.
     opponents = initial_opponents(args, venvs[0])
+    gpu_tables = None
+    if args.mode == "selfplay" and args.rollout_device == "gpu":
+        from . import gpu_selfplay  # it imports this module
+
+        gpu_tables = gpu_selfplay.setup(args, model, opponents)
     print(f"{args.mode}: players={args.players} envs={args.num_envs} params={param_count(model):,} device={args.device}")
     tracker = start_tracking(args, param_count(model))
     budget_s = args.minutes * 60 if args.minutes else math.inf
@@ -211,7 +216,10 @@ def main(argv: list[str] | None = None) -> None:
             if args.rnad and (iteration - 1) % args.rnad_every == 0:
                 # R-NaD's outer loop: the fixed point of one stage regularises the next.
                 regulariser = copy.deepcopy(model).eval()
-            stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock, opponents, regulariser)
+            if gpu_tables is not None:
+                stats = gpu_selfplay.iteration(args, model, optimizer, gpu_tables, rng, clock, opponents)
+            else:
+                stats = selfplay_iteration(args, model, optimizer, venvs, rng, clock, opponents, regulariser)
             if args.league_every and iteration % args.league_every == 0:
                 opponents.snapshot(model, f"self@{iteration}")
                 print(f"       league: {opponents.summary()}", flush=True)
@@ -559,6 +567,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.mode in ("selfplay", "td"), "--sync-tables re-deals selfplay's tables"
         assert args.restart_share == 0, "--sync-tables would re-deal --restart-share's resumed positions"
     assert args.pfsp >= 0, "PFSP's power is not negative"
+    if args.mode == "selfplay" and args.rollout_device == "gpu":
+        from . import gpu_selfplay  # it imports this module
+
+        gpu_selfplay.check_args(args)
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
     return args
@@ -1495,7 +1507,7 @@ def acts_on_device(args, model, opponents: League) -> bool:
 def samples_on_device(persona) -> bool:
     return (
         type(persona.model) is ActionScoringNet
-        and persona.anchor is None
+        and (persona.anchor is None or type(persona.anchor) is ActionScoringNet)
         and not persona.bias.any()
         and persona.style is None
         and persona.rating is None
@@ -1535,7 +1547,8 @@ def act_on_device_launch(model, members: list, rows: Rows, seat_index: np.ndarra
     """Every acting row's move in one round trip to the device: the rows go
     there in one upload, each owner's network scores its own rows (``owner``
     -1 is the learner, which samples from its policy; k is league member k,
-    which samples at its temperature, greedy at 0), and the moves come back
+    which samples at its temperature, greedy at 0, its anchor's logits added
+    at the anchor weight as ``Persona.logits`` adds them), and the moves come back
     in one copy with the learner's values. The copy back is only started:
     the host is free until ``PendingAct.finish``, so another player count's
     tables can step while the device works. The learner's rows stay on the
@@ -1570,6 +1583,9 @@ def act_on_device_launch(model, members: list, rows: Rows, seat_index: np.ndarra
             net = model if k < 0 else members[k].model
             obs_k, features_k, ids_k, hands_k = obs[rows_d], features[positions_d], ids[positions_d], hands[rows_d]
             logits, value = flat_scores(net, obs_k, features_k, ids_k, counts_d, hands_k.long(), counts[index[g]])
+            if k >= 0 and members[k].anchor is not None:
+                anchor_logits, _ = flat_scores(members[k].anchor, obs_k, features_k, ids_k, counts_d, hands_k.long(), counts[index[g]])
+                logits = logits + members[k].anchor_weight * anchor_logits
             local_offsets = torch.cumsum(counts_d, 0) - counts_d
             temperature = 1.0 if k < 0 else members[k].temperature
             scores = logits if temperature == 0 else logits / temperature + gumbel_noise(logits)
@@ -1900,8 +1916,12 @@ def style_reward(style: np.ndarray, breakdown: np.ndarray) -> np.ndarray:
 
 def margins(venv: py7wonders.VecEnv) -> np.ndarray:
     """Per seat [E * P]: its running points minus its opponents' mean, / POINTS_SCALE."""
-    points = np.frombuffer(venv.points(), np.float32).reshape(venv.num_envs, venv.players)
-    others = (points.sum(1, keepdims=True) - points) / (venv.players - 1)
+    return point_margins(np.frombuffer(venv.points(), np.float32).reshape(venv.num_envs, venv.players))
+
+
+def point_margins(points: np.ndarray) -> np.ndarray:
+    """``margins`` of running points [E, P] float32, from any engine."""
+    others = (points.sum(1, keepdims=True) - points) / (points.shape[1] - 1)
     return ((points - others) / POINTS_SCALE).reshape(-1).astype(np.float32)
 
 
@@ -2652,7 +2672,7 @@ def add_rollout_args(ap: argparse.ArgumentParser) -> None:
         "--rollout-device",
         choices=["cpu", "gpu"],
         default="cpu",
-        help="gpu: network rollouts to the end run on gpu_engine, on the network's device (cpu: VecEnv)",
+        help="gpu: network rollouts to the end run on gpu_engine, on the network's device; selfplay: its tables do (gpu_selfplay) (cpu: VecEnv)",
     )
     ap.add_argument(
         "--value-model",
