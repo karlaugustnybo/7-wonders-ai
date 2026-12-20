@@ -413,7 +413,9 @@ def share_device(device: str | torch.device) -> None:
     that time larger batches alone don't call it."""
     device = torch.device(device)
     if device.type == "cuda":
-        torch.cuda.set_per_process_memory_fraction(GPU_MEMORY_SHARE_MAX, device)
+        # The cap is per device index, and torch rejects a bare "cuda".
+        index = torch.cuda.current_device() if device.index is None else device.index
+        torch.cuda.set_per_process_memory_fraction(GPU_MEMORY_SHARE_MAX, index)
 
 
 def _engine(device: torch.device, players: int) -> Engine:
