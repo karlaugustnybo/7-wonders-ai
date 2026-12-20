@@ -2938,3 +2938,31 @@ That is the pool of the top 25, and about 60 to 140 points under the best
 one. The goal then needs the app's own lower bound above the best
 player: above 1760 against the shrunk estimate, 1840 against the raw one. The ceiling diagnostics (dx-*) test whether any
 searcher can get there in this game.
+
+## 2026-12-20: Is the field as random as people? (local)
+
+The ceiling diagnostics (dx-*) ask what knowing the opponents is worth,
+which depends on how predictable they are. Each model's temperature that
+best predicts the real moves of the base-v2 val shard (75,752 decisions,
+held out from every people fit):
+
+| model | top-1 | best T, all | best T, 1700+ (3,427 rows) |
+|---|---|---|---|
+| pf5-b-brefb (the field's people net) | 59.0% | 1.08 | 0.92 |
+| pf5-a-bref (the app's rollouts) | 59.4% | 1.08 | 0.92 |
+| planner-b5-fit (the field, distilled) | 56.9% | 1.62 | 1.38 |
+
+- The people nets are calibrated: T = 1 is within 0.003 of their best
+  log-loss. Top players are a little more predictable (T = 0.92) and
+  weak ones less (T = 1.38 under 1400).
+- The planning field is too sure. Its distillation must be flattened to
+  T = 1.4-1.6 to predict people, and the live field is sharper still
+  (the fit at T = 1 is flatter than its targets; T = 0.2 matches its
+  play). It matches real results, not real moves: people are less
+  predictable than the field, so a ceiling measured on it overstates
+  what modelling the opponents can be worth.
+- Second set of ceilings on a field as random as real 1700+ players,
+  `pf5-b-brefb@0.92` (no planning, so the rollouts can model it
+  exactly): dx-plain-honest rates that field from the app's rating, then
+  dx-plain-game and dx-plain-model. dx-game-b5 and dx-model-b5 model the
+  planning field with its distillation in place of dx-game-47.
