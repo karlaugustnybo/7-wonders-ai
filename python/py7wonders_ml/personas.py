@@ -123,17 +123,24 @@ class Persona:
 
     def inputs(self, rows: Rows) -> Rows:
         """``rows`` as this persona's network reads them: plain, or with
-        the style columns, the rating column and the latent appended as far
-        as the last one it has (the network reads missing ones as zero)."""
+        ``extra_columns`` appended."""
+        extra = self.extra_columns()
+        return rows if extra is None else styled(rows, extra)
+
+    def extra_columns(self) -> np.ndarray | None:
+        """What this persona appends to every observation, the same for
+        every row: the style columns, the rating column and the latent, as
+        far as the last one it has (the network reads missing ones as
+        zero). None when it appends nothing."""
         if self.style is None and self.rating is None and self.latent is None:
-            return rows
+            return None
         groups = [self.style if self.style is not None else np.zeros(self.model.config.get("style", 0), np.float32)]
         if self.rating is not None or self.latent is not None:
             # A missing rating reads as the centre, the column's zero.
             groups.append(action_net.rating_column(np.array([self.rating if self.rating is not None else -1.0]))[0][: self.model.config.get("rating", 0)])
         if self.latent is not None:
             groups.append(self.latent)
-        return styled(rows, np.concatenate(groups))
+        return np.concatenate(groups).astype(np.float32)
 
     def act(self, rows: Rows, rng: np.random.Generator) -> np.ndarray:
         """One move per row, as an index among its legal moves."""

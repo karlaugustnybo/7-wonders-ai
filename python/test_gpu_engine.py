@@ -186,6 +186,57 @@ def test_gpu_greedy_personas_match_cpu():
         venv.step(np.where(counts > 0, rng.integers(np.maximum(counts, 1)), -1).astype(np.int32).tobytes())
 
 
+def test_gpu_rated_personas_match_cpu():
+    """Greedy personas that read a BGA rating: the GPU folds the rating
+    column into the state encoder and plays exactly as VecEnv, with two
+    ratings on one network kept apart."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    import torch
+
+    import py7wonders
+    from py7wonders_ml import action_net, trainer
+    from py7wonders_ml.personas import Persona
+
+    players = 4
+    model = _sharp_net(8)
+    action_net.add_rating_input(model)
+    with torch.no_grad():
+        # Zero-initialised by add_rating_input; make the rating matter.
+        model.state_encoder[0][0].weight[:, -1].normal_(0.0, 3.0)
+    cast = [Persona(model, rating=1300.0), Persona(model, rating=1900.0)]
+    rng = np.random.default_rng(9)
+    venv = py7wonders.VecEnv(num_envs=8, players=players, seed=9, wonder_sides="random", canonical_payments=True)
+    args = SimpleNamespace(rollout="network", rollout_depth=0, value_model=None, rollout_sample=False, rollout_opponent_temperature=0.0)
+    rows, _ = trainer.observe_rows(venv, None, half=False)
+    low, high = (np.asarray(persona.logits(rows)) for persona in cast)
+    assert not np.allclose(low, high), "the test needs ratings that change the logits"
+    for _ in range(4):
+        counts = np.frombuffer(venv.observe(None)[0], np.int32)
+        roots = rng.choice(np.flatnonzero(counts > 0), size=32)
+        forced = rng.integers(counts[roots])
+        seeds = rng.integers(2**40, size=32).tolist()
+        tables, seats = (roots // players).tolist(), roots % players
+        continuation = rng.integers(len(cast), size=(32, players))
+        values = {}
+        for device in ("cpu", "gpu"):
+            branch = venv.branch(tables, seats.tolist(), seeds)
+            values[device] = trainer.rollout_values(
+                model,
+                branch,
+                seats,
+                forced,
+                counts[roots],
+                SimpleNamespace(**vars(args), rollout_device=device),
+                rng=np.random.default_rng(0),
+                personas=cast,
+                continuation=continuation,
+            )
+        np.testing.assert_array_equal(values["cpu"], values["gpu"])
+        venv.step(np.where(counts > 0, rng.integers(np.maximum(counts, 1)), -1).astype(np.int32).tobytes())
+
+
 def test_gpu_personas_sample_as_cpu():
     """At one position copied 4096 times, each sampled persona (one anchored)
     plays each move about as often as softmax(its CPU logits / T)."""

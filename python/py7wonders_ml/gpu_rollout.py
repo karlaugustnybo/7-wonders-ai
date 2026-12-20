@@ -68,11 +68,17 @@ class GreedyPolicy:
     rounded to bfloat16 tie often, and argmax would break the ties by slot.
     """
 
-    def __init__(self, model: ActionScoringNet, content: Content, dtype: torch.dtype = torch.float32):
+    def __init__(self, model: ActionScoringNet, content: Content, dtype: torch.dtype = torch.float32, extra: np.ndarray | None = None):
+        """`extra` is a persona's constant observation columns
+        (`Persona.extra_columns`); being the same for every seat, they fold
+        into the state encoder's first bias. Columns left off read as zero,
+        as in `action_net._encode_state`."""
         assert type(model) is ActionScoringNet, "GreedyPolicy reads ActionScoringNet weights"
         config = model.config
-        for key in ("style", "rating", "latent"):
-            assert not config.get(key), f"GreedyPolicy has no {key} input"
+        plain = config["obs_size"]
+        extra_width = model.state_encoder[0][0].in_features - plain
+        columns = np.zeros(0, np.float32) if extra is None else np.asarray(extra, np.float32)
+        assert len(columns) <= extra_width, "more extra columns than this network reads"
         assert model.memory_encoder is None, "GreedyPolicy reads no hands"
         self.dtype = dtype
         self.width = config["action_size"]
@@ -83,6 +89,10 @@ class GreedyPolicy:
             self.weight_features = weight_features.T.contiguous().to(dtype)
             self.action_rest = _layers(model.action_encoder[0][1:], dtype)
             self.state_layers = _layers(model.state_encoder[0], torch.float32)
+            if extra_width:
+                weight, bias = self.state_layers[0]  # weight [in, H]
+                folded = torch.from_numpy(columns).to(weight.device) @ weight[plain : plain + len(columns)]
+                self.state_layers[0] = (weight[:plain].contiguous(), bias + folded)
             scorer_first = model.scorer[0]
             hidden = config["hidden"]
             w_h, w_a, w_ha = scorer_first.weight.split(hidden, dim=1)
@@ -318,7 +328,7 @@ def choose(engine: Engine, state: State, d, legal, policy: GreedyPolicy) -> torc
 # -- search backend ------------------------------------------------------------
 
 # Card content per device, engines per (device, player count) and policies
-# per network, built on first use.
+# per network and its extra columns, built on first use.
 _CONTENTS: dict[str, Content] = {}
 _ENGINES: dict[tuple[str, int], Engine] = {}
 _POLICIES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -386,25 +396,24 @@ def mixed_policy(
         assert continuation is not None and continuation.shape == (tables, players), "one persona per seat of each table"
         mixes = []
         for persona in personas:
-            # The GPU policy reads plain observations and adds no move biases.
+            # The GPU policy adds no move biases; extra columns fold into a policy of their own.
             assert not persona.bias.any(), "GPU rollout personas have no move biases"
-            assert persona.style is None and persona.rating is None and persona.latent is None, "GPU rollout personas read no extra inputs"
-            anchor = [] if persona.anchor is None else [(persona.anchor, persona.anchor_weight)]
-            mixes.append(([(persona.model, 1.0), *anchor], persona.temperature))
+            anchor = [] if persona.anchor is None else [((persona.anchor, None), persona.anchor_weight)]
+            mixes.append(([((persona.model, persona.extra_columns()), 1.0), *anchor], persona.temperature))
         who = 1 + torch.as_tensor(continuation, dtype=torch.int64, device=device)
     who[torch.arange(tables, device=device), roots] = 0
-    mixes.insert(0, ([(model, 1.0)], 0.0))
-    # Each network once, by identity: personas sharing a network share its forward pass.
-    networks = list({id(network): network for parts, _ in mixes for network, _ in parts}.values())
-    index = {id(network): k for k, network in enumerate(networks)}
+    mixes.insert(0, ([((model, None), 1.0)], 0.0))
+    # Each (network, extra columns) once: personas sharing one share its forward pass.
+    networks = list({_policy_key(*network): network for parts, _ in mixes for network, _ in parts}.values())
+    index = {_policy_key(*network): k for k, network in enumerate(networks)}
     weights = torch.zeros((len(mixes), len(networks)), dtype=torch.float32)
     for p, (parts, _) in enumerate(mixes):
         for network, weight in parts:
-            weights[p, index[id(network)]] += weight
+            weights[p, index[_policy_key(*network)]] += weight
     temperatures = torch.tensor([t for _, t in mixes], dtype=torch.float32)
     generator = torch.Generator(device=device)
     generator.manual_seed(seed)
-    return MixedPolicy([_policy(network) for network in networks], weights.to(device), temperatures.to(device), who, generator)
+    return MixedPolicy([_policy(network, extra) for network, extra in networks], weights.to(device), temperatures.to(device), who, generator)
 
 
 def share_device(device: str | torch.device) -> None:
@@ -434,11 +443,18 @@ def _content(device: torch.device) -> Content:
     return _CONTENTS[str(device)]
 
 
-def _policy(model: ActionScoringNet) -> GreedyPolicy:
-    if model not in _POLICIES:
+def _policy(model: ActionScoringNet, extra: np.ndarray | None = None) -> GreedyPolicy:
+    """The cached policy of `model` reading the constant columns `extra`."""
+    policies = _POLICIES.setdefault(model, {})
+    key = _policy_key(model, extra)[1]
+    if key not in policies:
         device = next(model.parameters()).device
-        _POLICIES[model] = GreedyPolicy(model, _content(device))
-    return _POLICIES[model]
+        policies[key] = GreedyPolicy(model, _content(device), extra=extra)
+    return policies[key]
+
+
+def _policy_key(model: ActionScoringNet, extra: np.ndarray | None) -> tuple[int, bytes | None]:
+    return id(model), None if extra is None else np.asarray(extra, np.float32).tobytes()
 
 
 def forced_choices(engine: Engine, state: State, roots: torch.Tensor, forced: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:
