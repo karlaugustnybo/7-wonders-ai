@@ -51,7 +51,8 @@ import os  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
 from collections import defaultdict  # noqa: E402
-from collections.abc import Iterator  # noqa: E402
+from collections.abc import Generator, Iterator  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -127,6 +128,12 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] == ["chain"]:
         run_chain(argv[1:])
         return
+    if argv[:1] == ["pipe-bench"]:
+        # A measurement: base and new code alternate in one run (pipe_bench).
+        from . import pipe_bench
+
+        pipe_bench.main(argv[1:])
+        return
     if argv[:1] in (["label"], ["fit"]):
         from . import offline_exit
 
@@ -173,7 +180,8 @@ def main(argv: list[str] | None = None) -> None:
     venvs = make_venvs(args)
     model = initial_model(args, venvs[0]).to(args.device)
     assert action_net.plays_canonical(model) == args.canonical_payments, "the tables and the model disagree on payments"
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    # Fused Adam: one kernel per step instead of several per parameter.
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, fused=torch.device(args.device).type == "cuda")
     out = Path(args.out)
     best = -math.inf
     t0 = time.time()
@@ -400,6 +408,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     # Self-play (PPO).
     ap.add_argument("--games", type=int, default=256, help="selfplay: finished tables per iteration")
     ap.add_argument(
+        "--sync-tables",
+        action="store_true",
+        help="selfplay/td: re-deal every started table when an iteration begins, so each trains on whole games;"
+        " without it tables drift apart and about half of the moves played land in no update",
+    )
+    ap.add_argument(
+        "--parallel-tables",
+        action="store_true",
+        help="selfplay: play each player count in its own thread, so the engine overlaps the forward passes",
+    )
+    ap.add_argument(
         "--self-play-share",
         type=float,
         default=0.25,
@@ -533,6 +552,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         assert args.mode in ("selfplay", "td"), "a league fills selfplay's opponent seats"
         assert args.opponent_share > 0, "a league plays on --opponent-share of the tables"
     assert args.league_size >= 1, "a league keeps at least one past self"
+    if args.parallel_tables:
+        assert args.mode == "selfplay", "--parallel-tables plays selfplay's tables"
+        assert not args.critic and not args.styles and not args.rnad, "--parallel-tables runs the device path alone"
+    if args.sync_tables:
+        assert args.mode in ("selfplay", "td"), "--sync-tables re-deals selfplay's tables"
+        assert args.restart_share == 0, "--sync-tables would re-deal --restart-share's resumed positions"
     assert args.pfsp >= 0, "PFSP's power is not negative"
     if args.mode != "imitate" and not args.init:
         print(f"warning: {args.mode} without --init starts from a random policy")
@@ -763,12 +788,13 @@ class Rows:
     def nbytes(self) -> int:
         return sum(t.numel() * t.element_size() for t in vars(self).values())
 
-    def batch(self, index: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, ...]:
+    def batch(self, index: torch.Tensor, device: torch.device, width: int | None = None) -> tuple[torch.Tensor, ...]:
         """Padded model inputs for rows ``index`` on ``device``: obs, features
         [B, W, F], ids [B, W], hands [B, S, HAND_CARDS]. The padding is built
-        where the rows live (see ``to``)."""
+        where the rows live (see ``to``). ``width``, the widest row's count
+        when the caller knows it, saves reading it back from the device."""
         counts = self.counts[index]
-        slots = torch.arange(int(counts.max()), device=counts.device)
+        slots = torch.arange(int(counts.max()) if width is None else width, device=counts.device)
         valid = slots[None, :] < counts[:, None]
         positions = (self.offsets[index][:, None] + slots[None, :]).clamp(max=len(self.action_ids) - 1)
         features = self.action_features[positions].float() * valid[..., None]
@@ -789,11 +815,16 @@ class Rows:
         times gathers its minibatches there instead of on the CPU."""
         return Rows(**{name: t.to(device) for name, t in vars(self).items()})
 
-    def select(self, index: torch.Tensor) -> Rows:
+    def select(self, index: torch.Tensor, positions: torch.Tensor | None = None) -> Rows:
+        """Rows ``index``, their actions back to back. ``positions``, those
+        actions' indices (``ragged_positions``), saves computing them where
+        the rows live, which on a device means reading the total back."""
         counts = self.counts[index]
         offsets = torch.cumsum(counts, 0) - counts
-        within = torch.arange(int(counts.sum())) - torch.repeat_interleave(offsets, counts)
-        positions = torch.repeat_interleave(self.offsets[index], counts) + within
+        if positions is None:
+            total = int(counts.sum())
+            within = torch.arange(total, device=counts.device) - torch.repeat_interleave(offsets, counts, output_size=total)
+            positions = torch.repeat_interleave(self.offsets[index], counts, output_size=total) + within
         return Rows(
             obs=self.obs[index],
             action_features=self.action_features[positions],
@@ -944,16 +975,16 @@ def greedy_act(model: ActionScoringNet, rows: Rows) -> tuple[torch.Tensor, torch
         return choice, value
     logits, value = flat
     device = logits.device
-    counts = rows.counts.to(device)
-    n = len(counts)
-    row = torch.repeat_interleave(torch.arange(n, device=device), counts)
-    best = torch.full((n,), -math.inf, device=device).scatter_reduce(0, row, logits, "amax")
-    position = torch.arange(len(logits), device=device)
-    at_best = logits == best[row]
-    first = torch.full((n,), len(logits), device=device).scatter_reduce(0, row[at_best], position[at_best], "amin")
-    choice = first - rows.offsets.to(device)
-    assert bool(((choice >= 0) & (choice < counts)).all()), "a row's argmax fell outside its actions"
-    return choice.cpu(), value.float().cpu()
+    n = len(rows)
+    if n == 0:
+        return torch.zeros(0, dtype=torch.int64), torch.zeros(0)
+    # output_size spares reading the total back; one copy returns both results.
+    row = torch.repeat_interleave(torch.arange(n, device=device), rows.counts.to(device), output_size=len(logits))
+    first = segment_argmax(logits, row, rows.offsets.to(device), n)
+    choice_value = torch.stack([first.double(), value.double()]).cpu()
+    choice = choice_value[0].long()
+    assert bool(((choice >= 0) & (choice < rows.counts)).all()), "a row's argmax fell outside its actions"
+    return choice, choice_value[1].float()
 
 
 def sampled_act(model, rows: Rows, temperature: float, rng) -> np.ndarray:
@@ -993,17 +1024,22 @@ def flat_forward(model, rows: Rows) -> tuple[torch.Tensor, torch.Tensor] | None:
     assert torch.equal(rows.offsets, torch.cumsum(rows.counts, 0) - rows.counts), "flat_forward needs back-to-back rows"
     if len(rows) == 0:  # e.g. every searching seat sits this step out
         return torch.zeros(0, device=device), torch.zeros(0, device=device)
+    # Every input goes up before the first chunk runs: a copy from the host
+    # waits for the device, so copying per chunk would stall it each time.
+    obs = rows.obs.to(device)
+    features = rows.action_features.to(device)
+    ids = rows.action_ids.to(device)
+    hands = rows.hands.to(device)
     logits, values = [], []
     for start, stop in contiguous_chunks(rows.counts, INFERENCE_SLOTS):
         first, last = int(rows.offsets[start]), int(rows.offsets[stop - 1] + rows.counts[stop - 1])
-        hands = rows.hands[start:stop].long().to(device)
         chunk_logits, chunk_value = action_net.flat_heads(
             model,
-            rows.obs[start:stop].to(device),
-            rows.action_features[first:last].float().to(device),
-            rows.action_ids[first:last].to(device),
+            obs[start:stop],
+            features[first:last].float(),
+            ids[first:last],
             counts[start:stop],
-            hands,
+            hands[start:stop].long(),
         )
         logits.append(chunk_logits)
         values.append(chunk_value)
@@ -1052,8 +1088,9 @@ def step(venv: py7wonders.VecEnv, choices: np.ndarray) -> tuple[np.ndarray, np.n
 
 
 def aux_targets(scores: np.ndarray) -> np.ndarray:
-    """Per seat ([P, 3]): final points / 50 of the seat and its left and right neighbours."""
-    return np.stack([scores, np.roll(scores, -1), np.roll(scores, 1)], axis=1) / POINTS_SCALE
+    """Per seat ([P, 3], or [E, P, 3] for tables [E, P]): final points / 50
+    of the seat and its left and right neighbours."""
+    return np.stack([scores, np.roll(scores, -1, axis=-1), np.roll(scores, 1, axis=-1)], axis=-1) / POINTS_SCALE
 
 
 def belief_loss(args, model, batch: tuple[torch.Tensor, ...]) -> torch.Tensor:
@@ -1266,97 +1303,479 @@ def learner_seats(seeds: np.ndarray, players: int, self_play_share: float) -> np
 def selfplay_iteration(args, model, optimizer, venvs, rng, clock: Stopwatch, opponents: League, regulariser=None) -> dict:
     """Play ``--games`` tables against teacher and league opponents, then
     update with PPO (selfplay) or toward TD(lambda) returns (td)."""
-    collected: list[Rows] = []
-    learner_rank: list[float] = []
-    league_member: list[int] = []  # per finished league game, for PFSP
-    league_rank: list[float] = []
     weights = opponents.weights()
     # Opponent rows are cut from the learner's, so fetch hands for whoever reads more.
     slots = max([action_net.hand_slots(model)] + [acting_hand_slots(o.model) for o in opponents.members])
-    finished = steps = fork_count = 0
+    on_device = acts_on_device(args, model, opponents)
+    # The host path's helpers (styles, the critic's cache) are not made for threads.
+    assert on_device or not args.parallel_tables, "--parallel-tables needs every seat on the device path"
     games_per_venv = max(1, args.games // len(venvs))
-    for venv in venvs:
-        players = venv.players
-        pending = Pending(venv.num_envs)
-        done_here = 0
-        # No table finishes before step 18, so the fork always happens.
-        fork_at = rng.integers(FORK_AT_MAX) if args.fork_groups else -1
-        # A table finishes in ~20 steps; the bound only guards against a stall.
-        for t in range(100 * games_per_venv):
-            if done_here >= games_per_venv:
-                break
-            steps += 1
-            if t == fork_at:
-                with clock("fork"):
-                    forked = fork_rows(args, model, venv, rng, slots)
-                    fork_count += sum(len(rows) for rows in forked)
-                    collected.extend(forked)
-            with clock("book"):
-                seeds = np.array(venv.seeds(), np.uint64)
-                table_learner = learner_seats(seeds, players, args.self_play_share)
-                learner = table_learner.reshape(-1)
-                # The checkpoint playing each non-learner seat; -1 for the teacher (or the learner).
-                table_opponent = opponent_table(seeds, args.opponent_share, weights)
-                seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
-                table_style = seat_styles(seeds, players, args.styles, style_bank(args.styles_from))
-            with clock("table"):
-                rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
-                choices = np.frombuffer(venv.agent_choices(args.teacher), np.int32).copy()
-            if len(opponents):
-                with clock("act"):
-                    row_opponent = seat_opponent[seat_index]
-                    for k, opponent in enumerate(opponents.members):
-                        theirs = np.nonzero(row_opponent == k)[0]
-                        if len(theirs):
-                            choices[seat_index[theirs]] = opponent.act(rows.select(torch.from_numpy(theirs)), rng)
-                    own = np.nonzero(row_opponent < 0)[0]
-                    rows, seat_index = rows.select(torch.from_numpy(own)), seat_index[own]
-            if len(rows):
-                if args.styles:
-                    rows.obs = torch.cat([rows.obs, torch.from_numpy(table_style.reshape(len(learner), -1)[seat_index])], 1)
-                with clock("act"):
-                    if args.mode == "td":
-                        rows.target, rows.logp, rows.value = value_act(model, rows, args.temperature)
-                    else:
-                        rows.target, rows.logp, rows.value = policy_act(model, rows, sample=True)
-                    if args.rnad:
-                        # R-NaD's regularised reward: pay for drifting from the reference policy.
-                        rows.reward = -args.rnad * (rows.logp - chosen_logp(regulariser, rows, rows.target))
-                if args.shaping:
-                    with clock("book"):
-                        rows.potential = torch.from_numpy(args.shaping * margins(venv)[seat_index])
-                if args.critic:
-                    with clock("act"):
-                        # The critic predicts the rank score; the shaped return still to come is that minus the potential.
-                        rows.value = torch.from_numpy(value_net.estimate(args.critic, rows.obs, device_of(model))) - rows.potential
-                with clock("book"):
-                    choices[seat_index] = rows.target.numpy()
-                    pending.add(rows, seat_index, players)
-                    collected.append(rows)
-            with clock("table"):
-                done, rank_score, scores = step(venv, choices)
-            with clock("book"):
-                if args.styles and done.any():
-                    breakdowns = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(venv.num_envs, players, -1)
-                for e in np.nonzero(done)[0]:
-                    reward = final_reward(args, rank_score[e], scores[e])
-                    if args.styles:
-                        reward = reward + style_reward(table_style[e], breakdowns[e])
-                    finish_trajectories(pending.take(e), reward, scores[e], args.gae_lambda)
-                    learner_rank.extend(rank_score[e][table_learner[e]])
-                    if table_opponent[e] >= 0 and not table_learner[e].all():
-                        league_member.append(table_opponent[e])
-                        league_rank.append(float(rank_score[e][table_learner[e]].mean()))
-                    done_here += 1
-        finished += done_here
+
+    def play(venv, venv_rng, venv_clock) -> Generator[None, None, TablesPlayed]:
+        return play_tables(args, model, venv, games_per_venv, slots, on_device, opponents.members, weights, venv_rng, venv_clock, regulariser)
+
+    if args.parallel_tables:
+        # Each player count plays in its own thread: the engine and torch both
+        # release the GIL, so one count's step overlaps another's forward pass.
+        # The phase clocks then add up thread time, which exceeds wall time.
+        clocks = [Stopwatch() for _ in venvs]
+        with ThreadPoolExecutor(len(venvs)) as pool:
+            # A generator is not shared between threads: each count draws from its own.
+            rngs = [np.random.default_rng(seed) for seed in rng.integers(2**63, size=len(venvs))]
+            parts = list(pool.map(lambda *a: drain(play(*a)), venvs, rngs, clocks))
+        for venv_clock in clocks:
+            for phase, seconds in venv_clock.seconds.items():
+                clock.seconds[phase] += seconds
+    else:
+        parts = interleave([play(venv, rng, clock) for venv in venvs])
+    with clock("book"):
         # Rows of tables still playing keep NaN targets and are left out.
+        data, counts = finished_data([p for part in parts for p in part.played], [f for part in parts for f in part.forked], device_of(model))
     with clock("update"):
         update = td_update if args.mode == "td" else ppo_update
-        stats = update(args, model, optimizer, collected, rng)
-    opponents.record(np.array(league_member, np.int64), np.array(league_rank))
+        stats = update(args, model, optimizer, data, counts, rng)
+    opponents.record(
+        np.concatenate([m for part in parts for m in part.league_member]).astype(np.int64),
+        np.concatenate([r for part in parts for r in part.league_rank]).astype(np.float64),
+    )
+    fork_count = sum(len(rows) for part in parts for rows in part.forked)
     fork = {"fork_rows": fork_count} if args.fork_groups else {}
     league = {"league": len(opponents), "league_rank_min": float(opponents.rank().min())} if len(opponents) else {}
-    return {"games": finished, "steps": steps, "learner_rank": float(np.mean(learner_rank)), **fork, **league, **stats}
+    return {
+        "games": sum(part.games for part in parts),
+        "steps": sum(part.steps for part in parts),
+        "learner_rank": float(np.concatenate([r for part in parts for r in part.learner_rank]).mean()),
+        **fork,
+        **league,
+        **stats,
+    }
+
+
+@dataclass
+class TablesPlayed:
+    """One player count's share of a selfplay iteration (``play_tables``)."""
+
+    played: list[Played]
+    forked: list[Rows]
+    games: int
+    steps: int
+    learner_rank: list[np.ndarray]  # per finished game, the learner seats' rank scores
+    league_member: list[np.ndarray]  # per finished league game, for PFSP
+    league_rank: list[np.ndarray]
+
+
+def interleave(players: list[Generator[None, None, TablesPlayed]]) -> list[TablesPlayed]:
+    """Run ``play_tables`` generators round-robin on this thread until each
+    returns, and return their results in order. While one waits for the
+    device after yielding, the next steps its tables on the host, so the
+    device's work hides behind the engine's without another core."""
+    results: list[TablesPlayed | None] = [None] * len(players)
+    live = list(range(len(players)))
+    while live:
+        for i in list(live):
+            try:
+                next(players[i])
+            except StopIteration as stop:
+                results[i] = stop.value
+                live.remove(i)
+    assert all(r is not None for r in results), "a player count returned nothing"
+    return results
+
+
+def drain(player: Generator[None, None, TablesPlayed]) -> TablesPlayed:
+    """Run one ``play_tables`` generator to its result."""
+    return interleave([player])[0]
+
+
+def play_tables(args, model, venv, games: int, slots: int, on_device: bool, members, weights, rng, clock: Stopwatch, regulariser) -> Generator[None, None, TablesPlayed]:
+    """Step ``venv`` until ``games`` of its tables finish, recording the
+    learner's decisions, then settle their returns. A generator: it yields
+    while the device scores a step's rows, and returns what it played."""
+    players = venv.players
+    if args.sync_tables:
+        with clock("table"):
+            venv.redeal_started()
+    out = TablesPlayed(played=[], forked=[], games=0, steps=0, learner_rank=[], league_member=[], league_rank=[])
+    finishes: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    # No table finishes before step 18, so the fork always happens.
+    fork_at = rng.integers(FORK_AT_MAX) if args.fork_groups else -1
+    # A table finishes in ~20 steps; the bound only guards against a stall.
+    for t in range(100 * games):
+        if out.games >= games:
+            break
+        out.steps += 1
+        if t == fork_at:
+            with clock("fork"):
+                out.forked.extend(fork_rows(args, model, venv, rng, slots))
+        with clock("book"):
+            seeds = np.array(venv.seeds(), np.uint64)
+            table_learner = learner_seats(seeds, players, args.self_play_share)
+            learner = table_learner.reshape(-1)
+            # The checkpoint playing each non-learner seat; -1 for the teacher (or the learner).
+            table_opponent = opponent_table(seeds, args.opponent_share, weights)
+            seat_opponent = np.where(learner, -1, np.repeat(table_opponent, players))
+            table_style = seat_styles(seeds, players, args.styles, style_bank(args.styles_from))
+        with clock("table"):
+            rows, seat_index = observe_rows(venv, learner | (seat_opponent >= 0), False, slots)
+            teacher = ~learner & (seat_opponent < 0)
+            choices = np.frombuffer(venv.agent_choices(args.teacher, teacher.astype(np.uint8).tobytes()), np.int32).copy()
+        with clock("act"):
+            owner = seat_opponent[seat_index]
+            if on_device:
+                pending = act_on_device_launch(model, members, rows, seat_index, owner)
+            else:
+                step_played = act_on_host(args, model, members, rows, seat_index, owner, choices, table_style, rng, regulariser)
+        if on_device:
+            # The device scores these rows while the caller steps another
+            # player count's tables (``interleave``).
+            yield
+            with clock("act"):
+                step_played = pending.finish(choices)
+        if step_played is not None:
+            if args.shaping:
+                with clock("book"):
+                    step_played.potential = args.shaping * margins(venv)[step_played.seat_index]
+            if args.critic:
+                with clock("act"):
+                    # The critic predicts the rank score; the shaped return still to come is that minus the potential.
+                    critic = value_net.estimate(args.critic, step_played.inputs.obs.cpu(), device_of(model))
+                    step_played.value = (critic - step_played.potential).astype(np.float32)
+            step_played.step = t
+            out.played.append(step_played)
+        with clock("table"):
+            done, rank_score, scores = step(venv, choices)
+        with clock("book"):
+            ended = np.nonzero(done)[0]
+            if len(ended) == 0:
+                continue
+            reward = final_reward(args, rank_score[ended], scores[ended])
+            if args.styles:
+                breakdowns = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(venv.num_envs, players, -1)
+                reward = reward + np.stack([style_reward(table_style[e], breakdowns[e]) for e in ended])
+            finishes[t] = (ended, reward, aux_targets(scores[ended]))
+            won = table_learner[ended]
+            out.learner_rank.append(rank_score[ended][won])
+            league = (table_opponent[ended] >= 0) & ~won.all(1)
+            out.league_member.append(table_opponent[ended][league])
+            out.league_rank.append((rank_score[ended] * won).sum(1)[league] / won.sum(1)[league])
+            out.games += len(ended)
+    with clock("book"):
+        settle_games(out.played, finishes, venv.num_envs * players, players, args.gae_lambda)
+    return out
+
+
+@dataclass
+class Played:
+    """One step's learner decisions. ``inputs`` holds what the update reads
+    (obs, actions, the move taken and its log-probability), on the device
+    that scored them; the numpy fields are what GAE reads once the games
+    finish, and ``value_target``/``aux_target`` are its results (NaN for
+    games still playing)."""
+
+    inputs: Rows
+    counts: np.ndarray  # [N] actions per row, int64
+    seat_index: np.ndarray  # [N] table * players + seat
+    value: np.ndarray  # [N] float32: PPO's baseline
+    potential: np.ndarray  # [N] float32 shaping potential when acting
+    reward: np.ndarray  # [N] float32 reward for this step alone
+    step: int = -1
+    value_target: np.ndarray | None = None
+    aux_target: np.ndarray | None = None
+
+
+def acts_on_device(args, model, opponents: League) -> bool:
+    """Whether every seat's network can act in ``act_on_device``: plain
+    PPO with no per-row inputs or rewards computed on the host, and
+    opponents that sample from their own logits at a temperature."""
+    if args.mode != "selfplay" or args.rnad or args.critic or args.styles:
+        return False
+    return type(model) is ActionScoringNet and all(samples_on_device(member) for member in opponents.members)
+
+
+def samples_on_device(persona) -> bool:
+    return (
+        type(persona.model) is ActionScoringNet
+        and persona.anchor is None
+        and not persona.bias.any()
+        and persona.style is None
+        and persona.rating is None
+        and persona.latent is None
+    )
+
+
+def act_on_device(model, members: list, rows: Rows, seat_index: np.ndarray, owner: np.ndarray, choices: np.ndarray) -> Played | None:
+    """``act_on_device_launch`` and its ``finish`` back to back."""
+    return act_on_device_launch(model, members, rows, seat_index, owner).finish(choices)
+
+
+@dataclass
+class PendingAct:
+    """``act_on_device_launch``'s moves on their way back from the device."""
+
+    back: torch.Tensor  # [rows] moves, then the learner's values, float32 on the host
+    ready: torch.cuda.Event | None  # recorded after the copy back; None when nothing is in flight
+    seat_index: np.ndarray
+    learner: Played | None  # its ``value`` is filled in by ``finish``
+
+    def finish(self, choices: np.ndarray) -> Played | None:
+        """Wait for the copy back, write the moves into ``choices`` and
+        return the learner's decisions (None when it had no rows)."""
+        if self.ready is not None:
+            self.ready.synchronize()
+        back = self.back.numpy()
+        n = len(self.seat_index)
+        assert len(back) == n + (0 if self.learner is None else len(self.learner.seat_index)), "copy back has the wrong length"
+        choices[self.seat_index] = back[:n].astype(np.int32)
+        if self.learner is not None:
+            self.learner.value = back[n:].astype(np.float32)
+        return self.learner
+
+
+def act_on_device_launch(model, members: list, rows: Rows, seat_index: np.ndarray, owner: np.ndarray) -> PendingAct:
+    """Every acting row's move in one round trip to the device: the rows go
+    there in one upload, each owner's network scores its own rows (``owner``
+    -1 is the learner, which samples from its policy; k is league member k,
+    which samples at its temperature, greedy at 0), and the moves come back
+    in one copy with the learner's values. The copy back is only started:
+    the host is free until ``PendingAct.finish``, so another player count's
+    tables can step while the device works. The learner's rows stay on the
+    device for the update.
+
+    The same moves as ``act_on_host`` in distribution: Gumbel-max draws
+    from softmax(logits / temperature) like ``sample_moves`` and
+    ``Categorical``, on the device instead of the host."""
+    if len(rows) == 0:
+        return PendingAct(torch.zeros(0), None, seat_index, None)
+    device = device_of(model)
+    counts = rows.counts.numpy()
+    offsets = rows.offsets.numpy()
+    owners = [k for k in [-1, *range(len(members))] if (owner == k).any()]
+    index = [np.nonzero(owner == k)[0] for k in owners]
+    # Everything the step reads goes up before any kernel runs: a copy from
+    # pageable memory waits for the device, which is idle only now.
+    parts = []
+    for rows_k in index:
+        counts_k = counts[rows_k]
+        parts += [rows_k, ragged_positions(offsets[rows_k], counts_k), counts_k, np.repeat(np.arange(len(rows_k)), counts_k)]
+    packed = torch.from_numpy(np.concatenate(parts)).to(device).split([len(p) for p in parts])
+    obs = rows.obs.to(device)
+    features = rows.action_features.to(device)
+    ids = rows.action_ids.to(device)
+    hands = rows.hands.to(device)
+    chosen = torch.empty(len(rows), dtype=torch.int64, device=device)
+    learner = None
+    with torch.no_grad():
+        for g, k in enumerate(owners):
+            rows_d, positions_d, counts_d, row_d = packed[4 * g : 4 * g + 4]
+            net = model if k < 0 else members[k].model
+            obs_k, features_k, ids_k, hands_k = obs[rows_d], features[positions_d], ids[positions_d], hands[rows_d]
+            logits, value = flat_scores(net, obs_k, features_k, ids_k, counts_d, hands_k.long(), counts[index[g]])
+            local_offsets = torch.cumsum(counts_d, 0) - counts_d
+            temperature = 1.0 if k < 0 else members[k].temperature
+            scores = logits if temperature == 0 else logits / temperature + gumbel_noise(logits)
+            choice = segment_argmax(scores, row_d, local_offsets, len(index[g]))
+            chosen[rows_d] = choice
+            if k < 0:
+                logp = logits[local_offsets + choice] - segment_logsumexp(logits, row_d, len(index[g]))
+                learner = (g, obs_k, features_k, ids_k, counts_d, local_offsets, hands_k, choice, logp, value)
+        # One copy back, the only wait on the device this step. Without
+        # blocking, the copy lands in pinned memory, so the event says when.
+        back = torch.cat([chosen.float()] + ([] if learner is None else [learner[-1].float()])).to("cpu", non_blocking=True)
+    ready = None
+    if device.type == "cuda":
+        ready = torch.cuda.Event()
+        ready.record()
+    if learner is None:
+        return PendingAct(back, ready, seat_index, None)
+    g, obs_k, features_k, ids_k, counts_d, local_offsets, hands_k, choice, logp, _ = learner
+    n = len(index[g])
+    inputs = Rows(
+        obs=obs_k,
+        action_features=features_k,
+        action_ids=ids_k,
+        offsets=local_offsets,
+        counts=counts_d,
+        target=choice,
+        value_target=obs_k.new_empty(0),
+        logp=logp,
+        value=obs_k.new_empty(0),
+        aux_target=obs_k.new_empty(0),
+        policy_target=obs_k.new_empty(0),
+        potential=obs_k.new_empty(0),
+        reward=obs_k.new_empty(0),
+        hands=hands_k,
+    )
+    zeros = np.zeros(n, np.float32)
+    played = Played(inputs, counts[index[g]], seat_index[index[g]], np.empty(0, np.float32), zeros, zeros.copy())
+    return PendingAct(back, ready, seat_index, played)
+
+
+def act_on_host(args, model, members: list, rows: Rows, seat_index, owner, choices, table_style, rng, regulariser) -> Played | None:
+    """``act_on_device``'s job for what it cannot run there: league members
+    with biases, anchors or styles, the critic, R-NaD, style inputs and TD
+    (``acts_on_device``). Rows are cut on the host and each network's moves
+    come back separately."""
+    for k, member in enumerate(members):
+        theirs = np.nonzero(owner == k)[0]
+        if len(theirs):
+            choices[seat_index[theirs]] = member.act(rows.select(torch.from_numpy(theirs)), rng)
+    own = np.nonzero(owner < 0)[0]
+    if len(own) == 0:
+        return None
+    rows, seat_index = rows.select(torch.from_numpy(own)), seat_index[own]
+    if args.styles:
+        rows.obs = torch.cat([rows.obs, torch.from_numpy(table_style.reshape(len(choices), -1)[seat_index])], 1)
+    if args.mode == "td":
+        rows.target, rows.logp, rows.value = value_act(model, rows, args.temperature)
+    else:
+        rows.target, rows.logp, rows.value = policy_act(model, rows, sample=True)
+    if args.rnad:
+        # R-NaD's regularised reward: pay for drifting from the reference policy.
+        rows.reward = -args.rnad * (rows.logp - chosen_logp(regulariser, rows, rows.target))
+    choices[seat_index] = rows.target.numpy()
+    n = len(rows)
+    return Played(rows, rows.counts.numpy(), seat_index, rows.value.numpy().astype(np.float32), np.zeros(n, np.float32), rows.reward.numpy().astype(np.float32))
+
+
+def flat_scores(model, obs, features, ids, counts_d, hands, counts: np.ndarray) -> tuple[torch.Tensor, torch.Tensor]:
+    """``flat_forward`` on rows already on the device, in chunks of at most
+    ``INFERENCE_SLOTS`` actions cut by the host's copy of ``counts``."""
+    if len(counts) == 0:
+        return obs.new_zeros(0), obs.new_zeros(0)
+    ends = np.cumsum(counts)
+    logits, values = [], []
+    for start, stop in contiguous_chunks(torch.from_numpy(counts), INFERENCE_SLOTS):
+        first, last = int(ends[start] - counts[start]), int(ends[stop - 1])
+        chunk_logits, chunk_value = action_net.flat_heads(
+            model, obs[start:stop], features[first:last].float(), ids[first:last], counts_d[start:stop], hands[start:stop]
+        )
+        logits.append(chunk_logits)
+        values.append(chunk_value)
+    return torch.cat(logits), torch.cat(values)
+
+
+def ragged_positions(offsets: np.ndarray, counts: np.ndarray) -> np.ndarray:
+    """The indices of rows' actions back to back: row ``i``'s are
+    ``offsets[i] : offsets[i] + counts[i]``."""
+    starts = np.cumsum(counts) - counts
+    return np.arange(int(counts.sum())) + np.repeat(offsets - starts, counts)
+
+
+def gumbel_noise(logits: torch.Tensor) -> torch.Tensor:
+    """Standard Gumbel noise like ``logits``: -log of an Exp(1) draw, kept
+    off zero so a draw is never infinite."""
+    return -torch.empty_like(logits).exponential_().clamp_min_(torch.finfo(logits.dtype).tiny).log_()
+
+
+def segment_argmax(scores: torch.Tensor, row: torch.Tensor, offsets: torch.Tensor, n: int) -> torch.Tensor:
+    """Per row, the index among its actions of its highest score, the first
+    on ties like ``argmax``; ``row`` maps each action to its row. Nothing
+    is read back to the host."""
+    best = torch.full((n,), -math.inf, device=scores.device).scatter_reduce(0, row, scores, "amax")
+    position = torch.arange(len(scores), device=scores.device)
+    candidate = torch.where(scores == best[row], position, len(scores))
+    first = torch.full((n,), len(scores), device=scores.device).scatter_reduce(0, row, candidate, "amin")
+    return first - offsets
+
+
+def segment_logsumexp(logits: torch.Tensor, row: torch.Tensor, n: int) -> torch.Tensor:
+    """Per row, the logsumexp of its actions' logits."""
+    best = torch.full((n,), -math.inf, device=logits.device).scatter_reduce(0, row, logits, "amax")
+    total = torch.zeros(n, device=logits.device).scatter_add_(0, row, (logits - best[row]).exp())
+    return best + total.log()
+
+
+def settle_games(played: list[Played], finishes: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]], seats: int, players: int, lam: float) -> None:
+    """GAE (gamma = 1) per seat over one VecEnv's batch of steps. The reward
+    is the final rank score, plus each step's own ``reward`` and the change
+    in ``potential`` (zero at the end), which are both zero unless --rnad
+    or --shaping set them. Shaping by a potential telescopes, so it leaves
+    the return's optimum alone and only spreads credit over the game (Ng et
+    al. 1999).
+
+    ``finishes[t]`` lists the tables that finished at step ``t`` with each
+    seat's final reward [n, P] and aux targets [n, P, AUX_OUTPUTS]. Walking
+    the steps backwards, a finish starts its seats' trajectories, so the
+    rows of step ``t`` belong to the game that ends at or after it, and
+    rows after a table's last finish stay unfinished (NaN).
+
+    Writes the return target into ``value_target``; the advantage is
+    recovered as ``value_target - value``. When ``value`` holds the chosen
+    action's value (td), the same recursion gives the TD(lambda) target.
+    The arithmetic runs in float64 in the order a per-seat loop would.
+    """
+    live = np.zeros(seats, bool)
+    next_value = np.zeros(seats)
+    next_potential = np.zeros(seats)
+    advantage = np.zeros(seats)
+    aux = np.full((seats, action_net.AUX_OUTPUTS), np.nan, np.float32)
+    by_step = {p.step: p for p in played}
+    assert len(by_step) == len(played), "one learner step per VecEnv step"
+    for t in sorted(set(finishes) | set(by_step), reverse=True):
+        if t in finishes:
+            tables, reward, aux_t = finishes[t]
+            seat = (tables[:, None] * players + np.arange(players)).reshape(-1)
+            live[seat] = True
+            next_value[seat] = reward.reshape(-1)
+            next_potential[seat] = 0.0
+            advantage[seat] = 0.0
+            aux[seat] = aux_t.reshape(-1, action_net.AUX_OUTPUTS)
+        p = by_step.get(t)
+        if p is None:
+            continue
+        s = p.seat_index
+        v = p.value.astype(np.float64)
+        potential = p.potential.astype(np.float64)
+        delta = p.reward.astype(np.float64) + (next_potential[s] - potential) + next_value[s] - v
+        advantage[s] = delta + lam * advantage[s]
+        p.value_target = np.where(live[s], advantage[s] + v, np.nan).astype(np.float32)
+        p.aux_target = np.where(live[s][:, None], aux[s], np.nan).astype(np.float32)
+        next_value[s] = v
+        next_potential[s] = potential
+
+
+def finished_data(played: list[Played], forked: list[Rows], device: torch.device) -> tuple[Rows, np.ndarray]:
+    """Every learner row whose game finished, and the forked rows, as one
+    ``Rows`` on ``device`` with its action counts on the host. The host's
+    copies of the indices go up in one piece, so nothing is read back."""
+    counts = np.concatenate([p.counts for p in played] + [f.counts.numpy() for f in forked])
+    value_target = np.concatenate([p.value_target for p in played] + [f.value_target.numpy() for f in forked])
+    keep = np.nonzero(~np.isnan(value_target))[0]
+    assert len(keep), "no finished learner games this iteration; raise --games"
+
+    def host(name: str) -> np.ndarray:
+        return np.concatenate([getattr(p, name) for p in played] + [getattr(f, name).numpy() for f in forked])
+
+    def joined(name: str) -> torch.Tensor:
+        return torch.cat([getattr(p.inputs, name).to(device) for p in played] + [getattr(f, name).to(device) for f in forked])
+
+    n = len(counts)
+    offsets = np.cumsum(counts) - counts
+    positions = ragged_positions(offsets[keep], counts[keep])
+    indices = torch.from_numpy(np.concatenate([keep, positions, offsets, counts])).to(device)
+    keep_d, positions_d, offsets_d, counts_d = indices.split([len(keep), len(positions), n, n])
+    side = torch.from_numpy(
+        np.concatenate([host("value"), value_target, host("potential"), host("reward"), host("aux_target").reshape(-1)]).astype(np.float32)
+    ).to(device)
+    value, value_target_d, potential, reward, aux_target = side.split([n, n, n, n, n * action_net.AUX_OUTPUTS])
+    features = joined("action_features")
+    rows = Rows(
+        obs=joined("obs"),
+        action_features=features,
+        action_ids=joined("action_ids"),
+        offsets=offsets_d,
+        counts=counts_d,
+        target=joined("target"),
+        value_target=value_target_d,
+        logp=joined("logp"),
+        value=value,
+        aux_target=aux_target.reshape(n, action_net.AUX_OUTPUTS),
+        policy_target=features.new_zeros(len(features), dtype=torch.float32),
+        potential=potential,
+        reward=reward,
+        hands=joined("hands"),
+    )
+    return rows.select(keep_d, positions_d), counts[keep]
 
 
 def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> list[Rows]:
@@ -1410,7 +1829,7 @@ def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> lis
     for rows, seat_index in played:
         # The shaping potential telescopes to minus its value at this step,
         # the same in every copy: it leaves the advantage alone and gives
-        # the shaped value head its usual target (see finish_trajectories).
+        # the shaped value head its usual target (see settle_games).
         rows.value_target = torch.from_numpy(final[seat_index]) - rows.potential
         rows.value = torch.from_numpy(sibling_mean[seat_index]) - rows.potential
         rows.aux_target = torch.from_numpy(aux[seat_index])
@@ -1418,13 +1837,13 @@ def fork_rows(args, model, venv: py7wonders.VecEnv, rng, hand_slots: int) -> lis
 
 
 def final_reward(args, rank_score: np.ndarray, scores: np.ndarray) -> np.ndarray:
-    """Per seat [P]: the rank score, plus --margin-reward times the seat's
+    """Per seat [P] (or [E, P] for several tables): the rank score, plus --margin-reward times the seat's
     final points minus its opponents' mean, / POINTS_SCALE. The margin
     separates a narrow loss from a rout, so it carries more signal per game
     than the rank alone, but it also changes what the policy optimises."""
     if not args.margin_reward:
         return rank_score
-    others = (scores.sum() - scores) / (len(scores) - 1)
+    others = (scores.sum(-1, keepdims=True) - scores) / (scores.shape[-1] - 1)
     return (rank_score + args.margin_reward * (scores - others) / POINTS_SCALE).astype(np.float32)
 
 
@@ -1497,46 +1916,12 @@ def chosen_logp(model, rows: Rows, actions: torch.Tensor) -> torch.Tensor:
     return logp
 
 
-def finish_trajectories(rows: list[tuple[Targets, int, int]], rank_score: np.ndarray, scores: np.ndarray, lam: float) -> None:
-    """GAE (gamma = 1) per seat. The reward is the final rank score, plus
-    each step's own ``reward`` and the change in ``potential`` (zero at the
-    end), which are both zero unless --rnad or --shaping set them. Shaping
-    by a potential telescopes, so it leaves the return's optimum alone and
-    only spreads credit over the game (Ng et al. 1999).
+def ppo_update(args, model, optimizer, data: Rows, counts: np.ndarray, rng) -> dict:
+    """Clipped PPO over every finished-game row, in width-grouped minibatches.
 
-    Writes the return target into ``value_target``; the advantage is
-    recovered as ``value_target - value``. When ``value`` holds the chosen
-    action's value (td), the same recursion gives the TD(lambda) target.
-    """
-    aux = aux_targets(scores)
-    by_seat: dict[int, list[tuple[Targets, int]]] = {}
-    for targets, i, seat in rows:
-        by_seat.setdefault(seat, []).append((targets, i))
-    for seat, trajectory in by_seat.items():
-        next_value = float(rank_score[seat])
-        next_potential = 0.0
-        advantage = 0.0
-        for targets, i in reversed(trajectory):
-            v = float(targets.value[i])
-            potential = float(targets.potential[i])
-            delta = float(targets.reward[i]) + (next_potential - potential) + next_value - v
-            advantage = delta + lam * advantage
-            targets.value_target[i] = advantage + v
-            targets.aux_target[i] = aux[seat]
-            next_value, next_potential = v, potential
-
-
-def finished_rows(collected: list[Rows]) -> Rows:
-    """Every collected row whose table finished (targets set)."""
-    data = concat(collected)
-    data = data.select(torch.nonzero(~torch.isnan(data.value_target)).squeeze(-1))
-    assert len(data), "no finished learner games this iteration; raise --games"
-    return data
-
-
-def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
-    """Clipped PPO over every finished-game row, in width-grouped minibatches."""
-    data = finished_rows(collected)
+    ``counts`` is the host's copy of ``data.counts``: the minibatches are cut
+    on the host and go up in one piece, and the device is read back once
+    per epoch, for the KL early stop, not once per minibatch."""
     device = device_of(model)
     on_device = data.to(device)
     advantage = on_device.value_target - on_device.value
@@ -1546,22 +1931,22 @@ def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
     value_target = on_device.value_target
     points = on_device.aux_target
     model.train()
-    totals = {"pi_loss": 0.0, "v_loss": 0.0, "entropy": 0.0, "aux_loss": 0.0, "belief_loss": 0.0}
+    names = ("pi_loss", "v_loss", "entropy", "aux_loss", "belief_loss")
+    totals = torch.zeros(len(names), device=device)
     batches = epochs = 0
     kl = 0.0
-    for _ in range(args.ppo_epochs):
+    for groups, widths in minibatches(counts, args.minibatch_slots, args.ppo_epochs, rng, device):
         epochs += 1
-        kl_sum = 0.0
-        groups = width_groups(data.counts, args.minibatch_slots, rng)
-        for index in groups:
-            index = index.to(device)
+        kl_sum = torch.zeros((), device=device)
+        for index, width in zip(groups, widths):
             # bf16 autocast for the network only; the losses stay in float32.
-            batch = on_device.batch(index, device)
+            batch = on_device.batch(index, device, width)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=args.amp):
                 logits, value, aux = model.heads(*batch)
             logits, value = logits.float(), value.float()
             aux = None if aux is None else aux.float()
-            dist = torch.distributions.Categorical(logits=logits)
+            # Validation reads the device back twice per minibatch; the targets are legal by construction.
+            dist = torch.distributions.Categorical(logits=logits, validate_args=False)
             logp = dist.log_prob(target[index])
             ratio = torch.exp(logp - old_logp[index])
             adv = advantage[index]
@@ -1576,18 +1961,29 @@ def ppo_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
-            kl_sum += (old_logp[index] - logp).mean().item()
-            totals["pi_loss"] += pi_loss.item()
-            totals["v_loss"] += v_loss.item()
-            totals["entropy"] += entropy.item()
-            totals["aux_loss"] += points_loss.item()
-            totals["belief_loss"] += beliefs.item()
+            kl_sum += (old_logp[index] - logp).mean().detach()
+            totals += torch.stack([pi_loss, v_loss, entropy, points_loss, beliefs]).detach()
             batches += 1
-        kl = kl_sum / len(groups)
+        kl = float(kl_sum) / len(groups)
         if kl > args.kl_max:
             break
     model.eval()
-    return {"rows": len(data), **{k: v / batches for k, v in totals.items()}, "kl": kl, "epochs": epochs}
+    means = (totals / batches).tolist()
+    return {"rows": len(data), **dict(zip(names, means)), "kl": kl, "epochs": epochs}
+
+
+def minibatches(counts: np.ndarray, slots_max: int, epochs: int, rng, device: torch.device) -> Iterator[tuple[list[torch.Tensor], list[int]]]:
+    """Per epoch, ``width_groups``' minibatches as index tensors on
+    ``device`` and each one's widest row. Every epoch's indices go up in one
+    copy before the first runs: a copy from the host waits for the device,
+    so copying between minibatches would stall it."""
+    plans = [width_groups(torch.from_numpy(counts), slots_max, rng) for _ in range(epochs)]
+    sizes = [len(index) for plan in plans for index in plan]
+    flat = torch.cat([index for plan in plans for index in plan]).to(device).split(sizes)
+    at = 0
+    for plan in plans:
+        yield list(flat[at : at + len(plan)]), [int(counts[index.numpy()].max()) for index in plan]
+        at += len(plan)
 
 
 def value_act(model, rows: Rows, temperature: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -1614,10 +2010,9 @@ def value_act(model, rows: Rows, temperature: float) -> tuple[torch.Tensor, torc
     return choice, logp, value
 
 
-def td_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
+def td_update(args, model, optimizer, data: Rows, counts: np.ndarray, rng) -> dict:
     """Regress each chosen action's value toward its TD(lambda) return; the
     state value head learns the same target as a baseline and for search."""
-    data = finished_rows(collected)
     device = device_of(model)
     on_device = data.to(device)
     target = on_device.target
@@ -1626,10 +2021,9 @@ def td_update(args, model, optimizer, collected: list[Rows], rng) -> dict:
     model.train()
     totals = {"q_loss": 0.0, "v_loss": 0.0, "aux_loss": 0.0}
     batches = 0
-    for _ in range(args.epochs):
-        for index in width_groups(data.counts, args.minibatch_slots, rng):
-            index = index.to(device)
-            logits, value, aux = model.heads(*on_device.batch(index, device))
+    for groups, widths in minibatches(counts, args.minibatch_slots, args.epochs, rng, device):
+        for index, width in zip(groups, widths):
+            logits, value, aux = model.heads(*on_device.batch(index, device, width))
             q = torch.sigmoid(logits.gather(1, target[index][:, None]).squeeze(1))
             q_loss = F.mse_loss(q, value_target[index])
             v_loss = F.mse_loss(value, value_target[index])
@@ -2195,7 +2589,7 @@ def mcts_root_results(tree: MctsTree, rows: Rows, keys: np.ndarray, logits: np.n
 def unshaped_value(model, venv: py7wonders.VecEnv, seat_index: np.ndarray, value: np.ndarray) -> np.ndarray:
     """The value head's estimate as a rank score, for search. A network
     trained with ``--shaping S`` learns the return rank - S * margin (the
-    potential telescopes, see ``finish_trajectories``), so its estimate at
+    potential telescopes, see ``settle_games``), so its estimate at
     seats ``seat_index`` of ``venv`` gets that potential back. Without it, a
     search prefers moves that lose points now, since those raise the shaped
     value."""
