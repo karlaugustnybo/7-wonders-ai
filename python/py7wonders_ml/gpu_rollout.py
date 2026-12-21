@@ -277,6 +277,7 @@ def _run(layers, x: torch.Tensor) -> torch.Tensor:
 @dataclass
 class Rollout:
     rank_score: torch.Tensor  # [T, N] float32, each seat's final rank score
+    points: torch.Tensor  # [T, N] float32, each seat's final points
     decisions: int  # seat decisions played (acting seats summed over steps)
     steps: int
 
@@ -291,19 +292,21 @@ def play_out(engine: Engine, state: State, policy: GreedyPolicy | MixedPolicy, f
     t, n = state.tables, state.players
     dev = engine.device
     rank_score = torch.zeros((t, n), dtype=torch.float32, device=dev)
+    points = torch.zeros((t, n), dtype=torch.float32, device=dev)
     pending = (state.phase != PHASE_OVER) & ~state.retired
     decisions = torch.zeros((), dtype=torch.int64, device=dev)
     for step in range(STEPS_MAX):
         if not bool(pending.any()):
-            return Rollout(rank_score, int(decisions), step)
+            return Rollout(rank_score, points, int(decisions), step)
         d = engine.derive(state)
         legal = engine.legal(state, d)
         choice = policy.choose(engine, state, d, legal)
         if step == 0 and forced is not None:
             choice = torch.where(forced >= 0, forced, choice)
         decisions += (choice >= 0).sum()
-        done, rank, _ = engine.step(state, d, legal, choice)
+        done, rank, scores = engine.step(state, d, legal, choice)
         rank_score = torch.where(done.unsqueeze(1), rank, rank_score)
+        points = torch.where(done.unsqueeze(1), scores.float(), points)
         pending &= ~done
     raise AssertionError(f"rollouts did not finish in {STEPS_MAX} steps")
 
@@ -355,6 +358,28 @@ def rollout_values(
     table `i` persona `continuation[i, s]`. `own`, when given, plays the
     roots' later moves greedily in place of `model`. Sampling draws its
     seed from `rng`. Returns the roots' rank scores [tables]."""
+    return rollout_results(model, branches, seats, forced, counts, personas, continuation, temperature, rng, own)[0]
+
+
+def rollout_results(
+    model: ActionScoringNet,
+    branches: list[py7wonders.VecEnv],
+    seats: np.ndarray,
+    forced: np.ndarray,
+    counts: np.ndarray,
+    personas: list | None = None,
+    continuation: np.ndarray | None = None,
+    temperature: float = 0.0,
+    rng: np.random.Generator | None = None,
+    own: ActionScoringNet | None = None,
+    roots_persona: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """`rollout_values` with the roots' final points as well: (rank scores,
+    points) [tables]. With `roots_persona` the roots play on as their
+    `continuation` persona does (a person going on playing, `real_regret`'s
+    people continuation) in place of `model` greedy."""
+    assert not roots_persona or personas is not None, "roots play a persona only among personas"
+    assert not roots_persona or own is None, "roots play either their persona or own"
     players = branches[0].players
     assert all(branch.players == players for branch in branches), "one batch has one player count"
     # concatenate copies, so torch gets a writable array.
@@ -370,15 +395,17 @@ def rollout_values(
             policy = _policy(model)
         else:
             assert rng is not None, "sampled seats draw their seed from a generator"
-            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)), own)
+            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)), own, roots_persona)
         result = play_out(engine, state, policy, choice)
-        value = result.rank_score[torch.arange(state.tables, device=device), roots].cpu().numpy()
+        at = torch.arange(state.tables, device=device)
+        value = result.rank_score[at, roots].cpu().numpy()
+        points = result.points[at, roots].cpu().numpy()
     if device.type == "cuda":
         # Hand this round's peak back: runs sharing the GPU rarely peak at once,
         # but each one's caching allocator would otherwise hold its peak forever.
-        del state, result, choice, roots, policy
+        del state, result, choice, roots, policy, at
         torch.cuda.empty_cache()
-    return value
+    return value, points
 
 
 def mixed_policy(
@@ -390,10 +417,12 @@ def mixed_policy(
     players: int,
     seed: int,
     own: ActionScoringNet | None = None,
+    roots_persona: bool = False,
 ) -> MixedPolicy:
     """`rollout_values`' seats as a `MixedPolicy`: persona 0, `own` (or
-    `model`) greedy, at the roots; persona 1 + `continuation[i, s]`
-    elsewhere, or `model` at `temperature` without personas."""
+    `model`) greedy, at the roots, unless `roots_persona`; persona 1 +
+    `continuation[i, s]` elsewhere, or `model` at `temperature` without
+    personas."""
     tables = len(roots)
     device = roots.device
     if personas is None:
@@ -410,7 +439,8 @@ def mixed_policy(
             anchor = [] if persona.anchor is None else [((persona.anchor, None), persona.anchor_weight)]
             mixes.append(([((persona.model, persona.extra_columns()), 1.0), *anchor], persona.temperature))
         who = 1 + torch.as_tensor(continuation, dtype=torch.int64, device=device)
-    who[torch.arange(tables, device=device), roots] = 0
+    if not roots_persona:
+        who[torch.arange(tables, device=device), roots] = 0
     mixes.insert(0, ([((model if own is None else own, None), 1.0)], 0.0))
     # Each (network, extra columns) once: personas sharing one share its forward pass.
     networks = list({_policy_key(*network): network for parts, _ in mixes for network, _ in parts}.values())

@@ -10,10 +10,13 @@ with each seat's BGA rating; never test):
    ``real_regret judge`` played out every decision of these games; a seat's
    regret is what the search says the advice was worth over the person's
    moves. Only part of it shows up at real tables (EXPERIMENTS.md, c1-c3),
-   so a seat's real points are raised by the transfer times its regret: the
-   network's top move and the search's extra over it each at their own rate,
+   so a seat's real points are raised by the transfer times its regret,
    fitted on the same seats as real points relative to the table against
-   regret relative to the table. The raised seat meets its table's real
+   regret against the advice relative to the table. One rate: the search's
+   extra over the network's top move is Q(advice) - Q(top) whatever the
+   person played, so a rate of its own would measure which positions the
+   search disagrees in, not what following it is worth (outside review #3;
+   two rates read 1689, one 1694). The raised seat meets its table's real
    points and real ratings; its performance rating is the estimate. The
    bootstrap resamples games and refits the transfer in every draw.
    A seat's regret is a sum of search means over a few dozen worlds, so
@@ -26,7 +29,12 @@ Observational: the transfer is a regression across seats, the other seats'
 points are held as they were, and the judged moves are the person's, from
 the person's positions. Prints aggregates only.
 
-    cd python && uv run python -m py7wonders_ml.val_rating GAMES.json.gz REGRET.json
+    cd python && uv run python -m py7wonders_ml.val_rating GAMES.json.gz REGRET.json [--advisor top8@256]
+
+``--advisor`` reads a wide judge's file (``real_regret judge
+--pick-candidates``): the advice is that pick variant's, and every one of
+the ruler's worlds measures the regrets. Without it the advice is picked on
+the first half of the worlds and measured on the second.
 """
 
 from __future__ import annotations
@@ -51,6 +59,7 @@ def main() -> None:
     ap.add_argument("regret", type=Path, help="real_regret judge output on those games")
     ap.add_argument("--z", type=float, default=1.0, help="the app's gate (real_regret_analysis --z)")
     ap.add_argument("--boot", type=int, default=500)
+    ap.add_argument("--advisor", help="a wide judge's pick variant, e.g. top8@256 (real_regret judge --pick-candidates)")
     args = ap.parse_args()
     with gzip.open(args.games, "rt") as f:
         exported = json.load(f)
@@ -60,7 +69,7 @@ def main() -> None:
     pairs = rated_pairs(games)
     print(f"{len(games)} tables, {len(pairs)} rated pairs")
     elo_check(pairs, rng, args.boot)
-    regrets, noise = seat_regrets(args.regret, args.z)
+    regrets, noise = seat_regrets(args.regret, args.z, args.advisor)
     seats = seat_table(games, regrets, noise)
     counterfactual(seats, rng, args.boot)
 
@@ -136,21 +145,28 @@ def advice_index(rank, points, top, z_min):
     return best if z[best] > z_min else top
 
 
-def seat_regrets(path: Path, z_min: float) -> tuple[dict[tuple[int, int], np.ndarray], dict[tuple[int, int], np.ndarray]]:
+def seat_regrets(path: Path, z_min: float, advisor: str | None = None) -> tuple[dict[tuple[int, int], np.ndarray], dict[tuple[int, int], np.ndarray]]:
     """Per (game number, seat): summed regret against the network's top move
     and against the advice, and the sampling covariance [2, 2] of the
     regret against the top move and the advice's extra over it.
 
     Cross-fitted like real_regret_analysis: the advice is picked on the
     first half of the worlds, and both regrets are measured on the second.
+    With ``advisor`` the wide judge picked the advice on worlds of its own,
+    so all of the ruler's worlds measure.
     """
     regrets: dict[tuple[int, int], np.ndarray] = {}
     noise: dict[tuple[int, int], np.ndarray] = {}
     for d in stream_decisions(path):
         rank, points = np.array(d["rank"]), np.array(d["points"])
-        half = rank.shape[1] // 2
-        advice = advice_index(rank[:, :half], points[:, :half], d["top"], z_min)
-        later = points[:, half:]
+        if advisor is None:
+            assert "advice" not in d, "a wide judge's file needs --advisor"
+            half = rank.shape[1] // 2
+            advice = advice_index(rank[:, :half], points[:, :half], d["top"], z_min)
+            later = points[:, half:]
+        else:
+            advice = d["advice"][advisor]
+            later = points
         worlds = later.shape[1]
         assert worlds >= 2, "a sampling covariance needs two worlds"
         human = d["human"]
@@ -188,21 +204,22 @@ def seat_table(games: list[dict], regrets: dict[tuple[int, int], np.ndarray], no
 
 
 def transfer(seats: dict[str, np.ndarray], weights: np.ndarray, corrected: bool) -> np.ndarray:
-    """Real points per point of regret, (network top, search's extra), fitted
-    together and weighted; ``corrected`` takes the regrets' sampling noise
-    out of their covariance first."""
-    x = np.stack([seats["top_rel"], seats["advice_rel"] - seats["top_rel"]], 1)
+    """Real points per point of regret against the advice, weighted, as
+    the rates of (network top, search's extra): one rate, both the same
+    (see the module's notes). ``corrected`` takes the regret's sampling
+    noise out of its variance first."""
+    x = seats["advice_rel"]
     y = seats["points_rel"]
     w = weights / weights.sum()
     xc = x - w @ x
     yc = y - w @ y
-    covariance = xc.T @ (w[:, None] * xc)
+    variance = w @ (xc * xc)
     if corrected:
-        both = w @ seats["noise_both"]
-        covariance = covariance - np.array([[w @ seats["noise_top"], both], [both, w @ seats["noise_extra"]]])
-        assert np.linalg.eigvalsh(covariance).min() > 0, "the regrets' noise exceeds their spread"
-    coefficients = np.linalg.solve(covariance, xc.T @ (w * yc))
-    return -coefficients
+        # advice = top + extra, so its noise is theirs plus twice their covariance.
+        variance -= w @ (seats["noise_top"] + seats["noise_extra"] + 2 * seats["noise_both"])
+        assert variance > 0, "the regret's noise exceeds its spread"
+    rate = -(w @ (xc * yc)) / variance
+    return np.array([rate, rate])
 
 
 def counterfactual(seats: dict[str, np.ndarray], rng, boot: int) -> None:
@@ -210,8 +227,7 @@ def counterfactual(seats: dict[str, np.ndarray], rng, boot: int) -> None:
     games = int(seats["game"].max()) + 1
     ones = np.ones(len(seats["game"]))
     rates, fixed = transfer(seats, ones, corrected=False), transfer(seats, ones, corrected=True)
-    print(f"transfer to real points: network top {rates[0]:.2f}, search's extra {rates[1]:.2f}; "
-          f"corrected for the regrets' noise: {fixed[0]:.2f}, {fixed[1]:.2f}")
+    print(f"transfer to real points: {rates[0]:.2f} per point of regret; corrected for the regret's noise: {fixed[0]:.2f}")
     groups = [("all", np.ones(len(pairs["seat"]), bool))] + [
         (f"{p}p", pairs["players"] == p) for p in sorted(set(pairs["players"].astype(int)))
     ]

@@ -3199,3 +3199,51 @@ search's pick 0.895 -> 0.895, quick 53-56.
   nothing measurable. Real positions do not change what the policy can
   absorb from offline search labels; offline ExIt is closed whatever the
   labels' source.
+
+## 2026-12-21: Outside review #3, the measurement checks (local)
+
+A fresh reviewer read everything and found no strength idea with evidence
+for +15. It flagged three problems in the val judge; checked here.
+
+**One transfer, not two.** `val_rating` fitted the network's top-move
+regret and the search's extra over it at their own rates. The extra is
+Q(advice) - Q(top) whatever the person played, so its rate measured which
+positions the search disagrees in, not what following it is worth. One
+rate on the regret against the advice, c4 + c4b, all 1000 tables:
+
+| row | two rates | one rate |
+|---|---|---|
+| transfer (noise-corrected) | 0.41 / 0.22 (0.52 / 0.26) | 0.37 (0.47) |
+| network top | 1636 | 1626 [1619, 1634] |
+| advice | 1657 | 1660 |
+| **advice, noise-corrected** | 1689 [1677, 1703] | **1694 [1684, 1707]** |
+
+- Real but immaterial: +5 overall, the network's share 10 lower.
+  `val_rating` now fits one rate.
+- The judge's advice could be the person's own move outside the top 4,
+  which the app never searches. Keeping the advice in the top 4: 1695.
+
+**The judge as the ceiling.** The judge picks its advice on 32 worlds
+from the top 4 with the person playing on, while the app picks on 256 from
+the top 8 with B-ref playing on; val cannot credit an advisor stronger
+than its own search, and tr-roll moved both rulers at once. `real_regret
+judge --pick-candidates 8 --pick-worlds 256 --rollout-device gpu` now
+separates them: the app's own search picks (variants top 4 / top 8 after
+32-256 worlds), then a fixed ruler (the c4 ruler: pf5-a-bref piKL-pinch,
+the person playing on, 64 fresh worlds) scores the top move, the person's
+and every variant's advice. `val_rating --advisor top8@256` reads it.
+
+**Table size (review idea 1).** The top 25 players (by median rating, as
+"How strong are the top players really?") pooled by player count:
+
+| count | tables | performance |
+|---|---|---|
+| 3p | 528 | 1732 [1708, 1755] |
+| 4p | 288 | 1707 [1680, 1740] |
+| 5p | 110 | 1698 [1647, 1748] |
+| 6p | 14 | 1818 [1700, 1965] |
+| 7p | 15 | 1748 [1602, 1927] |
+
+- They gain about 25 at 3p over 4p; the arena gives the app 55-80 there,
+  val none (3p 1688 against 4p 1700). Not killed, but it moves the
+  rating, not the strength: the next test is the user's own 3p games.
