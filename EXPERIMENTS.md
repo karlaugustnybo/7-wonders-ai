@@ -3416,3 +3416,21 @@ mirror `*.json.gz`):
   cards (wv-0..3). No seeded rerun (wf) and no likelihood-weighted fills.
   wv-4..7 finish the 1000 games with the lowest-id fill.
 - Seeded fills are no better than lowest-id ones on either measure.
+
+## 2026-12-21: Does plan67's edge survive the app's search? (sp67, molab)
+
+Codex review: train against the opponents we want to beat? bref3-plan67
+led its control by +1.1 ± 1.3 greedy; nothing checked it under search.
+Both networks search as the app does (top 8 x 256, z = 1, 320 tables,
+random sides, same deals), rollouts mix:pf5-b-brefb@1^0.05:brefb-forks
+(half B), against the held-out half-A planning field
+(pikl@0.03:pf2-a-e120@1^0.05:big-ppo-shaping-2):
+
+| players | bref1-ppo-a (control) | plan67 | plan67 - control |
+|---|---|---|---|
+| 3 | 76.1, 62.5% / 58.9, 1791 | 77.2, 64.4% / 59.3, 1802 | +1.1 ± 4.4, pts +0.4 ± 0.9 |
+| 4 | 69.0, 45.6% / 58.1, 1729 | 66.9, 43.8% / 58.6, 1712 | -2.1 ± 4.3, pts +0.5 ± 1.0 |
+
+- Nothing survives: -0.5 ± 3.1 strength over both counts. With p1, bref2,
+  p2/p3 and bref3, training against people or planners is closed. The
+  clean rebuild keeps tuned opponents.
