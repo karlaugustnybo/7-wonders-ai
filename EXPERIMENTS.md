@@ -3346,3 +3346,41 @@ wv-0..7 run it on all 1000 val tables: 8 parts of 125 games, queued 19:30 CET.
    prior after the world-count plateau.
 4. A residual model of the search's error over whole searched games
    (Astra, a variant of z26-z30 and rx: the target differs).
+
+## 2026-12-21: The phantom kill fires on half the val tables (wv-0..3, local)
+
+wv-0..3 judged val games 0-499 under the protocol above. A preliminary
+read, before wv-4..7, is enough to apply the two kills. Advisor top8@256,
+one noise-corrected transfer rate:
+
+| ruler | cards | rating [95%] |
+|---|---|---|
+| main | all | 1701 [1686, 1722] |
+| held | all | 1698 [1686, 1723] |
+| main | proven | 1658 [1643, 1673] |
+| held | proven | 1657 [1642, 1676] |
+
+The network's top move reads 1631-1635 with all cards and about 1600
+proven. People as they played read 1534.
+
+- **Ruler kill: not triggered.** The held ruler reads 1 below the main
+  one. The earlier val choices between rollout settings stand.
+- **Phantom kill: triggered.** `--proven` reads 41 below the unrestricted
+  number. The replay's lowest-id guesses of face-down cards inflate every
+  earlier val number, so no new val claim until the hidden cards are
+  sampled. `--proven` itself under-credits, so the truth lies between.
+
+**Sampling the hidden cards** (8429818). `track(..., fill_seed=S)`
+fills each face-down bin with a seeded uniform draw of the cards it may
+hold, one stream per age, in place of lowest ids first. `real_regret
+--fill-seed S` passes it per game. In one game the seeded fill changed
+the move list in 77 of 92 decisions.
+
+**A synthetic control to test it** (7ecaecc, `trainer synthetic-val`).
+People nets (pf5-b-brefb) play games at the val mix of player counts.
+Each seat sees its own hand; the log hides what BGA hides. The judge
+then reads the same games three ways: with the true states, with the
+lowest-id replay, and with the seeded replay. If seeded matches true and
+lowest does not, wf reruns all 1000 val games with `--fill-seed`. If
+seeded is still off, the next step weights the sampled fills by the
+people model's likelihood.
