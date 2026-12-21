@@ -30,8 +30,9 @@ on playing. ``--worlds 0`` skips the search and records only the moves.
 from the ruler. The app's own search picks first: the network's top K moves
 on ``--pick-worlds`` worlds, the network playing on greedily, ``--rollouts``
 in the other seats, gated at z > 1 against the top move. The advice of its
-top 4 and top K, after 32 to ``--pick-worlds`` worlds, is saved per variant
-(``advice``: name -> index into ``searched``). Then a fixed ruler scores the
+top 4 and top K, after 32 to ``--pick-worlds`` worlds, gated at z = 1, 1.5
+and 2, is saved per variant (``advice``: name -> index into ``searched``,
+e.g. ``top8@256`` or ``top8@256z1.5``). Then a fixed ruler scores the
 top move, the person's move and every variant's advice on ``--worlds`` fresh
 worlds with ``--continuation``. ``val_rating --advisor NAME`` reads a variant
 from all of the ruler's worlds, so every variant is judged by the same ruler.
@@ -188,6 +189,9 @@ def judge_game(args, model, opponents, game: dict, number: int, rng) -> list[dic
 
 PICK_TOP_SMALL = 4  # the old judge's breadth, kept as a variant
 PICK_WORLDS = (32, 64, 128, 256)  # the pick's variants read its first worlds
+# The pick's gates: the app's z = 1 (no suffix), and stricter ones, since
+# more candidates give noise more chances to clear a gate (wj: top 4 beat top 8).
+PICK_GATES = (1.0, 1.5, 2.0)
 
 
 def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> list[dict]:
@@ -239,8 +243,9 @@ def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> lis
             advice = {}
             for top_k in sorted({PICK_TOP_SMALL, args.pick_candidates}):  # a variant's name says its breadth, not this decision's move count
                 for worlds in (w for w in PICK_WORLDS if w <= args.pick_worlds):
-                    chosen = advice_index(rank[:top_k, :worlds], points[:top_k, :worlds], 0, 1.0)
-                    advice[f"top{top_k}@{worlds}"] = pick[chosen]
+                    for gate in PICK_GATES:
+                        chosen = advice_index(rank[:top_k, :worlds], points[:top_k, :worlds], 0, gate)
+                        advice[f"top{top_k}@{worlds}" + ("" if gate == 1.0 else f"z{gate:g}")] = pick[chosen]
             searched = sorted({int(order[0]), int(human), *advice.values()})
             records.append({
                 "game": number, "seat": seat, "turn": k, "players": players, "elo": game["elo"][seat],
