@@ -46,6 +46,15 @@ one network without paying for its search:
         --candidates 4 --worlds 64 --players 3,4,5,6,7 --wonder-sides random --out DIR
     trainer fit --init PEOPLE --data DIR/labels-*.pt --out DIR
 
+``label --games GAMES.json.gz --rollouts SPEC`` labels real positions
+instead: every person's turn in exported BGA train games (``real_regret
+export``), searched as the app searches, with the people persona ``SPEC``
+in the other seats. A fit then corrects the network where people's games
+go, which self-play never visits (outside review, 2026-12-21):
+
+    trainer label --init B-REF --games hf:people/base-v2/base-v2-train-b-games.json.gz \
+        --rollouts 'mix:PEOPLE@1^0.05:B-REF' --candidates 8 --worlds 64 --rollout-device gpu --out DIR
+
 Shards keep the hands each seat remembers this age (``VecEnv.hands``). The
 search's worlds keep those cards (``agents::rollout::determinize``), and in
 3p every hand comes back to its seat within the age, so from the fourth
@@ -62,7 +71,9 @@ from .resources import apply_limits
 apply_limits()
 
 import argparse  # noqa: E402
+import gzip  # noqa: E402
 import itertools  # noqa: E402
+import json  # noqa: E402
 import math  # noqa: E402
 import time  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
@@ -74,15 +85,17 @@ import torch.nn.functional as F  # noqa: E402
 
 import py7wonders  # noqa: E402
 
-from . import action_net  # noqa: E402
-from .search_arena import Planned, Planner, load_field, planned  # noqa: E402
+from . import action_net, bga_games  # noqa: E402
+from .search_arena import Planned, Planner, load_field, planned, rollout_personas  # noqa: E402
 from .trainer import (  # noqa: E402
     ARENA_DEAL_BASE,
     BRANCH_TABLES_MAX,
     Pending,
     Rows,
+    acting_hand_slots,
     add_rollout_args,
     arena_strength,
+    aux_targets,
     candidate_means,
     concat,
     device_of,
@@ -110,7 +123,9 @@ LABEL_SEED_GROUP_STRIDE = 1_000_000  # per player count within a run; each finis
 def main(argv: list[str]) -> None:
     args = parse_args(argv)
     torch.manual_seed(args.seed)
-    if args.mode == "label":
+    if args.mode == "label" and args.games:
+        label_games(args)
+    elif args.mode == "label":
         label(args)
     else:
         fit(args)
@@ -138,6 +153,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     ap.add_argument("--shard-minutes", type=float, default=15.0, help="label: write a shard this often")
     ap.add_argument("--planner", help="label: every seat plays this pikl@LAMBDA:SPEC planner and rows store its distribution (search_arena)")
+    ap.add_argument("--games", help="label: search the positions of these exported BGA train games (real_regret export) instead of self-play")
+    ap.add_argument("--rollouts", help="label --games: the other seats' persona in the search, a search_arena field spec with one persona")
+    ap.add_argument("--games-max", type=int, default=1_000_000, help="label --games: label at most this many games")
     add_rollout_args(ap)
     # fit
     ap.add_argument("--data", nargs="+", default=[], help="fit: label shards")
@@ -154,7 +172,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args.aux_coef = 0.0
     args.belief_coef = 0.0
     if args.mode == "label":
-        args.players = [int(p) for p in args.players.split(",")]
+        # Real games come at every table size; --players picks self-play's.
+        args.players = list(range(3, 8)) if args.games else [int(p) for p in args.players.split(",")]
         assert all(3 <= p <= 7 for p in args.players), "player counts are 3..7"
         assert len(set(args.players)) == len(args.players), "a player count is repeated"
         assert len(args.players) * LABEL_SEED_GROUP_STRIDE <= LABEL_SEED_STRIDE, "too many player counts for the seed block"
@@ -162,6 +181,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one row forks too many worlds"
         assert args.mcts == 0, "label searches with rollouts"
         assert not args.search_oracle, "oracle labels are unlearnable (x6d)"
+        if args.games:
+            assert args.rollouts, "--games searches as the app does, with --rollouts in the other seats"
+            assert not args.planner, "--games labels with the network's search, not a planner"
         if args.planner:
             assert args.planner.startswith("pikl@"), "--planner is pikl@LAMBDA:SPEC"
             assert args.search_worlds_max == 0, "a planner searches fixed worlds, as in the arena"
@@ -282,6 +304,110 @@ def label_step(args, model, hand_slots, group: LabelTables, games: itertools.cou
     return len(open_rows)
 
 
+# ---- label --games: real positions ---------------------------------------------
+
+
+def label_games(args) -> None:
+    """``label --games``: search the decisions people faced at BGA tables,
+    as the app does (``--init`` advising, ``--rollouts`` in the other seats),
+    and write them as ``label`` does, so ``fit`` moves the network toward
+    the search where real games go rather than where self-play goes.
+
+    Every seat's turn is a position, whatever that person then played: the
+    label is the search's verdict, not the person's move. Positions of one
+    player count wait until ``--num-envs`` of them fill a VecEnv, so one
+    search round forks many rows. A row's outcome is the seat's real rank
+    score at the table (share of opponents beaten, ties half by points; the
+    engine breaks ties on coins, which an export does not keep)."""
+    with gzip.open(args.games, "rt") as f:
+        exported = json.load(f)
+    assert exported["split"] == "train", "only train games are labelled: validation judges the fit"
+    if args.rollout_device == "gpu":
+        from . import gpu_rollout
+
+        gpu_rollout.share_device(args.device)
+    model = action_net.load(args.init).to(args.device).eval()
+    personas = rollout_personas(args.rollouts, model, args.device, {})
+    assert len(personas) == 1, "--rollouts names one persona, as the app's search plays"
+    games = exported["games"][: args.games_max]
+    rng = np.random.default_rng(args.seed)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    waiting: dict[int, list[tuple[int, dict, object, list[int]]]] = {}
+    ready: list[tuple[Rows, dict[str, np.ndarray]]] = []
+    shard, labelled, games_done = 0, 0, 0
+    start = last_shard = time.time()
+    print(f"label --games: {len(games)} games, candidates={args.candidates} worlds={args.worlds} worlds_max={max(args.worlds, args.search_worlds_max)} device={args.device}", flush=True)
+    for number, game in enumerate(games):
+        if time.time() - start >= args.minutes * 60:
+            break
+        players = len(game["wonders"])
+        for state, seats in game_positions(game):
+            batch = waiting.setdefault(players, [])
+            batch.append((number, game, state, seats))
+            if len(batch) == args.num_envs:
+                ready.append(label_positions(args, model, personas, batch, rng))
+                labelled += len(ready[-1][0])
+                waiting[players] = []
+        games_done += 1
+        if time.time() - last_shard >= args.shard_minutes * 60 and ready:
+            write_shard(out / f"labels-{shard:03d}.pt", ready, args)
+            print(f"{time.time() - start:6.0f}s  shard {shard}: {shard_summary(ready, args)}; {labelled} labelled, {games_done} games", flush=True)
+            shard, ready, last_shard = shard + 1, [], time.time()
+    # Positions still waiting are a few hundred at most; label them so every finished game is whole.
+    tail = [label_positions(args, model, personas, batch, rng) for batch in waiting.values() if batch]
+    labelled += sum(len(rows) for rows, _ in tail)
+    ready += tail
+    if ready:
+        write_shard(out / f"labels-{shard:03d}.pt", ready, args)
+        print(f"{time.time() - start:6.0f}s  shard {shard}: {shard_summary(ready, args)} (last)", flush=True)
+    print(f"done; {labelled} labelled, {games_done} games", flush=True)
+
+
+def game_positions(game: dict):
+    """Each turn of ``game`` before it is played: the state and the seats
+    people played (skipped seats were not people)."""
+    bga_games.replay(game)  # raises on a game the engine cannot replay
+    for k, turn in enumerate(game["steps"]):
+        if turn["type"] != "turn":
+            continue
+        seats = [p["seat"] for p in turn["plays"] if p["seat"] not in game["skipped"]]
+        if seats:
+            yield bga_games.replay(game, before=k), seats
+
+
+def label_positions(args, model, personas, batch: list[tuple[int, dict, object, list[int]]], rng) -> tuple[Rows, dict[str, np.ndarray]]:
+    """Search every open decision of ``batch``'s positions, one VecEnv
+    table each; returns the rows with their labels and real outcomes."""
+    players = len(batch[0][1]["wonders"])
+    venv = py7wonders.VecEnv(
+        len(batch),
+        players=players,
+        seed=0,
+        canonical_payments=action_net.plays_canonical(model),
+        pass_gain=action_net.uses_pass_gain(model),
+        threads=observe_threads(),
+    )
+    encode = np.zeros(len(batch) * players, bool)
+    for table, (_, _, state, seats) in enumerate(batch):
+        venv.load(table, state)
+        encode[[table * players + seat for seat in seats]] = True
+    rows, seat_index = observe_rows(venv, encode, half=False, hand_slots=acting_hand_slots(model))
+    open_rows = np.nonzero(rows.counts.numpy() > 1)[0]
+    labels = search_labels(args, model, venv, rows, seat_index, open_rows, rng, personas=personas)
+    tables, seats = seat_index[open_rows] // players, seat_index[open_rows] % players
+    scores = np.array([batch[t][1]["scores"] for t in tables], np.float32)  # [rows, players]
+    mine = scores[np.arange(len(tables)), seats]
+    beaten = (mine[:, None] > scores).sum(1) + 0.5 * ((mine[:, None] == scores).sum(1) - 1)
+    picked = rows.select(torch.from_numpy(open_rows))
+    picked.action_features = picked.action_features.half()
+    picked.value_target = torch.from_numpy((beaten / (players - 1)).astype(np.float32))
+    picked.aux_target = torch.from_numpy(aux_targets(scores)[np.arange(len(tables)), seats].astype(np.float32))
+    labels["game"] = np.array([batch[t][0] for t in tables], np.int64)
+    labels["players"] = np.full(len(open_rows), players, np.int8)
+    return picked, labels
+
+
 def shard_summary(ready: list[tuple[Rows, dict[str, np.ndarray]]], args) -> str:
     worlds = np.concatenate([lab["worlds_played"] for _, lab in ready])
     players = np.concatenate([lab["players"] for _, lab in ready])
@@ -289,12 +415,13 @@ def shard_summary(ready: list[tuple[Rows, dict[str, np.ndarray]]], args) -> str:
     return f"{len(worlds)} rows ({counts}), mean worlds {worlds.mean():.1f} ({np.mean(worlds > args.worlds):.0%} past {args.worlds})"
 
 
-def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_rows: np.ndarray, rng) -> dict[str, np.ndarray]:
+def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_rows: np.ndarray, rng, personas: list | None = None) -> dict[str, np.ndarray]:
     """Search rows ``open_rows`` in chunks that fit one search round
     (``search_tables_max``: one branch, or several for GPU rollouts): per row its
     candidates (row action index, -1 where missing), each candidate's mean
     rank score, its paired z-score against the top move, and the worlds the
     row played (more than ``--worlds`` only with ``--search-worlds-max``).
+    ``personas`` play the other seats of the worlds (``search_worlds``).
     Each round forks at most ``--worlds`` worlds per candidate, so a chunk
     sized for one round fits every round."""
     n, k = len(open_rows), args.candidates
@@ -311,7 +438,7 @@ def search_labels(args, model, venv, rows: Rows, seat_index: np.ndarray, open_ro
         part = np.arange(first, min(n, first + chunk))
         picked = rows.select(torch.from_numpy(open_rows[part]))
         cand, valid, per_world = search_worlds(
-            model, venv, picked, seat_index[open_rows[part]], args, rng, world_base=world_base + first * worlds_max
+            model, venv, picked, seat_index[open_rows[part]], args, rng, personas=personas, world_base=world_base + first * worlds_max
         )
         candidates[part] = np.where(valid, cand, -1)
         mean[part] = np.where(valid, candidate_means(per_world, valid), np.nan)

@@ -182,7 +182,8 @@ trainer code alternately in one molab run. `trainer search-arena ...` runs `sear
 queue; `python -m py7wonders_ml.soup OUT A B ...` averages checkpoints.
 `trainer label` writes self-play positions labelled by a wide rollout search
 to shards, and `trainer fit --data SHARDS...` trains on them for several
-epochs (offline ExIt, `offline_exit.py`). `label --rollout-device gpu`
+epochs (offline ExIt, `offline_exit.py`); `label --games FILE --rollouts SPEC`
+labels real BGA train positions (an export) in place of self-play. `label --rollout-device gpu`
 plays its greedy network rollouts on `gpu_engine.py`, a torch port of
 the base game that matches Rust exactly (`test_gpu_engine.py`;
 `trainer gpu-bench` diffs and times it on molab), about 6x the CPU
