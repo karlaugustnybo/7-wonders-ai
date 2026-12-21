@@ -3247,3 +3247,29 @@ and every variant's advice. `val_rating --advisor top8@256` reads it.
 - They gain about 25 at 3p over 4p; the arena gives the app 55-80 there,
   val none (3p 1688 against 4p 1700). Not killed, but it moves the
   rating, not the strength: the next test is the user's own 3p games.
+
+**The wide judge (wj-0..3, 3594048, molab).** All 1000 val tables, 75,752
+decisions, about 72 min on four slots (GPU rollouts). Every variant is the
+app's own search (B-ref, pf5-a-bref piKL-pinch rollouts, B-ref playing
+on, z = 1), read by one ruler; one transfer rate (0.44 noise-corrected):
+
+| advisor | network top | advice, noise-corrected | full credit | paired vs top8@256 |
+|---|---|---|---|---|
+| **top8@256 (the app)** | 1631 | **1705 [1691, 1718]** | 1894 | |
+| top8@128 | 1634 | 1706 | 1884 | +1 [-4, +5] |
+| top8@64 | 1632 | 1691 | 1863 | -14 [-20, -9] |
+| top8@32 | 1631 | 1675 | 1832 | -29 [-37, -22] |
+| top4@256 | 1636 | 1711 [1697, 1724] | 1889 | **+7 [+2, +12]** |
+| top4@32 | 1635 | 1685 | 1840 | -20 [-27, -11] |
+
+By count, the app: 3p 1688, 4p 1706, 5p 1719, 6p 1696, 7p 1672.
+
+- The old judge under-credited the app by about 11 (1694 -> 1705): past
+  the review's +-10 kill line, so the wide judge is the val measure from
+  here on.
+- Worlds pay up to 128 and stop there.
+- Top 4 beats top 8 on real tables at every count (+3 to +10), against
+  the arena's +2.2 +- 1.8 for top 8 (tk8). With seven alternatives, noise
+  clears z = 1 more often; wg reruns the same worlds with the pick also
+  gated at z 1.5 and 2 to tell breadth from the gate.
+- Still under every bar: the shrunk best player is 1759.
