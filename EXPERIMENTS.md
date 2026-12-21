@@ -3051,3 +3051,22 @@ at 1000 tables. `val_rating` on the merged regrets:
 - Win chances: refitted on odd games, sigmoid(0.79 logit(shown) - 0.02)
   against the app's (0.77, -0.04), at 64 worlds where the app uses 256.
   No change.
+
+## 2026-12-21: Ceilings III: the real game with a calibrated field model (dx-game-b5t1, molab)
+
+dx-game-b5-r again with planner-b5-fit at T = 1: the search plays out the
+real game (every hand, later deals) with a calibrated model of the
+field's moves; only the opponents' own draws are unknown. Paired with tk8:
+
+| players | strength | win / points | rating | paired |
+|---|---|---|---|---|
+| 4 | 75.6 | 51.9% / 59.7 | 1786 [1757, 1819] | +6.8 ± 4.3, points +1.8 ± 1.1 |
+| 7 | 72.6 | 34.1% / 61.6 | 1759 [1733, 1787] | +10.7 ± 3.4, points +2.1 ± 0.8 |
+
+- The same run at T = 0.2 lost 14.5 and 7.4: the temperature of the
+  opponent model swings a search by 20 points of strength.
+- Nearly everything a player could know is worth about +60 rating at
+  4p and +85 at 7p, to about 1760-1790. That reaches the best player
+  shrunk (1759) but not raw (1842), and only with knowledge no one has.
+  The search's own play (one ply over its top 8, the network playing
+  out its own later moves) caps it, not what it knows.
