@@ -3155,13 +3155,17 @@ shared games (300 draws, the same game weights for both):
 | T 0.7 | 0.37 (0.45) | 1629 | 1671 [1653, 1690] | -10 [-28, +6]; transfer -0.04 [-0.08, -0.01] |
 | T 1.3 | 0.43 (0.58) | 1641 | **1700 [1685, 1719]** | **+18 [+3, +34]; transfer +0.08 [+0.05, +0.12]** |
 | T 1, no B-ref (pure) | 0.39 (0.54) | 1624 | 1678 [1660, 1696] | -7 [-25, +14] |
+| T 1.6 | 0.40 (0.56) | 1629 | 1682 [1665, 1700] | -0 [-16, +18]; transfer +0.06 [+0.02, +0.11] |
+| T 2.0 | 0.41 (0.60) | 1628 | 1686 [1668, 1704] | +4 [-14, +23]; transfer +0.11 [+0.05, +0.17] |
 
-- A warmer field transfers better: regret measured against T 1.3
-  rollouts predicts the seats' real points more closely, and the advice
-  it picks rates 18 higher. The order is monotone in T (0.7 < 1 < 1.3).
-  The arena's planning field said T ~0.9 matched real moves; real
-  results prefer a noisier field.
+- A warmer field transfers better: from T 1.3 up, regret measured
+  against the warmer rollouts predicts the seats' real points more
+  closely (+0.06 to +0.11). The advice does not follow: T 1.3's +18 is
+  the best of five variants and barely clears zero, and T 1.6 and 2.0
+  are flat. Most of it is likely luck.
+- The arena's planning field said T ~0.9 matched real moves; real
+  results do not prefer a colder field, and at most mildly a warmer one.
 - B-ref's 5% in the field is neutral to slightly helpful.
-- Next: tr-roll-t16 and t20 on the same 645 games to find the peak. If
-  the best T holds, move the app's personas and offline-ExIt labels to
-  it, and confirm the app on val (the rating split).
+- Next: T 1.3 on all 1000 val tables at c4's commit (tv13-a/b/c), paired
+  with c4 + c4b. The app moves to T 1.3 only if the paired advice gain
+  is at least +10 with its lower bound above zero.
