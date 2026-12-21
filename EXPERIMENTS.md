@@ -3166,6 +3166,13 @@ shared games (300 draws, the same game weights for both):
 - The arena's planning field said T ~0.9 matched real moves; real
   results do not prefer a colder field, and at most mildly a warmer one.
 - B-ref's 5% in the field is neutral to slightly helpful.
-- Next: T 1.3 on all 1000 val tables at c4's commit (tv13-a/b/c), paired
-  with c4 + c4b. The app moves to T 1.3 only if the paired advice gain
-  is at least +10 with its lower bound above zero.
+
+**Val confirmation (tv13-a/b/c).** T 1.3 on all 1000 val tables at c4's
+commit, paired with c4 + c4b (the app at T 1) over the same games:
+noise-corrected advice -8 [-21, +5], plain advice -10 [-20, -1], network
+top -1 [-9, +6], transfer +0.02 [-0.02, +0.05].
+
+- It does not replicate: train-b's +18 was luck, the best of five. The
+  app stays at T 1. Between T 0.7 and 2 the rollout field's temperature
+  is worth nothing measurable on real tables, closing outside review #2's
+  item 3.
