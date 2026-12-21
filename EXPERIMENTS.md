@@ -3273,3 +3273,76 @@ By count, the app: 3p 1688, 4p 1706, 5p 1719, 6p 1696, 7p 1672.
   clears z = 1 more often; wg reruns the same worlds with the pick also
   gated at z 1.5 and 2 to tell breadth from the gate.
 - Still under every bar: the shrunk best player is 1759.
+
+## 2026-12-21: Outside review #4, and the val protocol fixed before wv (local)
+
+Two fresh reviewers, one on Opus 5.5 and one on GPT-6.3 Astra, read the
+project with a neutral brief. Each finding below was checked against this
+file and git log.
+
+**Found and fixed.**
+- **The val pick differed from the app's** (Astra). The val pick took the
+  largest z; the app, CLI and arena take the largest mean, then gate it.
+  Fixed in e2ea22a: c4 + c4b moves 1694 -> 1695. wj and wg used the old rule.
+- **Phantom cards** (Astra, new). Spectator logs hide face-down cards
+  (wonder stages, discards, each hand's last card). The replay fills them
+  lowest id first, so the judge can advise a card the person never held.
+  Astra's synthetic control (40 games, B-ref in every seat, hands hidden
+  and rebuilt) found 3.2 points of regret per seat that does not exist,
+  and val_rating read 1526 for a 1500 policy. On all 1000 val games the
+  log proves 56% of a hand's cards (a card counts as proven when someone
+  later builds it face up from that hand). In a two-game smoke run the
+  network's top move used a proven card only 67% of the time, the person's
+  move 84%.
+- **The ruler shares the advisor's persona** (Opus, new). The rulers'
+  fresh worlds remove noise bias, not model bias. A model error the
+  advisor exploits gets graded by the same model.
+
+**The judge now** (aca5eec):
+- It rules all of the pick's top 8 and the person's move.
+- It keeps the pick's means and covariance after 64, 128 and 256 worlds,
+  so any rule `K@W[zG]` can be scored offline. These match the judge's own
+  picks exactly.
+- It marks each move's card as proven or not.
+- `--ruler-rollouts` adds a held-out ruler: half B, pf5-b-brefb with a
+  pinch of brefb-forks, which shares no weights with the advisor's pf5-a-bref
+  and B-ref.
+- val_rating gains `--ruler held` and `--proven`. With `--proven`, the
+  advisor builds only proven cards (any wonder stage or discard counts as
+  open), and the network's top move is its first open move.
+
+wv-0..7 run it on all 1000 val tables: 8 parts of 125 games, queued 19:30 CET.
+
+**Protocol, written before any wv result:**
+- **The goal's val number** is the shipped advisor (top8@256) read with
+  the held ruler and `--proven`, using one noise-corrected transfer rate.
+  `--proven` under-credits a little: the real face-down cards were ones
+  nobody built. The same advisor without `--proven` is the upper bound.
+  Both are reported, with the main ruler beside them.
+- **The ruler kill.** If the held ruler reads the app more than 15 below
+  the main ruler (both proven), the earlier val choices between rollout
+  settings (c1-c3, tr-roll) are suspect and get redone with the held ruler.
+- **The phantom kill.** If `--proven` reads more than 15 below the
+  unrestricted reading (both held), the replay's guesses inflated every
+  earlier val number. Then the next fix is sampling the hidden cards
+  (Astra's #3), before any new val claim.
+- **The pick rule.** Rules K in {2, 3, 4, 6, 8}, W in {64, 128, 256} and
+  z in {0.5, 1, 1.5, 2, 3} are chosen on odd-numbered games and reported
+  on even-numbered games. Each uses the held ruler and `--proven`, with
+  the transfer rate frozen at top8@256's fit on the odd games. Change
+  SEARCH_SETTINGS only if the even-half paired gain over top8@256 is at
+  least 5 and its 95% interval excludes 0. Otherwise keep top 8 and stop
+  tuning the pick (Opus's kill).
+
+**Not done yet, ranked:**
+1. Search the equal-cost payment splits (Astra, new).
+   `canonical_payments` pays the neighbour with more points, while
+   docs/strategy.md says to pay the trailing one. About 1.7 tied payments
+   per seat-game.
+2. A 512x3 network trained from scratch at full length (Opus, a variant).
+   x3/y4 were 512-wide PPO from a distilled start over short runs, so
+   this was never tested.
+3. Opponents' rollout draws shared across candidates (Astra, new). Low
+   prior after the world-count plateau.
+4. A residual model of the search's error over whole searched games
+   (Astra, a variant of z26-z30 and rx: the target differs).

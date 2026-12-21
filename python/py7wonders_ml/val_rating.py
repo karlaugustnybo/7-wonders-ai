@@ -34,7 +34,16 @@ the person's positions. Prints aggregates only.
 ``--advisor`` reads a wide judge's file (``real_regret judge
 --pick-candidates``): the advice is that pick variant's, and every one of
 the ruler's worlds measures the regrets. Without it the advice is picked on
-the first half of the worlds and measured on the second.
+the first half of the worlds and measured on the second. An advisor ``K@W``
+or ``K@WzG`` (e.g. ``4@128z1.5``) is picked from the saved pick statistics
+in place of a named variant: the best mean of the network's top K after W
+worlds, if it beats the top move at paired z > G (default ``--z``).
+``--ruler held`` reads the held-out ruler (``real_regret --ruler-rollouts``).
+``--proven`` keeps the advisor to moves the log shows were open: a build
+only of a card the log proves in the hand (``real_regret``'s ``proven``),
+and the network's top move is its first such move. Spectator logs hide
+face-down cards, which the replay guesses, so without it the advice may
+build a card the person never held.
 """
 
 from __future__ import annotations
@@ -59,8 +68,12 @@ def main() -> None:
     ap.add_argument("regret", type=Path, help="real_regret judge output on those games")
     ap.add_argument("--z", type=float, default=1.0, help="the app's gate (real_regret_analysis --z)")
     ap.add_argument("--boot", type=int, default=500)
-    ap.add_argument("--advisor", help="a wide judge's pick variant, e.g. top8@256 (real_regret judge --pick-candidates)")
+    ap.add_argument("--advisor", help="a wide judge's pick variant, e.g. top8@256, or K@W[zG] from its pick statistics")
+    ap.add_argument("--ruler", choices=("main", "held"), default="main", help="held: the wide judge's held-out ruler")
+    ap.add_argument("--proven", action="store_true", help="the advisor builds only cards the log proves in the hand")
     args = ap.parse_args()
+    assert args.advisor or (args.ruler == "main" and not args.proven), "--ruler held and --proven read a wide judge's file"
+
     with gzip.open(args.games, "rt") as f:
         exported = json.load(f)
     assert exported["split"] in ("train", "val"), "the test split is sealed"
@@ -69,7 +82,7 @@ def main() -> None:
     pairs = rated_pairs(games)
     print(f"{len(games)} tables, {len(pairs)} rated pairs")
     elo_check(pairs, rng, args.boot)
-    regrets, noise = seat_regrets(args.regret, args.z, args.advisor)
+    regrets, noise = seat_regrets(args.regret, args.z, args.advisor, args.ruler, args.proven)
     seats = seat_table(games, regrets, noise)
     counterfactual(seats, rng, args.boot)
 
@@ -149,7 +162,9 @@ def advice_index(rank, points, top, z_min):
     return best if z > z_min else top
 
 
-def seat_regrets(path: Path, z_min: float, advisor: str | None = None) -> tuple[dict[tuple[int, int], np.ndarray], dict[tuple[int, int], np.ndarray]]:
+def seat_regrets(
+    path: Path, z_min: float, advisor: str | None = None, ruler: str = "main", proven: bool = False
+) -> tuple[dict[tuple[int, int], np.ndarray], dict[tuple[int, int], np.ndarray]]:
     """Per (game number, seat): summed regret against the network's top move
     and against the advice, and the sampling covariance [2, 2] of the
     regret against the top move and the advice's extra over it.
@@ -163,23 +178,55 @@ def seat_regrets(path: Path, z_min: float, advisor: str | None = None) -> tuple[
     noise: dict[tuple[int, int], np.ndarray] = {}
     for d in stream_decisions(path):
         rank, points = np.array(d["rank"]), np.array(d["points"])
+        network_top = d["top"]
         if advisor is None:
             assert "advice" not in d, "a wide judge's file needs --advisor"
             half = rank.shape[1] // 2
             advice = advice_index(rank[:, :half], points[:, :half], d["top"], z_min)
             later = points[:, half:]
         else:
-            advice = d["advice"][advisor]
-            later = points
+            if advisor in d["advice"] and not proven:
+                advice = d["advice"][advisor]
+            else:
+                network_top, advice = picked_advice(d, advisor, z_min, proven)
+            later = np.array(d["held_points"]) if ruler == "held" else points
         worlds = later.shape[1]
         assert worlds >= 2, "a sampling covariance needs two worlds"
         human = d["human"]
-        top = np.zeros(worlds) if d["top"] in d["played_set"] else later[d["top"]] - later[human]
+        top = np.zeros(worlds) if network_top in d["played_set"] else later[network_top] - later[human]
         advised = np.zeros(worlds) if advice in d["played_set"] else later[advice] - later[human]
         key = (d["game"], d["seat"])
         regrets[key] = regrets.get(key, np.zeros(2)) + (top.mean(), advised.mean())
         noise[key] = noise.get(key, np.zeros((2, 2))) + np.cov(np.stack([top, advised - top])) / worlds
     return regrets, noise
+
+
+def picked_advice(d: dict, advisor: str, z_min: float, proven: bool) -> tuple[int, int]:
+    """The network's top move and the advice, as indices into the
+    decision's ``searched``, for advisor ``K@W[zG]`` from the wide judge's
+    pick statistics; with ``proven`` only among moves the log shows open."""
+    breadth, _, rest = advisor.removeprefix("top").partition("@")
+    worlds, _, gate = rest.partition("z")
+    stats = d["pick_stats"][worlds]
+    mean, cov = np.array(stats["mean"]), np.array(stats["cov"])
+    pick = d["pick"]  # the network's order: pick[0] is its top move
+    assert pick[0] == d["top"], "the pick starts at the network's top move"
+    open_ = [i for i in range(min(int(breadth), len(pick))) if not proven or opened(d, pick[i])]
+    if not open_:
+        open_ = [0]  # no move of the top K is proven: the network's own top move stands
+    first = open_[0]
+    best = max(open_, key=lambda i: mean[i])
+    if best == first:
+        return pick[first], pick[first]
+    variance = cov[best, best] + cov[first, first] - 2 * cov[best, first]
+    z = (mean[best] - mean[first]) / max(np.sqrt(max(variance, 0.0) / int(worlds)), 1e-12)
+    return pick[first], pick[best] if z > (float(gate) if gate else z_min) else pick[first]
+
+
+def opened(d: dict, move: int) -> bool:
+    """Whether the log shows ``move`` was open: any wonder stage or
+    discard (some card went that way), or a build of a proven card."""
+    return d["moves"][move]["kind"] != "build" or d["proven"][move]
 
 
 def seat_table(games: list[dict], regrets: dict[tuple[int, int], np.ndarray], noise: dict[tuple[int, int], np.ndarray]) -> dict[str, np.ndarray]:
