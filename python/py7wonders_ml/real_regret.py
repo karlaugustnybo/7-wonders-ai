@@ -36,12 +36,25 @@ e.g. ``top8@256`` or ``top8@256z1.5``). Then a fixed ruler scores the
 top move, the person's move and every variant's advice on ``--worlds`` fresh
 worlds with ``--continuation``. ``val_rating --advisor NAME`` reads a variant
 from all of the ruler's worlds, so every variant is judged by the same ruler.
+The ruler scores every one of the pick's top K moves and the person's, and
+the record keeps the pick's per-candidate means and covariance after 64, 128
+and 256 worlds (``pick``, ``pick_stats``), so any pick rule can be scored
+offline on the same ruler. ``--ruler-rollouts SPEC`` adds a second ruler
+(``held_rank``, ``held_points``) whose persona shares no weights with the
+advisor's rollouts, so a model error the advisor exploits is not graded by
+the same model.
+
+Spectator logs show no face-down card (wonder stages, discards, each age's
+last card), so the replay guesses those lowest id first and a searched move
+may use a card the person never held. ``proven`` marks per searched move
+whether its card is one the log shows leaving that hand face up.
 """
 import argparse
 import gzip
 import json
 import os
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -77,6 +90,7 @@ def main(argv: list[str] | None = None) -> None:
     judge_ap.add_argument("--pick-candidates", type=int, default=0, help="the app's search picks among this many top moves first (0: the old judge)")
     judge_ap.add_argument("--pick-worlds", type=int, default=256)
     judge_ap.add_argument("--rollout-device", choices=["cpu", "gpu"], default="cpu", help="gpu: play the rollouts on gpu_engine (needed by --pick-candidates)")
+    judge_ap.add_argument("--ruler-rollouts", default=None, help="a second ruler's persona (with --pick-candidates), held out from --rollouts")
     args = ap.parse_args(argv)
     if args.command == "export":
         export(args)
@@ -111,6 +125,7 @@ def judge(args) -> None:
     assert args.pick_candidates == 0 or args.rollout_device == "gpu", "the wide judge plays GPU rollouts"
     assert args.pick_candidates == 0 or args.pick_candidates >= PICK_TOP_SMALL, "the pick's variants include its top 4"
     assert args.pick_worlds >= PICK_WORLDS[0], "the pick's variants start at 32 worlds"
+    assert args.ruler_rollouts is None or args.pick_candidates, "a second ruler belongs to the wide judge"
     if args.rollout_device == "gpu":
         from py7wonders_ml import gpu_rollout
 
@@ -119,6 +134,10 @@ def judge(args) -> None:
     styles = search_arena.rollout_personas(args.rollouts, model, args.device, {})
     assert len(styles) == 1, "real_regret plays the rollouts with one persona"
     opponents = styles[0]
+    if args.ruler_rollouts:
+        held = search_arena.rollout_personas(args.ruler_rollouts, model, args.device, {})
+        assert len(held) == 1, "the held-out ruler plays one persona"
+        args.held_ruler = held[0]
     rng = np.random.default_rng(0)
     records = []  # one dict per searched decision
     start = time.time()
@@ -130,7 +149,7 @@ def judge(args) -> None:
         # Atomic, after every game: a stopped run keeps the last complete file.
         partial = args.out + ".tmp"
         with open(partial, "w") as f:
-            json.dump({"args": vars(args), "split": exported["split"], "decisions": records}, f)
+            json.dump({"args": {k: v for k, v in vars(args).items() if k != "held_ruler"}, "split": exported["split"], "decisions": records}, f)
         os.replace(partial, args.out)
         if 0 < args.minutes <= (time.time() - start) / 60:
             print(f"stopping after {args.minutes} minutes", flush=True)
@@ -192,6 +211,7 @@ PICK_WORLDS = (32, 64, 128, 256)  # the pick's variants read its first worlds
 # The pick's gates: the app's z = 1 (no suffix), and stricter ones, since
 # more candidates give noise more chances to clear a gate (wj: top 4 beat top 8).
 PICK_GATES = (1.0, 1.5, 2.0)
+PICK_STATS_WORLDS = (64, 128, 256)  # the pick's means and covariance are kept after these many worlds
 
 
 def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> list[dict]:
@@ -206,6 +226,7 @@ def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> lis
     scores = np.array(game["scores"], float)
     ranks = np.array([1.0 + (scores > s).sum() for s in scores])  # 1 = best, ties share
     records = []
+    turns = age_turns(game)
     for k, step in enumerate(game["steps"]):
         if step["type"] != "turn":
             continue
@@ -240,18 +261,25 @@ def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> lis
         picks = [order[: args.pick_candidates].tolist() for _, order, *_ in open_]
         picked = gpu_worlds(model, opponents, venv, [(o[0], m, len(o[6])) for o, m in zip(open_, picks)], args.pick_worlds, rng, roots_persona=False)
         for (seat, order, human, played, probability, value, actions), pick, (rank, points) in zip(open_, picks, picked):
+            proven = proven_cards(game, turns, k, seat)
+            hand = env.hand(seat)
+            for card, copies in proven.items():
+                assert hand.count(card) >= copies, "a card the log shows leaving a hand is in the replayed hand"
             advice = {}
             for top_k in sorted({PICK_TOP_SMALL, args.pick_candidates}):  # a variant's name says its breadth, not this decision's move count
                 for worlds in (w for w in PICK_WORLDS if w <= args.pick_worlds):
                     for gate in PICK_GATES:
                         chosen = advice_index(rank[:top_k, :worlds], points[:top_k, :worlds], 0, gate)
                         advice[f"top{top_k}@{worlds}" + ("" if gate == 1.0 else f"z{gate:g}")] = pick[chosen]
-            searched = sorted({int(order[0]), int(human), *advice.values()})
+            searched = sorted({int(human), *pick})
             records.append({
                 "game": number, "seat": seat, "turn": k, "players": players, "elo": game["elo"][seat],
                 "searched": searched, "human": searched.index(human), "top": searched.index(int(order[0])),
                 "played_set": [searched.index(i) for i in played if i in searched],
                 "advice": {name: searched.index(i) for name, i in advice.items()},
+                "pick": [searched.index(i) for i in pick], "pick_stats": pick_stats(rank, points),
+                "proven": [proven[actions[i].get("card")] > 0 for i in searched],
+                "hand_cards": len(hand), "hand_proven": sum(proven.values()),
                 "probability": probability[searched].tolist(), "value": value,
                 "moves": [{key: actions[i][key] for key in ("kind", "card", "stage", "free", "left", "right") if key in actions[i]} for i in searched],
                 "final_points": float(scores[seat]), "final_rel": float(scores[seat] - scores.mean()),
@@ -262,7 +290,65 @@ def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> lis
                            rng, roots_persona=args.continuation == "people")
         for record, (rank, points) in zip(opened, ruled):
             record["rank"], record["points"] = rank.tolist(), points.tolist()
+        if args.ruler_rollouts:
+            ruled = gpu_worlds(model, args.held_ruler, venv, [(o[0], r["searched"], len(o[6])) for o, r in zip(open_, opened)],
+                               args.worlds, rng, roots_persona=args.continuation == "people")
+            for record, (rank, points) in zip(opened, ruled):
+                record["held_rank"], record["held_points"] = rank.tolist(), points.tolist()
     return records
+
+
+def pick_stats(rank: np.ndarray, points: np.ndarray) -> dict[str, dict]:
+    """The pick's rank score (points break ties) per candidate after its
+    first 64, 128 and 256 worlds: mean [K] and covariance [K, K] over
+    worlds, enough for any paired pick rule."""
+    score = rank + 1e-4 * points
+    out = {}
+    for worlds in (w for w in PICK_STATS_WORLDS if w <= score.shape[1]):
+        part = score[:, :worlds].astype(np.float64)
+        out[str(worlds)] = {"mean": np.round(part.mean(1), 6).tolist(), "cov": np.round(np.cov(part, ddof=1), 7).tolist()}
+    return out
+
+
+def age_turns(game: dict) -> dict[int, tuple[int, int]]:
+    """Each turn step's (age 1-3, turn 1-7): six turns an age, and a turn
+    only some seats play after the sixth (Babylon's extra turn) is turn 7."""
+    players = len(game["wonders"])
+    out, age, turn = {}, 1, 0
+    for k, step in enumerate(game["steps"]):
+        if step["type"] != "turn":
+            continue
+        if len(step["plays"]) == players:
+            turn += 1
+            if turn > 6:
+                age, turn = age + 1, 1
+        else:
+            assert turn == 6, "a turn only some seats play follows an age's sixth"
+            turn = 7
+        out[k] = (age, turn)
+    assert age == 3, "a game has three ages"
+    return out
+
+
+def proven_cards(game: dict, turns: dict[int, tuple[int, int]], k: int, seat: int) -> Counter:
+    """The cards the log shows in ``seat``'s hand at turn step ``k``: those
+    later built face up from that hand, by whichever seat holds it then.
+    Hands pass left (to seat + 1) in ages I and III, right in age II; the
+    hand's last card goes to Babylon's extra turn or the discard pile."""
+    players = len(game["wonders"])
+    age, turn = turns[k]
+    step_of = {at: index for index, at in turns.items()}
+    direction = 1 if age in (1, 3) else -1
+    proven = Counter()
+    for later in range(turn, 8):
+        index = step_of.get((age, later))
+        if index is None:
+            continue  # no extra turn this age
+        holder = (seat + direction * (min(later, 6) - min(turn, 6))) % players
+        for play in game["steps"][index]["plays"]:
+            if play["seat"] == holder and play["kind"] == "build":
+                proven[play["card"]] += 1
+    return proven
 
 
 def gpu_worlds(model, opponents, venv, decisions: list[tuple[int, list[int], int]], worlds: int, rng, roots_persona: bool):
