@@ -46,10 +46,12 @@ type LeaderPlayTuple = (u8, String, Option<u32>, u16, u16);
 /// Rebuild the game a seat logged; raises `ValueError(step, message)` when
 /// no game fits the log. With `before`, the table just before that step,
 /// its hidden cards still guessed from the whole log (`tracker::track_before`).
+/// With `fill_seed`, the hidden cards are a seeded uniform guess in place of
+/// the lowest ids (`Log::fill_seed`).
 // Python passes each of these by name, so their count does not hurt the call sites.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None))]
+#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None, fill_seed=None))]
 pub fn track(
     wonders: Vec<u8>,
     viewer: u8,
@@ -59,6 +61,7 @@ pub fn track(
     leader_hand: Option<Vec<u32>>,
     before: Option<usize>,
     pile: Option<Vec<u32>>,
+    fill_seed: Option<u64>,
 ) -> PyResult<PyGameState> {
     if steps.len() > tracker::STEPS_MAX {
         return Err(PyValueError::new_err((
@@ -82,6 +85,7 @@ pub fn track(
         leaders,
         leader_hand: leader_hand.map(leader_ids),
         pile: pile.map(cards),
+        fill_seed,
     };
     check_ids(&log, content.cards.len(), content.wonders.count())?;
     match before {

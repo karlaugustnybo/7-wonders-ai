@@ -192,8 +192,11 @@ def fitted_board(record: dict, notes: list[dict], cycle: list[str], board: dict[
     return fits[0]
 
 
-def replay(game: dict, before: int | None = None):
+def replay(game: dict, before: int | None = None, fill_seed: int | None = None):
     """The engine's state after ``game`` (or just before step ``before``).
+    The face-down cards are the tracker's guess: lowest ids first, or a
+    uniform draw seeded by ``fill_seed`` (keep it fixed across one game's
+    ``before`` values so its positions share one guess).
     A card BGA logged no line for is Olympia's free build when the power
     covers it, else a card that cost nothing: clear the flag the engine
     refuses and try again. Raises ValueError(step, message) when no game fits.
@@ -201,7 +204,9 @@ def replay(game: dict, before: int | None = None):
     seating, boards and builds the log only implies."""
     for _ in range(RETRIES_MAX):
         try:
-            state = py7wonders.track(game["wonders"], 0, [step_tuple(s) for s in game["steps"]], None, before=before)
+            state = py7wonders.track(
+                game["wonders"], 0, [step_tuple(s) for s in game["steps"]], None, before=before, fill_seed=fill_seed
+            )
             if before is None:
                 # Both None (no final score from BGA, an unfinished rebuild)
                 # would compare equal, so each must be present.

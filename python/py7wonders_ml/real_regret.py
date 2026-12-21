@@ -91,6 +91,7 @@ def main(argv: list[str] | None = None) -> None:
     judge_ap.add_argument("--pick-worlds", type=int, default=256)
     judge_ap.add_argument("--rollout-device", choices=["cpu", "gpu"], default="cpu", help="gpu: play the rollouts on gpu_engine (needed by --pick-candidates)")
     judge_ap.add_argument("--ruler-rollouts", default=None, help="a second ruler's persona (with --pick-candidates), held out from --rollouts")
+    judge_ap.add_argument("--fill-seed", type=int, default=None, help="draw each game's face-down cards uniformly with this seed (default: lowest ids first)")
     args = ap.parse_args(argv)
     if args.command == "export":
         export(args)
@@ -156,10 +157,17 @@ def judge(args) -> None:
             break
 
 
+def game_fill_seed(args, number: int) -> int | None:
+    """The tracker's seed for game ``number``'s face-down cards: one per game,
+    so all of its positions share one guess, and none without ``--fill-seed``."""
+    return None if args.fill_seed is None else args.fill_seed * 1_000_003 + number
+
+
 def judge_game(args, model, opponents, game: dict, number: int, rng) -> list[dict]:
     """The searched decisions of one game, every seat's."""
     canonical = action_net.plays_canonical(model)
-    bga_games.replay(game)  # raises on a game the engine cannot replay
+    fill_seed = game_fill_seed(args, number)
+    bga_games.replay(game, fill_seed=fill_seed)  # raises on a game the engine cannot replay
     players = len(game["wonders"])
     scores = np.array(game["scores"], float)
     ranks = np.array([1.0 + (scores > s).sum() for s in scores])  # 1 = best, ties share
@@ -167,7 +175,7 @@ def judge_game(args, model, opponents, game: dict, number: int, rng) -> list[dic
     for k, step in enumerate(game["steps"]):
         if step["type"] != "turn":
             continue
-        state = bga_games.replay(game, before=k)
+        state = bga_games.replay(game, before=k, fill_seed=fill_seed)
         seats = [p["seat"] for p in step["plays"] if p["seat"] not in game["skipped"]]
         venv, moves = network_moves(model, state, players, seats)
         if venv is None:
@@ -221,7 +229,8 @@ def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> lis
     from py7wonders_ml.val_rating import advice_index
 
     canonical = action_net.plays_canonical(model)
-    bga_games.replay(game)  # raises on a game the engine cannot replay
+    fill_seed = game_fill_seed(args, number)
+    bga_games.replay(game, fill_seed=fill_seed)  # raises on a game the engine cannot replay
     players = len(game["wonders"])
     scores = np.array(game["scores"], float)
     ranks = np.array([1.0 + (scores > s).sum() for s in scores])  # 1 = best, ties share
@@ -230,7 +239,7 @@ def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> lis
     for k, step in enumerate(game["steps"]):
         if step["type"] != "turn":
             continue
-        state = bga_games.replay(game, before=k)
+        state = bga_games.replay(game, before=k, fill_seed=fill_seed)
         seats = [p["seat"] for p in step["plays"] if p["seat"] not in game["skipped"]]
         venv, moves = network_moves(model, state, players, seats)
         if venv is None:

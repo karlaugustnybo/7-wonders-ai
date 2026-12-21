@@ -367,6 +367,7 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
         leaders,
         leader_hand: None,
         pile: None,
+        fill_seed: None,
     };
     let mut agent = HeuristicAgent::tuned();
     let mut seen = Seen::default();
@@ -573,6 +574,7 @@ fn rebuilds_the_table_before_a_step() {
         leaders: false,
         leader_hand: None,
         pile: None,
+        fill_seed: None,
     };
     let mut agent = HeuristicAgent::tuned();
     for _ in 0..200 {
@@ -651,6 +653,7 @@ fn first_turn_log(state: &GameState, hand: Vec<CardId>, plays: Vec<Play>) -> Log
         leaders: false,
         leader_hand: None,
         pile: None,
+        fill_seed: None,
     }
 }
 
@@ -845,6 +848,7 @@ fn drafted_log() -> (GameState, Log) {
         leaders: true,
         leader_hand: None,
         pile: None,
+        fill_seed: None,
     };
     let mut agent = HeuristicAgent::tuned();
     while let GamePhase::LeaderDraft { .. } = state.phase {
@@ -924,7 +928,7 @@ fn rejects_leader_logs_no_game_fits() {
 fn rebuilds_spectator_logs_with_babylon_and_halikarnassos() {
     let content = BaseContent::build();
     let boards = ["Alexandria", "Babylon", "Olympia", "Halikarnassos"];
-    let mut same_age = 0;
+    let (mut same_age, mut seeded_differ) = (0, 0);
     for seed in 0..100 {
         let mut config = GameConfig::standard(boards.len() as u8);
         config.forced_wonders = Some(
@@ -953,6 +957,7 @@ fn rebuilds_spectator_logs_with_babylon_and_halikarnassos() {
             leaders: false,
             leader_hand: None,
             pile: None,
+            fill_seed: None,
         };
         let mut agent = HeuristicAgent::tuned();
         let rushes = |seat: PlayerId| seat == 1 || seat == 3;
@@ -998,8 +1003,26 @@ fn rebuilds_spectator_logs_with_babylon_and_halikarnassos() {
             advance(&mut state, &joint).unwrap();
         }
         same_age += discard_build_before_extra_turn(&log.steps);
-        rebuild(&state, &log, &format!("4p Night spectator seed {seed}"));
+        let label = format!("4p Night spectator seed {seed}");
+        rebuild(&state, &log, &label);
+        // A seeded guess must fit the log too, and repeat itself.
+        let piles: Vec<Vec<u32>> = [seed, seed, seed + 1000]
+            .into_iter()
+            .map(|fill_seed| {
+                let seeded = Log {
+                    fill_seed: Some(fill_seed),
+                    ..log.clone()
+                };
+                sorted_cards(&rebuild(&state, &seeded, &label).discarded)
+            })
+            .collect();
+        assert_eq!(piles[0], piles[1], "{label}: one seed, two guesses");
+        seeded_differ += usize::from(piles[0] != piles[2]);
     }
+    assert!(
+        seeded_differ > 0,
+        "two seeds never guessed different face-down discards"
+    );
     assert!(
         same_age > 0,
         "no game built from the pile just before Babylon's extra turn"

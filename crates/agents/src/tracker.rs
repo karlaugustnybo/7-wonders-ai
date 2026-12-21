@@ -24,7 +24,10 @@
 //! engine's own knowledge model (`hand_known_v3`, [`crate::determinize`])
 //! applies to it unchanged. Like `determinize`, it treats the cards played
 //! face down from hands the viewer held as known: here they are one
-//! consistent guess, as are the Age III guilds nobody has seen.
+//! consistent guess, as are the Age III guilds nobody has seen. The guess
+//! takes the lowest ids first, or, with [`Log::fill_seed`], a seeded
+//! shuffle of each pool: a spectator's rebuild then draws its hidden cards
+//! uniformly in place of always the same ones.
 //!
 //! With Leaders, the leader draft is solved once, before the game is
 //! replayed ([`leaders`]): the viewer logs each draft hand and the leader
@@ -41,6 +44,7 @@ use engine::cards::CardRegistry;
 use engine::edifice::EdificeRegistry;
 use engine::leaders::LeaderRegistry;
 use engine::payment::FreeReason;
+use engine::rng::RngState;
 use engine::rules::{advance, setup_with_leaders};
 use engine::state::{GameConfig, GamePhase, GameState};
 use engine::types::{Age, CardColor, CardId, Direction, LeaderId, PlayerId, Seed, WonderId};
@@ -148,6 +152,10 @@ pub struct Log {
     /// can see it (BGA shows it to the seat that builds from it). Every card
     /// in it was discarded by now, which pins face-down discards.
     pub pile: Option<Vec<CardId>>,
+    /// Shuffle each pool of hidden cards over its free positions, and pick
+    /// the unseen Age III guilds, with this seed. `None` gives them out
+    /// lowest id first.
+    pub fill_seed: Option<u64>,
 }
 
 /// Why a log cannot be a real game, and the step that shows it (`steps.len()`
@@ -449,8 +457,13 @@ fn solve_age(
         }
     }
     claim_discards(start, &chain_logs, &claims, &mut bins, &mut chains)?;
+    // One stream per age, so an age's guess does not depend on how often an
+    // earlier age was solved.
+    let mut rng = log.fill_seed.map(|seed| {
+        RngState::from_seed(seed ^ (start.age as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    });
     for bin in &mut bins {
-        bin.fill(&mut chains);
+        bin.fill(&mut chains, rng.as_mut());
     }
     assert!(
         chains.iter().flatten().all(|card| card.0 != u32::MAX),
@@ -641,18 +654,27 @@ impl Bin {
         }
     }
 
-    /// Give the free positions the required cards, then the optional ones,
-    /// lowest id first.
-    fn fill(&mut self, chains: &mut Chains) {
+    /// Give the free positions the required cards and `optional_take` of
+    /// the optional ones: lowest id first, or shuffled by `rng`.
+    fn fill(&mut self, chains: &mut Chains, rng: Option<&mut RngState>) {
         let mut cards = Vec::with_capacity(self.free.len());
         for (id, &count) in self.required.iter().enumerate() {
             cards.extend(std::iter::repeat_n(CardId(id as u32), count as usize));
         }
-        let mut take = self.optional_take;
+        let mut optional = Vec::new();
         for (id, &count) in self.optional.iter().enumerate() {
-            let placed = (count as usize).min(take);
-            cards.extend(std::iter::repeat_n(CardId(id as u32), placed));
-            take -= placed;
+            optional.extend(std::iter::repeat_n(CardId(id as u32), count as usize));
+        }
+        assert!(
+            self.optional_take <= optional.len(),
+            "a bin takes no more optional cards than it holds"
+        );
+        if let Some(rng) = rng {
+            rng.shuffle(&mut optional);
+            cards.extend_from_slice(&optional[..self.optional_take]);
+            rng.shuffle(&mut cards);
+        } else {
+            cards.extend_from_slice(&optional[..self.optional_take]);
         }
         assert_eq!(
             cards.len(),
