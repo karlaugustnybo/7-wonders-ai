@@ -29,13 +29,18 @@ rng = np.random.default_rng(0)
 
 
 def advice_index(rank, points, top, z_min):
+    """The app's choice (tracker gatedLeader, trainer search): the best mean
+    rank score, points breaking ties, if it beats the top move at paired
+    z > ``z_min``, else the top move. Kept in step with real_regret_analysis."""
     score = rank + 1e-4 * points
     diff = score - score[top]
     mean = diff.mean(1)
-    sd = diff.std(1, ddof=1)
-    z = np.where(sd > 0, mean / np.maximum(sd / np.sqrt(diff.shape[1]), 1e-12), np.where(mean > 0, np.inf, 0))
-    best = int(np.argmax(np.where(np.arange(len(mean)) == top, -np.inf, z)))
-    return best if z[best] > z_min else top
+    best = int(np.argmax(mean))
+    if best == top:
+        return top
+    sd = diff[best].std(ddof=1)
+    z = mean[best] / max(sd / np.sqrt(diff.shape[1]), 1e-12) if sd > 0 else (np.inf if mean[best] > 0 else 0.0)
+    return best if z > z_min else top
 
 
 rows = []
