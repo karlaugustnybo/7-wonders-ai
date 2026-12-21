@@ -3070,3 +3070,47 @@ field's moves; only the opponents' own draws are unknown. Paired with tk8:
   shrunk (1759) but not raw (1842), and only with knowledge no one has.
   The search's own play (one ply over its top 8, the network playing
   out its own later moves) caps it, not what it knows.
+
+## 2026-12-21: Ceilings IV: what caps the search (nw, cs, gr, dx, molab)
+
+The app (tk8: B-ref, top 8 x 256 worlds, z = 1, pf5-a-bref personas) on
+the clean planning field (1590), 320 tables per count, each run paired
+with tk8 on the same deals unless noted.
+
+**The field model.** planner-b5-fit at T = 1 as the rollout personas,
+honest information (dx-model-b5t1): 4p 69.0, 45.9% / 58.2 points, 1729,
++0.2 ± 4.2; 7p 61.1, 23.4% / 59.3, 1668, -0.8 ± 3.8. A calibrated model
+of how the field moves is worth nothing, the third test to say so.
+
+**The field's planning.** Against the same people network without its
+planning (dx-plain-honest-r, field pf5-b-brefb@0.92 greedy-ish) the app
+scores 4p 92.6, 83.8% / 61.7 (+23.9 ± 4.2 over tk8's field) and 7p
+90.1, 63.1% / 61.4 (+28.2 ± 3.6). The plain field rates about 1290:
+planning is what makes the field strong.
+
+**The network that plays on.** Each network alone (candidates 1, gr-*)
+and as the searcher's continuation (`--rollout-self`, cs-*):
+
+| network | alone 4p / 7p | search on it (nw) | plays on for B-ref (cs) |
+|---|---|---|---|
+| B-ref | 45.5, 19.1% / 54.7, 1559; 49.4, 12.8% / 56.4, 1586 | tk8 | tk8 |
+| bref1-ppo-a | -3.1 ± 4.5; -2.1 ± 3.8 | +0.2 ± 4.6; -2.1 ± 3.5 | +0.7 ± 4.2; -0.3 ± 3.6 |
+| pf5-a-bref (people) | -20.3 ± 4.7 (1401); -24.1 ± 4.0 (1402) | | -4.0 ± 4.3 (1696); -2.2 ± 3.3 (1659) |
+
+- On this field bref1-ppo-a is only ~20 Elo below B-ref, so nw and cs
+  span little. The people model is ~170 Elo below; as the continuation
+  it costs ~20 Elo. The slope is ~0.1-0.15: a continuation 700 Elo
+  better would be needed for the missing ~100. A better network to play
+  on is not the lever.
+
+**The gate and the breadth, with the real game seen** (diagnostic:
+`--see game`, b5t1 personas, `--allow-leak`; paired with dx-game-b5t1,
+75.6, 51.9% / 59.7, 1786 at 4p):
+
+| run | change | 4p | paired |
+|---|---|---|---|
+| dxz0-game-4p | z = 0 | 73.8, 50.9% / 59.0, 1769 | -1.8 ± 3.7 |
+| dxc16-game-4p | top 16 | 75.2, 49.7% / 59.8, 1783 | -0.4 ± 3.6 |
+
+- Neither the z gate nor breadth holds the ceiling down. Of the one-ply
+  search's parts only its depth is untested: two-ply follows.
