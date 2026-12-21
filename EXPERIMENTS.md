@@ -3114,3 +3114,28 @@ and as the searcher's continuation (`--rollout-self`, cs-*):
 
 - Neither the z gate nor breadth holds the ceiling down. Of the one-ply
   search's parts only its depth is untested: two-ply follows.
+
+**Two ply** (`--inner-candidates 4 --inner-worlds 16`: in each world the
+searcher's next move is itself searched from its view of that world;
+3p, top 8 x 64, paired with the same search at one ply):
+
+| run | 3p | paired |
+|---|---|---|
+| nest-ctl-3p (one ply) | 74.2, 60.6% / 57.5, 1774 | |
+| nest-3p (two ply) | 75.0, 60.6% / 58.1, 1781 | +0.8 ± 4.8, points +0.5 ± 0.9 |
+
+- Killed: the bar was +15. It cost 18x the time (4727 s against 264 s).
+  The inner search is small (16 worlds, gated at z = 1), so it may often
+  keep the network's move; but the continuation slope above says even a
+  much better next move is worth little.
+
+**The plain field, diagnostics** (paired with dx-plain-honest-r):
+the real game seen (dx-plain-game-r) 4p 96.2, 90.9% / 62.0, +3.6 ± 2.3;
+7p 94.1, 77.5% / 63.7, +4.0 ± 2.1. The exact field model
+(dx-plain-model-r) 4p 93.8, 86.6% / 61.5, +1.2 ± 2.6; 7p 90.5, 66.2% /
+61.5, +0.4 ± 2.3.
+
+**Summary.** Information, an opponent model, the z gate, breadth, the
+network that plays on and a second ply are each worth 0-20 Elo on the
+planning field. Nothing about the search's shape moves the app's
+~1730 (4p) / ~1675 (7p).
