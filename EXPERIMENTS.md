@@ -3083,7 +3083,7 @@ honest information (dx-model-b5t1): 4p 69.0, 45.9% / 58.2 points, 1729,
 of how the field moves is worth nothing, the third test to say so.
 
 **The field's planning.** Against the same people network without its
-planning (dx-plain-honest-r, field pf5-b-brefb@0.92 greedy-ish) the app
+planning (dx-plain-honest-r: pf5-b-brefb sampled at T = 0.92) the app
 scores 4p 92.6, 83.8% / 61.7 (+23.9 ± 4.2 over tk8's field) and 7p
 90.1, 63.1% / 61.4 (+28.2 ± 3.6). The plain field rates about 1290:
 planning is what makes the field strong.
