@@ -222,10 +222,11 @@ PICK_GATES = (1.0, 1.5, 2.0)
 PICK_STATS_WORLDS = (64, 128, 256)  # the pick's means and covariance are kept after these many worlds
 
 
-def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> list[dict]:
+def judge_game_wide(args, model, opponents, game: dict, number: int, rng, states: dict | None = None) -> list[dict]:
     """``judge_game`` with the advisor apart from the ruler (``--pick-candidates``).
     Per position, every seat's pick plays as one GPU batch, then every
-    seat's scoring."""
+    seat's scoring. ``states`` (the synthetic control, ``synthetic_val``)
+    gives the true table before each turn step in place of the rebuild."""
     from py7wonders_ml.val_rating import advice_index
 
     canonical = action_net.plays_canonical(model)
@@ -239,7 +240,7 @@ def judge_game_wide(args, model, opponents, game: dict, number: int, rng) -> lis
     for k, step in enumerate(game["steps"]):
         if step["type"] != "turn":
             continue
-        state = bga_games.replay(game, before=k, fill_seed=fill_seed)
+        state = bga_games.replay(game, before=k, fill_seed=fill_seed) if states is None else states[k]
         seats = [p["seat"] for p in step["plays"] if p["seat"] not in game["skipped"]]
         venv, moves = network_moves(model, state, players, seats)
         if venv is None:
