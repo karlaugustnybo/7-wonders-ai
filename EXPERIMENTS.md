@@ -3176,3 +3176,26 @@ top -1 [-9, +6], transfer +0.02 [-0.02, +0.05].
   app stays at T 1. Between T 0.7 and 2 the rollout field's temperature
   is worth nothing measurable on real tables, closing outside review #2's
   item 3.
+
+## 2026-12-21: Offline ExIt on real BGA positions (rx, molab + local)
+
+Outside review #2's item 2: the app's search labels real positions instead
+of self-play. `trainer label --games` (0423c20) searched every turn of the
+4981 half-B BGA train games (B-ref top 8, pf5-a-bref piKL-pinch rollouts,
+64-256 adaptive worlds, mean 184): 375,511 rows in 6 h (rx-label). The
+search changes the top move on 10.5% of rows, mean |z| 2.93.
+
+rx-fit: B-ref fitted on all of them, 20 epochs, best by held-out gain.
+Held-out gain 0.0011 of a 0.0091 ceiling (12%), agreement with the
+search's pick 0.895 -> 0.895, quick 53-56.
+
+| check | result |
+|---|---|
+| val, all 1000 tables, paired with c4 + c4b (B-ref) | network top +0.2 [-6.7, +6.5]; advice, noise-corrected -6 [-20, +6] |
+| arena alone, paired with gr-bref-47 | 4p 48.5, 23.8% / 55.3, +3.0 ± 4.2; 7p 49.5, 11.2% / 56.2, +0.1 ± 3.3 |
+
+- Killed: the bar was +10 on val. The fit takes the same 12% of the
+  search's gain as z22 did from self-play labels, and that 12% is worth
+  nothing measurable. Real positions do not change what the policy can
+  absorb from offline search labels; offline ExIt is closed whatever the
+  labels' source.
