@@ -76,7 +76,7 @@ def main() -> None:
 
     with gzip.open(args.games, "rt") as f:
         exported = json.load(f)
-    assert exported["split"] in ("train", "val"), "the test split is sealed"
+    assert exported["split"] in ("train", "val", "synthetic"), "the test split is sealed"
     games = exported["games"]
     rng = np.random.default_rng(0)
     pairs = rated_pairs(games)
@@ -91,6 +91,8 @@ def rated_pairs(games: list[dict]) -> np.ndarray:
     """One row per ordered pair of rated seats: game index, seat rating, opponent rating, score, players."""
     rows = []
     for index, game in enumerate(games):
+        if game is None:
+            continue  # a padded slot: synthetic_val numbers its parts' games across one list
         elo, scores = game["elo"], game["scores"]
         for i, a in enumerate(scores):
             for j, b in enumerate(scores):
@@ -288,7 +290,7 @@ def counterfactual(seats: dict[str, np.ndarray], rng, boot: int) -> None:
     for _ in range(boot):
         weights = np.bincount(rng.choice(games, games), minlength=games)[seats["game"].astype(int)].astype(float)
         draws.append(ratings(seats, pairs, groups, transfer(seats, weights, False), transfer(seats, weights, True), weights))
-    low, high = np.percentile(np.array(draws), [2.5, 97.5], axis=0)
+    low, high = np.nanpercentile(np.array(draws), [2.5, 97.5], axis=0)
     print("\nperformance rating of a seat that played as below, against its table's real points and ratings (95%):")
     print(f"  {'':22s}" + "".join(f"{name:>20s}" for name, _ in groups))
     for v, variant in enumerate(variants):
@@ -328,6 +330,9 @@ def ratings(seats, pairs, groups, rates, fixed, weights) -> np.ndarray:
         mine = seats["points"][s] + raise_[s]
         score = (mine > pairs["opponent_points"]) + 0.5 * (mine == pairs["opponent_points"])
         for g, (_, mask) in enumerate(groups):
+            if weights[s][mask].sum() == 0:
+                out[v, g] = np.nan  # a bootstrap draw without this group's tables (a rare player count)
+                continue
             out[v, g] = performance_weighted(score[mask], pairs["opponent_elo"][mask], weights[s][mask])
     return out
 

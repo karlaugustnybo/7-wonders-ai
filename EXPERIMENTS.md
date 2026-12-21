@@ -3384,3 +3384,35 @@ lowest-id replay, and with the seeded replay. If seeded matches true and
 lowest does not, wf reruns all 1000 val games with `--fill-seed`. If
 seeded is still off, the next step weights the sampled fills by the
 people model's likelihood.
+
+**Result (sv-*-0 and sv-*-1, 219 games judged by all three, local
+val_rating).** The phantom cards inflate the advice's regret but not the
+rating. Advice regret per seat-game (the app's pick, 8@256, main ruler),
+paired with the true table:
+
+| reading | all cards | proven only |
+|---|---|---|
+| true table | 16.2 (games 1-108), 17.2 (126-236) | 11.7, 12.5 |
+| lowest-id fill | +1.84 ± 0.70, +2.30 ± 0.67 | +0.21 ± 0.55, +0.32 ± 0.53 |
+| seeded fill | +2.42 ± 0.68, +1.89 ± 0.69 | +0.22 ± 0.51, -0.14 ± 0.52 |
+
+val_rating on the same games (`--advisor top8@256`, noise-corrected
+transfer, every seat rated 1500; the games were rebuilt on the CPU from
+their seeds, every judged human move matching, because hub_sync did not
+mirror `*.json.gz`):
+
+| reading | main ruler | held ruler | proven, main |
+|---|---|---|---|
+| true table | 1710 [1684, 1742] | 1690 [1666, 1725] | 1663 [1639, 1692] |
+| lowest-id fill | 1707 [1673, 1745] | 1706 [1669, 1739] | 1648 [1618, 1674] |
+| seeded fill | 1707 [1667, 1734] | 1726 [1686, 1757] | 1648 [1619, 1672] |
+
+- The fitted transfer absorbs the over-credit: it falls from 0.52 to 0.46
+  per point of regret, so the rating moves -3 (main) to +16 (held), inside
+  the noise. `--proven` under-reads by 47-62, as it did on val (-41).
+- **The phantom kill was a false alarm.** The rule was written on regret;
+  the quantity that matters is the rating, and there the lowest-id fill
+  is unbiased within noise. The val number stands: 1698-1701 with all
+  cards (wv-0..3). No seeded rerun (wf) and no likelihood-weighted fills.
+  wv-4..7 finish the 1000 games with the lowest-id fill.
+- Seeded fills are no better than lowest-id ones on either measure.
