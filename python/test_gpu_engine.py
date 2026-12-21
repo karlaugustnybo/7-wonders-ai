@@ -321,6 +321,59 @@ def test_gpu_own_network_plays_only_the_root():
     assert (values["own"] != values["model"]).any(), "another network at the root plays differently"
 
 
+def test_nested_search_without_its_gate_plays_as_one_ply():
+    """`--inner-candidates`: when the inner search's gate never opens, the
+    root's next move is the network's top move, so the two-ply values equal
+    plain rollouts; with the gate open, the inner search changes some."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    import py7wonders
+    from py7wonders_ml import trainer
+    from py7wonders_ml.personas import Persona
+
+    players, roots_count = 3, 16
+    model = _sharp_net(7)
+    cast = [Persona(_sharp_net(9)), Persona(_sharp_net(10))]
+    rng = np.random.default_rng(3)
+    venv = py7wonders.VecEnv(num_envs=4, players=players, seed=3, wonder_sides="random", canonical_payments=True)
+    counts = np.frombuffer(venv.observe(None)[0], np.int32)
+    roots = rng.choice(np.flatnonzero(counts > 0), size=roots_count)
+    forced = rng.integers(counts[roots])
+    seeds = rng.integers(2**40, size=roots_count).tolist()
+    tables, seats = (roots // players).tolist(), roots % players
+    continuation = rng.integers(len(cast), size=(roots_count, players))
+    args = dict(
+        rollout="network",
+        rollout_depth=0,
+        value_model=None,
+        rollout_sample=False,
+        rollout_opponent_temperature=0.0,
+        rollout_device="gpu",
+        search_worlds_max=0,
+        search_oracle=False,
+        search_future=False,
+        inner_worlds=4,
+    )
+    values = {}
+    for name, inner, z in (("one ply", 0, 0.0), ("shut", 2, 1e9), ("open", 2, 0.0)):
+        branch = venv.branch(tables, seats.tolist(), seeds)
+        values[name] = trainer.rollout_values(
+            model,
+            branch,
+            seats,
+            forced,
+            counts[roots],
+            SimpleNamespace(**args, inner_candidates=inner, search_z=z),
+            rng=np.random.default_rng(0),
+            personas=cast,
+            continuation=continuation,
+        )
+    np.testing.assert_array_equal(values["shut"], values["one ply"])
+    assert (values["open"] != values["one ply"]).any(), "an inner search changes some later moves"
+
+
 def test_gpu_persona_rollouts_value_as_cpu():
     """Sampled, anchored personas in full rollouts: per root, the GPU's mean
     rank score over 768 shared worlds matches VecEnv's within noise."""

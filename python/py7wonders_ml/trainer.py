@@ -2763,6 +2763,9 @@ def rollout_values(
         branches = branch if isinstance(branch, list) else [branch]
         temperature = args.rollout_opponent_temperature
         own = getattr(args, "rollout_self", None)
+        if getattr(args, "inner_candidates", 0) > 0:
+            assert own is None, "a nested search plays the searcher's own network"
+            return nested_rollout_values(model, branches, seats, forced, counts, args, rng, personas, continuation)
         return gpu_rollout.rollout_values(model, branches, seats, forced, counts, personas, continuation, temperature, rng, own)
     assert not isinstance(branch, list), "only GPU rollouts play several branches as one"
     assert getattr(args, "rollout_self", None) is None, "only GPU rollouts play another network at the root"
@@ -2861,6 +2864,90 @@ def rollout_values(
             value[finished] = (1 - spite) * own - spite * rank_score[finished, target[finished]]
     assert not np.isnan(value).any(), f"rollouts did not finish in {ROLLOUT_STEPS_MAX} steps"
     return value
+
+
+def nested_rollout_values(
+    model, branches: list, seats: np.ndarray, forced: np.ndarray, counts: np.ndarray, args, rng, personas: list, continuation: np.ndarray
+) -> np.ndarray:
+    """``rollout_values`` for a two-ply search (``--inner-candidates``):
+    in each world the root plays ``forced``, then its next move is itself
+    searched (top ``--inner-candidates`` moves x ``--inner-worlds`` worlds,
+    gated by ``--search-z``), from the root's own view of that world, and
+    the network plays the root's moves after it. ``personas`` play the
+    other seats throughout. Returns the roots' rank scores [tables]."""
+    assert personas is not None, "a nested search plays persona opponents"
+    assert continuation is not None and len(continuation) == len(seats), "one persona per seat of each table"
+    values = []
+    first = 0
+    for branch in branches:
+        part = slice(first, first + branch.num_envs)
+        values.append(nested_branch_values(model, branch, seats[part], forced[part], counts[part], args, rng, personas, continuation[part]))
+        first += branch.num_envs
+    assert first == len(seats), "one root seat per table"
+    return np.concatenate(values)
+
+
+def nested_branch_values(
+    model, branch: py7wonders.VecEnv, seats: np.ndarray, forced: np.ndarray, counts: np.ndarray, args, rng, personas: list, continuation: np.ndarray
+) -> np.ndarray:
+    """``nested_rollout_values`` on one branch. The branch steps on the CPU
+    until each table's root acts again (a seat may sit a step out); those
+    tables are searched, copied exactly for the rest of the game on the
+    GPU, and retired here."""
+    players = branch.players
+    tables = branch.num_envs
+    roots = np.arange(tables) * players + seats
+    networks = [model, *(network for persona in personas for network in persona.networks())]
+    slots = max(acting_hand_slots(network) for network in networks)
+    inner = argparse.Namespace(**{**vars(args), "candidates": args.inner_candidates, "worlds": args.inner_worlds, "search_worlds_max": 0, "inner_candidates": 0})
+    value = np.full(tables, np.nan, np.float32)
+    for t in range(ROLLOUT_STEPS_MAX):
+        if not np.isnan(value).any():
+            break
+        rows, seat_index = observe_rows(branch, None, half=False, hand_slots=slots)
+        row_of_seat = np.full(tables * players, -1)
+        row_of_seat[seat_index] = np.arange(len(seat_index))
+        root_row = row_of_seat[roots]
+        if t == 0:
+            assert (root_row >= 0).all(), "a root seat does not act in its own world"
+            assert (rows.counts.numpy()[root_row] == counts).all(), "a determinized world changed the root's moves"
+        else:
+            ready = np.nonzero(np.isnan(value) & (root_row >= 0))[0]
+            if len(ready) > 0:
+                value[ready] = searched_values(model, branch, ready, seats, rows.select(torch.from_numpy(root_row[ready])), inner, rng, personas, continuation)
+                branch.retire(ready.tolist())
+                continue  # observe again: the retired tables no longer act
+        choices = np.full(tables * players, -1, np.int32)
+        theirs = np.nonzero(~np.isin(seat_index, roots))[0]
+        if len(theirs) > 0:
+            which = continuation.reshape(-1)[seat_index[theirs]]
+            choices[seat_index[theirs]] = persona_moves(personas, which, rows.select(torch.from_numpy(theirs)), rng)
+        if t == 0:
+            choices[roots] = forced
+        done, rank_score, _ = step(branch, choices)
+        finished = done & np.isnan(value)
+        value[finished] = rank_score[finished, seats[finished]]
+    assert not np.isnan(value).any(), f"nested rollouts did not finish in {ROLLOUT_STEPS_MAX} steps"
+    return value
+
+
+def searched_values(model, branch: py7wonders.VecEnv, ready: np.ndarray, seats: np.ndarray, rows: Rows, inner, rng, personas: list, continuation: np.ndarray) -> np.ndarray:
+    """The root's rank score at tables ``ready`` of ``branch`` (rows: their
+    roots' rows), its move searched with ``inner``, then played out on the
+    GPU by the network, the personas in the other seats."""
+    from . import gpu_rollout
+
+    players = branch.players
+    choice = np.empty(len(ready), np.int64)
+    chunk = GPU_SEARCH_TABLES_MAX // (inner.candidates * inner.worlds)
+    for first in range(0, len(ready), chunk):
+        part = np.arange(first, min(first + chunk, len(ready)))
+        seat_index = ready[part] * players + seats[ready[part]]
+        choice[part] = search(model, branch, rows.select(torch.from_numpy(part)), seat_index, inner, rng, personas=personas)[0]
+    # An exact copy of each world: its real hands and later deals.
+    copies = branch.branch(ready.tolist(), seats[ready].tolist(), [0] * len(ready), oracle=True, future=True)
+    counts = rows.counts.numpy()
+    return gpu_rollout.rollout_values(model, [copies], seats[ready], choice, counts, personas, continuation[ready], 0.0, rng)
 
 
 def persona_moves(personas: list, which: np.ndarray, rows: Rows, rng) -> np.ndarray:

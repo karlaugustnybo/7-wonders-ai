@@ -45,7 +45,10 @@ drawn per seat of each world: Pluribus's continuation strategies);
 ``--rollout-robust BETA`` gives each world one persona and scores a move
 by its soft minimum over them. ``--rollout-self PATH`` plays the
 searcher's own later moves in its rollouts with another network, greedy
-(GPU rollouts only): how much the continuation's strength matters. A
+(GPU rollouts only): how much the continuation's strength matters.
+``--inner-candidates K`` makes the search two-ply (GPU rollouts with
+personas only): in each world the searcher's next move is itself searched
+over its top K moves x ``--inner-worlds``, from its view of that world. A
 rollout persona may not share an
 opponent's weights: a search that models the real opponents measures a
 leak, not strength. Without personas the rollouts play ``--model``, so a
@@ -95,6 +98,7 @@ from . import action_net, personas  # noqa: E402
 from .personas import Persona  # noqa: E402
 from .trainer import (  # noqa: E402
     BRANCH_TABLES_MAX,
+    GPU_SEARCH_TABLES_MAX,
     acting_hand_slots,
     observe_threads,
     observe_rows,
@@ -236,6 +240,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="the network that plays the searcher's own later moves in its rollouts, greedy (default: --model; GPU rollouts only)",
     )
     ap.add_argument(
+        "--inner-candidates",
+        type=int,
+        default=0,
+        help="two-ply search: each world searches the searcher's next move over this many candidates (0: one ply; GPU rollouts with personas)",
+    )
+    ap.add_argument("--inner-worlds", type=int, default=16, help="with --inner-candidates: worlds per inner candidate")
+    ap.add_argument(
         "--allow-leak",
         action="store_true",
         help="diagnostic: rollout personas may share the field's weights (a perfect opponent model), not a strength result",
@@ -276,6 +287,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args.rollout, args.rollout_depth, args.value_model, args.rollout_sample = "network", 0, None, False
     assert not args.allow_leak or args.rollout_personas, "--allow-leak names the rollout personas"
     assert not args.rollout_self or args.rollout_device == "gpu", "--rollout-self plays GPU rollouts"
+    if args.inner_candidates:
+        assert args.inner_candidates >= 2, "an inner search chooses between moves"
+        assert args.inner_worlds >= 1, "an inner search plays worlds"
+        assert args.inner_candidates * args.inner_worlds <= GPU_SEARCH_TABLES_MAX, "one inner decision forks too many worlds"
+        assert args.rollout_device == "gpu", "--inner-candidates plays GPU rollouts"
+        assert args.rollout_personas, "--inner-candidates plays persona opponents"
+        assert not args.rollout_self, "a two-ply search plays its own network on"
+        assert args.rollout_robust == 0, "a two-ply search averages its worlds"
     if args.see != "own":
         assert args.search_worlds_max == 0, "a diagnostic search plays fixed worlds"
     args.search_oracle = args.see != "own"
@@ -613,8 +632,8 @@ def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rn
     return choice
 
 
-# The field's own searches never take the searcher's diagnostic (--see) or its continuation.
-HONEST = {"search_oracle": False, "search_future": False, "rollout_self": None}
+# The field's own searches never take the searcher's diagnostic (--see), its continuation or its second ply.
+HONEST = {"search_oracle": False, "search_future": False, "rollout_self": None, "inner_candidates": 0}
 
 
 def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, target: np.ndarray, rng) -> np.ndarray:
