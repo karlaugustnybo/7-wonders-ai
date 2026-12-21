@@ -3139,3 +3139,29 @@ the real game seen (dx-plain-game-r) 4p 96.2, 90.9% / 62.0, +3.6 ± 2.3;
 network that plays on and a second ply are each worth 0-20 Elo on the
 planning field. Nothing about the search's shape moves the app's
 ~1730 (4p) / ~1675 (7p).
+
+## 2026-12-21: The rollout field's temperature, judged on real tables (tr-roll, molab + local)
+
+Outside review #2 asked whether the field the search plays out against is
+the one that matches real tables. The val-table judge (`real-regret`,
+B-ref, 4 x 64, people continuation) ran on train-b games with four
+rollout fields, everything else equal. molab reclaimed the sandbox at
+645-671 games; `val_rating` on each, then a paired bootstrap over the 645
+shared games (300 draws, the same game weights for both):
+
+| rollouts | transfer (corr) | network top | advice, noise-corrected | paired against base |
+|---|---|---|---|---|
+| pf5-a-bref T 1, 5% B-ref (base, the app) | 0.39 (0.49) | 1632 | 1682 [1668, 1702] | |
+| T 0.7 | 0.37 (0.45) | 1629 | 1671 [1653, 1690] | -10 [-28, +6]; transfer -0.04 [-0.08, -0.01] |
+| T 1.3 | 0.43 (0.58) | 1641 | **1700 [1685, 1719]** | **+18 [+3, +34]; transfer +0.08 [+0.05, +0.12]** |
+| T 1, no B-ref (pure) | 0.39 (0.54) | 1624 | 1678 [1660, 1696] | -7 [-25, +14] |
+
+- A warmer field transfers better: regret measured against T 1.3
+  rollouts predicts the seats' real points more closely, and the advice
+  it picks rates 18 higher. The order is monotone in T (0.7 < 1 < 1.3).
+  The arena's planning field said T ~0.9 matched real moves; real
+  results prefer a noisier field.
+- B-ref's 5% in the field is neutral to slightly helpful.
+- Next: tr-roll-t16 and t20 on the same 645 games to find the peak. If
+  the best T holds, move the app's personas and offline-ExIt labels to
+  it, and confirm the app on val (the rating split).
