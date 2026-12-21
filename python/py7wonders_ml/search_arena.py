@@ -43,7 +43,10 @@ network greedily, sampled at ``--rollout-opponent-temperature``, or
 ``--rollout-personas`` (as ``--opponent``, networks and personas only, one
 drawn per seat of each world: Pluribus's continuation strategies);
 ``--rollout-robust BETA`` gives each world one persona and scores a move
-by its soft minimum over them. A rollout persona may not share an
+by its soft minimum over them. ``--rollout-self PATH`` plays the
+searcher's own later moves in its rollouts with another network, greedy
+(GPU rollouts only): how much the continuation's strength matters. A
+rollout persona may not share an
 opponent's weights: a search that models the real opponents measures a
 leak, not strength. Without personas the rollouts play ``--model``, so a
 field of ``--model`` itself is the same leak; read it as an upper bound.
@@ -143,6 +146,10 @@ def main(argv: list[str] | None = None) -> None:
             if isinstance(style, Planner):
                 style.rollout = personas.network(args.pikl_rollout, args.device, models)
     args.personas = rollout_personas(args.rollout_personas, model, args.device, models) if args.rollout_personas else None
+    args.rollout_self = personas.network(args.rollout_self, args.device, models) if args.rollout_self else None
+    if args.rollout_self is not None:
+        opponents = {weights_digest(network) for network in field.networks()}
+        assert weights_digest(args.rollout_self) not in opponents, "the searcher's continuation plays an opponent's own network"
     if args.personas and not args.allow_leak:
         # By weights, not by object: a persona archive saves its own copy of
         # the network it styles (a1b's model.pt is the champion's weights).
@@ -225,6 +232,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="with --rollout-personas: one persona per world, and a move scores the soft minimum (this sharpness, on rank score) of its mean under each",
     )
     ap.add_argument(
+        "--rollout-self",
+        help="the network that plays the searcher's own later moves in its rollouts, greedy (default: --model; GPU rollouts only)",
+    )
+    ap.add_argument(
         "--allow-leak",
         action="store_true",
         help="diagnostic: rollout personas may share the field's weights (a perfect opponent model), not a strength result",
@@ -264,6 +275,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     # unless --search-worlds-max.
     args.rollout, args.rollout_depth, args.value_model, args.rollout_sample = "network", 0, None, False
     assert not args.allow_leak or args.rollout_personas, "--allow-leak names the rollout personas"
+    assert not args.rollout_self or args.rollout_device == "gpu", "--rollout-self plays GPU rollouts"
     if args.see != "own":
         assert args.search_worlds_max == 0, "a diagnostic search plays fixed worlds"
     args.search_oracle = args.see != "own"
@@ -601,8 +613,8 @@ def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rn
     return choice
 
 
-# The field's own searches never see the searcher's diagnostic (--see).
-HONEST = {"search_oracle": False, "search_future": False}
+# The field's own searches never take the searcher's diagnostic (--see) or its continuation.
+HONEST = {"search_oracle": False, "search_future": False, "rollout_self": None}
 
 
 def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, target: np.ndarray, rng) -> np.ndarray:

@@ -2762,8 +2762,10 @@ def rollout_values(
 
         branches = branch if isinstance(branch, list) else [branch]
         temperature = args.rollout_opponent_temperature
-        return gpu_rollout.rollout_values(model, branches, seats, forced, counts, personas, continuation, temperature, rng)
+        own = getattr(args, "rollout_self", None)
+        return gpu_rollout.rollout_values(model, branches, seats, forced, counts, personas, continuation, temperature, rng, own)
     assert not isinstance(branch, list), "only GPU rollouts play several branches as one"
+    assert getattr(args, "rollout_self", None) is None, "only GPU rollouts play another network at the root"
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
     assert successor is None or args.rollout == "network", "successors are observed by network rollouts"
     temperature = args.rollout_opponent_temperature

@@ -344,6 +344,7 @@ def rollout_values(
     continuation: np.ndarray | None = None,
     temperature: float = 0.0,
     rng: np.random.Generator | None = None,
+    own: ActionScoringNet | None = None,
 ) -> np.ndarray:
     """`trainer.rollout_values` for network rollouts played to the end, on
     the network's device. The branches' tables play as one batch, in order:
@@ -351,8 +352,9 @@ def rollout_values(
     `counts[i]` (in `VecEnv`'s action order), then `model` plays it
     greedily. The other seats play `model` greedily, or sample it at
     `temperature`, or play `personas` (`personas.Persona`s), seat `s` of
-    table `i` persona `continuation[i, s]`. Sampling draws its seed from
-    `rng`. Returns the roots' rank scores [tables]."""
+    table `i` persona `continuation[i, s]`. `own`, when given, plays the
+    roots' later moves greedily in place of `model`. Sampling draws its
+    seed from `rng`. Returns the roots' rank scores [tables]."""
     players = branches[0].players
     assert all(branch.players == players for branch in branches), "one batch has one player count"
     # concatenate copies, so torch gets a writable array.
@@ -364,11 +366,11 @@ def rollout_values(
         state = engine.from_words(torch.from_numpy(words))
         roots = torch.as_tensor(seats, dtype=torch.int64, device=device)
         choice = forced_choices(engine, state, roots, torch.as_tensor(forced, device=device), torch.as_tensor(counts, device=device))
-        if personas is None and temperature == 0:
+        if personas is None and temperature == 0 and own is None:
             policy = _policy(model)
         else:
             assert rng is not None, "sampled seats draw their seed from a generator"
-            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)))
+            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)), own)
         result = play_out(engine, state, policy, choice)
         value = result.rank_score[torch.arange(state.tables, device=device), roots].cpu().numpy()
     if device.type == "cuda":
@@ -380,16 +382,23 @@ def rollout_values(
 
 
 def mixed_policy(
-    model: ActionScoringNet, personas: list | None, continuation: np.ndarray | None, temperature: float, roots: torch.Tensor, players: int, seed: int
+    model: ActionScoringNet,
+    personas: list | None,
+    continuation: np.ndarray | None,
+    temperature: float,
+    roots: torch.Tensor,
+    players: int,
+    seed: int,
+    own: ActionScoringNet | None = None,
 ) -> MixedPolicy:
-    """`rollout_values`' seats as a `MixedPolicy`: persona 0, `model`
-    greedy, at the roots; persona 1 + `continuation[i, s]` elsewhere, or
-    `model` at `temperature` without personas."""
+    """`rollout_values`' seats as a `MixedPolicy`: persona 0, `own` (or
+    `model`) greedy, at the roots; persona 1 + `continuation[i, s]`
+    elsewhere, or `model` at `temperature` without personas."""
     tables = len(roots)
     device = roots.device
     if personas is None:
         assert continuation is None, "a continuation picks among personas"
-        mixes = [([(model, 1.0)], temperature)]
+        mixes = [([((model, None), 1.0)], temperature)]
         who = torch.ones((tables, players), dtype=torch.int64, device=device)
     else:
         assert temperature == 0, "personas carry their own temperatures"
@@ -402,7 +411,7 @@ def mixed_policy(
             mixes.append(([((persona.model, persona.extra_columns()), 1.0), *anchor], persona.temperature))
         who = 1 + torch.as_tensor(continuation, dtype=torch.int64, device=device)
     who[torch.arange(tables, device=device), roots] = 0
-    mixes.insert(0, ([((model, None), 1.0)], 0.0))
+    mixes.insert(0, ([((model if own is None else own, None), 1.0)], 0.0))
     # Each (network, extra columns) once: personas sharing one share its forward pass.
     networks = list({_policy_key(*network): network for parts, _ in mixes for network, _ in parts}.values())
     index = {_policy_key(*network): k for k, network in enumerate(networks)}

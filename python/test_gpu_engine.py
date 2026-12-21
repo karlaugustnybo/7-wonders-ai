@@ -279,6 +279,48 @@ def test_gpu_personas_sample_as_cpu():
         np.testing.assert_array_less(np.abs(seen - expected), 5 * np.sqrt(expected * (1 - expected) / copies) + 2e-3)
 
 
+def test_gpu_own_network_plays_only_the_root():
+    """`--rollout-self`: with personas in the other seats, rolling out
+    `model` with `own` plays exactly as rolling out `own` itself, and not as
+    `model` alone."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    import py7wonders
+    from py7wonders_ml import trainer
+    from py7wonders_ml.personas import Persona
+
+    players = 4
+    model, own, other = _sharp_net(7), _sharp_net(8), _sharp_net(9)
+    cast = [Persona(other, 0.5)]
+    rng = np.random.default_rng(3)
+    venv = py7wonders.VecEnv(num_envs=8, players=players, seed=3, wonder_sides="random", canonical_payments=True)
+    counts = np.frombuffer(venv.observe(None)[0], np.int32)
+    roots = rng.choice(np.flatnonzero(counts > 0), size=64)
+    forced = rng.integers(counts[roots])
+    seeds = rng.integers(2**40, size=64).tolist()
+    tables, seats = (roots // players).tolist(), roots % players
+    continuation = np.zeros((64, players), np.int64)
+    args = dict(rollout="network", rollout_depth=0, value_model=None, rollout_sample=False, rollout_opponent_temperature=0.0, rollout_device="gpu")
+    values = {}
+    for name, root, self_network in (("own", model, own), ("as own", own, None), ("model", model, None)):
+        branch = venv.branch(tables, seats.tolist(), seeds)
+        values[name] = trainer.rollout_values(
+            root,
+            branch,
+            seats,
+            forced,
+            counts[roots],
+            SimpleNamespace(**args, rollout_self=self_network),
+            rng=np.random.default_rng(0),
+            personas=cast,
+            continuation=continuation,
+        )
+    np.testing.assert_array_equal(values["own"], values["as own"])
+    assert (values["own"] != values["model"]).any(), "another network at the root plays differently"
+
+
 def test_gpu_persona_rollouts_value_as_cpu():
     """Sampled, anchored personas in full rollouts: per root, the GPU's mean
     rank score over 768 shared worlds matches VecEnv's within noise."""
