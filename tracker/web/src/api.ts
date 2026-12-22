@@ -52,6 +52,8 @@ export interface Game {
   pile?: number[] | null;
   /** BGA's order at an age's end: Babylon's last card before a pick from the pile. */
   lastCardFirst?: boolean;
+  /** The table as BGA's page shows it, when its log does not add up: the server reads this in place of the steps. */
+  snapshot?: unknown;
 }
 
 export interface BgaTable {

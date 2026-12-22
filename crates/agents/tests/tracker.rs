@@ -1,6 +1,7 @@
 //! The tracker rebuilds engine games from one seat's log: at every step the
 //! rebuilt world must look the same to that seat as the real one.
 
+use agents::snapshot::{self, Seat, Snapshot};
 use agents::tracker::{
     LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step, open_last_card, track, track_before,
 };
@@ -681,6 +682,96 @@ fn rebuilds_games_in_bgas_order_at_an_ages_end() {
     }
     assert!(reordered > 0, "no age ended with both powers");
     assert!(picked > 0, "Babylon's discard was never on offer");
+}
+
+/// A table rebuilt from what lies on it offers the viewer the same moves at
+/// the same prices, shows the same cities, and plays on to the end.
+#[test]
+fn a_snapshot_is_the_same_table_to_play() {
+    let (mut turns, mut piles) = (0, 0);
+    for seed in 10..34 {
+        let players = 3 + (seed % 5) as u8;
+        let mut state = new_game(players, WonderSidePolicy::Night, seed);
+        let viewer = (seed % u64::from(players)) as PlayerId;
+        let mut agent = HeuristicAgent::tuned();
+        for step in 0..200 {
+            open_last_card(&mut state); // a snapshot comes from BGA, in its order
+            let (age, turn, building) = match state.phase {
+                GamePhase::Drafting { age, turn } => (age, turn, false),
+                GamePhase::DiscardBuild { age, turn } => (age, turn, true),
+                GamePhase::GameOver => (state.age, 0, false),
+                other => panic!("{other:?} in the base game"),
+            };
+            let context = format!("snapshot, seed {seed} step {step}");
+            let legal = legal_actions(&state, viewer);
+            if !building || !legal.is_empty() {
+                let hidden = |seat: usize| seat != viewer as usize || building;
+                let table = Snapshot {
+                    wonders: state.players.iter().map(|p| p.wonder).collect(),
+                    viewer,
+                    age,
+                    turn,
+                    seats: state
+                        .players
+                        .iter()
+                        .map(|p| Seat {
+                            cards: p.built_cards.iter().collect(),
+                            stages: p.wonder_stages.built(),
+                            coins: p.coins,
+                            victories: p.victory_tokens,
+                            defeats: p.defeat_tokens,
+                        })
+                        .collect(),
+                    hands: (0..players as usize)
+                        .map(|seat| match hidden(seat) {
+                            true => Vec::new(),
+                            false => state.hands[seat].clone(),
+                        })
+                        .collect(),
+                    discarded: state.discarded.len(),
+                    pile: building.then(|| state.discarded.clone()),
+                    seed,
+                };
+                let rebuilt = snapshot::rebuild(
+                    &table,
+                    state.cards.clone(),
+                    state.wonders.clone(),
+                    state.leaders.clone(),
+                )
+                .unwrap_or_else(|message| panic!("{context}: {message}"));
+                assert_eq!(state.phase, rebuilt.phase, "{context}");
+                for seat in 0..players as usize {
+                    assert_same_seat(&state, &rebuilt, seat, &format!("{context}: seat {seat}"));
+                }
+                let moves = |state: &GameState| {
+                    let mut moves: Vec<String> = legal_actions(state, viewer)
+                        .iter()
+                        .map(|action| format!("{action:?}"))
+                        .collect();
+                    moves.sort();
+                    moves
+                };
+                assert_eq!(moves(&state), moves(&rebuilt), "{context}: moves");
+                turns += usize::from(turn > 0 && !building);
+                piles += usize::from(building);
+                let mut on = rebuilt;
+                for _ in 0..200 {
+                    if on.phase == GamePhase::GameOver {
+                        break;
+                    }
+                    play_step(&mut on, &mut agent, viewer, None);
+                }
+                assert_eq!(on.phase, GamePhase::GameOver, "{context}: plays on");
+            }
+            if turn == 0 {
+                break;
+            }
+            play_step(&mut state, &mut agent, viewer, None);
+        }
+        assert_eq!(state.phase, GamePhase::GameOver);
+    }
+    assert!(turns > 400, "too few turns were checked");
+    assert!(piles > 0, "no build from the pile was checked");
 }
 
 /// Rating a past turn needs the table just before it: every seat's play on

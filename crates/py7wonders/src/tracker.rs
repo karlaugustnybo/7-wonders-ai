@@ -21,6 +21,7 @@
 //! venv.load(0, state)   # continue it in a VecEnv: policy, search
 //! ```
 
+use agents::snapshot::{self, Seat, Snapshot};
 use agents::tracker::{self, LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step};
 use content::BaseContent;
 use engine::actions::{Action, LeaderRecruitAction, leader_legal_actions, legal_actions};
@@ -29,7 +30,7 @@ use engine::leaders::{LeaderCost, LeaderEffect};
 use engine::payment::FreeReason;
 use engine::scoring::score_breakdown;
 use engine::state::{GamePhase, GameState};
-use engine::types::{CardCategory, CardId, LeaderId, PlayerId, Resource, Target, WonderId};
+use engine::types::{Age, CardCategory, CardId, LeaderId, PlayerId, Resource, Target, WonderId};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -99,6 +100,69 @@ pub fn track(
     }
     .map(PyGameState)
     .map_err(|error| PyValueError::new_err((error.step, error.message)))
+}
+
+/// `(card ids, stages built, coins, victories per age, defeats)`.
+type SeatTuple = (Vec<u32>, u8, u16, [u8; 3], u8);
+
+/// A table rebuilt from how it stands (`agents::snapshot`), for when its log
+/// does not replay. `hands` holds what is known of each hand, the viewer's
+/// whole; `pile` is the whole discard pile when the viewer builds from it.
+#[allow(clippy::too_many_arguments)]
+#[pyfunction]
+#[pyo3(signature = (wonders, viewer, age, turn, seats, hands, discarded, pile=None, seed=0))]
+pub fn table_state(
+    wonders: Vec<u8>,
+    viewer: u8,
+    age: u8,
+    turn: u8,
+    seats: Vec<SeatTuple>,
+    hands: Vec<Vec<u32>>,
+    discarded: usize,
+    pile: Option<Vec<u32>>,
+    seed: u64,
+) -> PyResult<PyGameState> {
+    let content = BaseContent::build();
+    let count = content.cards.len();
+    let known = |ids: &[u32]| ids.iter().all(|&id| (id as usize) < count);
+    if !seats.iter().all(|seat| known(&seat.0))
+        || !hands.iter().all(|hand| known(hand))
+        || !pile.iter().all(|pile| known(pile))
+    {
+        return Err(PyValueError::new_err("unknown card id"));
+    }
+    if wonders
+        .iter()
+        .any(|&id| usize::from(id) >= content.wonders.count())
+    {
+        return Err(PyValueError::new_err("unknown wonder id"));
+    }
+    let age = *Age::ALL
+        .get(usize::from(age).wrapping_sub(1))
+        .ok_or_else(|| PyValueError::new_err(format!("there is no age {age}")))?;
+    let snapshot = Snapshot {
+        wonders: wonders.into_iter().map(WonderId).collect(),
+        viewer: viewer as PlayerId,
+        age,
+        turn,
+        seats: seats
+            .into_iter()
+            .map(|(built, stages, coins, victories, defeats)| Seat {
+                cards: cards(built),
+                stages,
+                coins,
+                victories,
+                defeats,
+            })
+            .collect(),
+        hands: hands.into_iter().map(cards).collect(),
+        discarded,
+        pile: pile.map(cards),
+        seed,
+    };
+    snapshot::rebuild(&snapshot, content.cards, content.wonders, content.leaders)
+        .map(PyGameState)
+        .map_err(PyValueError::new_err)
 }
 
 fn cards(ids: Vec<u32>) -> Vec<CardId> {
@@ -637,6 +701,8 @@ fn seat_view<'py>(py: Python<'py>, state: &GameState, seat: usize) -> PyResult<B
     dict.set_item("coins", player.coins)?;
     dict.set_item("shields", player.shields())?;
     dict.set_item("military_points", player.military_points())?;
+    dict.set_item("victories", player.victory_tokens.map(usize::from))?;
+    dict.set_item("defeats", player.defeat_tokens)?;
     dict.set_item(
         "cards",
         player

@@ -1040,6 +1040,18 @@ fn build_wonder_stage(state: &mut GameState, player: PlayerId, stage: StageIndex
     deferred
 }
 
+/// Give `player` a city of `cards` and the first `stages` of its wonder, as if
+/// built but unpaid. Coins and anything owed are the caller's to set: this
+/// rebuilds a table seen as it stands, it is not a move.
+pub fn place_without_cost(state: &mut GameState, player: PlayerId, cards: &[CardId], stages: u8) {
+    for &card in cards {
+        build_card(state, player, card);
+    }
+    for stage in 0..stages {
+        build_wonder_stage(state, player, stage);
+    }
+}
+
 /// Put `card` into `player`'s city and apply its immediate effects. Returns
 /// the effects deferred to the coin phase.
 fn build_card(state: &mut GameState, player: PlayerId, card: CardId) -> Vec<Effect> {

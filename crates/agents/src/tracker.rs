@@ -1046,6 +1046,13 @@ fn replay(
                 .map_err(fail)?;
             }
             Step::DiscardBuild { seat, card } => {
+                if log.last_card_first
+                    && let Some(at) = state.discarded.iter().position(|c| Some(*c) == *card)
+                {
+                    // Two ages have a Loom, a Glassworks and a Press. Of two
+                    // alike in the pile the engine offers the first.
+                    state.discarded.swap(0, at);
+                }
                 play_discard_build(state, *seat, *card, &mut legal).map_err(fail)?;
             }
             Step::LeaderPower { plays } => {

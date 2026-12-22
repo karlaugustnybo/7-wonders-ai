@@ -7,6 +7,7 @@
 //! reference opponents.
 
 mod rollout;
+pub mod snapshot;
 pub mod tracker;
 
 pub use rollout::{Objective, RolloutAgent, deal_afresh, determinize};

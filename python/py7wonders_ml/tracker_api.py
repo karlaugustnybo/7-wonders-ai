@@ -81,6 +81,7 @@ import os  # noqa: E402
 import re  # noqa: E402
 import sys  # noqa: E402
 import threading  # noqa: E402
+import traceback  # noqa: E402
 from http import HTTPStatus  # noqa: E402
 from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -91,7 +92,7 @@ import torch  # noqa: E402
 
 import py7wonders  # noqa: E402
 
-from . import action_net, bga_table, trainer  # noqa: E402
+from . import action_net, bga_page, bga_table, trainer  # noqa: E402
 from .personas import Persona  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -308,6 +309,12 @@ def track(game, before: int | None = None) -> py7wonders.GameState:
     leader_hand = game.get("leaderHand")
     # The pile BGA shows while the viewer builds from it; it belongs to the log's end only.
     pile = game.get("pile") if before is None else None
+    if before is None and game.get("snapshot") is not None:
+        # BGA's log did not add up: the table as its page shows it (``bga_page``).
+        try:
+            return bga_page.table(wonders, viewer, game["snapshot"], card_list(hand, len(steps)) if hand is not None else None)
+        except (KeyError, TypeError, ValueError) as error:
+            raise BadGame(None, f"the table as BGA shows it does not fit either: {error}") from None
     try:
         return py7wonders.track(
             wonders,
@@ -771,7 +778,8 @@ class Advisor:
         if table["next"] == "turn":
             indices.append(len(steps))
         after = checked_int(body.get("after", 0), "after", 0, len(steps))
-        indices = [i for i in indices if i >= after]
+        # Without a log that replays, only the table now can be played out.
+        indices = [i for i in indices if i >= (len(steps) if game.get("snapshot") else after)]
         positions = [*indices, len(steps)] if over else indices
         yield {"type": "start", "worlds": worlds, "positions": positions}
         seed = int(np.random.default_rng().integers(2**40))
@@ -1265,6 +1273,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(HTTPStatus.BAD_REQUEST, {"error": {"step": None, "message": "the body is not JSON"}})
         except BadGame as error:
             self.reply(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": {"step": error.step, "message": error.message}})
+        except OSError:
+            raise  # the app went away
+        except Exception as error:  # noqa: BLE001 - a dropped connection would hide what went wrong
+            traceback.print_exc()
+            self.reply(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": {"step": None, "message": f"the server failed: {error!r}"}})
 
     def stream(self, events) -> None:
         """Send ``events`` as JSON lines as they come. A bad request fails

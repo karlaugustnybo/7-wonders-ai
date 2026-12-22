@@ -261,6 +261,23 @@ and the engine, have the pick first. Only the tracker follows BGA there
 which training uses. A pick someone declines is a `discard_build` with card
 null.
 
+A followed table has two sources. The log is replayed; BGA's game page
+(`bga_page`) shows how things stand. `bga_table` holds the one against the
+other once a turn, and at once when the log does not replay or shows no hand
+while BGA waits for the user. Where they differ the page wins: the game then
+carries a `snapshot`, which `tracker_api.track` rebuilds the table from
+(`agents::snapshot`), and the packets go to `data/bga-trouble/` (gitignored) to
+fix the reader by. **After any change to how a table is read, run**
+
+```sh
+cd python && uv run python -m py7wonders_ml.tracker_check            # real tables, as if live
+cd python && uv run python -m py7wonders_ml.tracker_check --break    # with damaged logs
+```
+
+It plays recorded tables update by update from a random seat; a handful in
+a thousand, whose log no game explains, may need the page. Never fix the
+reader against one live game alone.
+
 While a followed table's seats pick their sides, the app advises Day or
 Night (`/api/sides`): both sides played out in the same 2048 worlds dealt
 afresh (`VecEnv.branch(deal=True)`; BGA deals the first hand after the pick),

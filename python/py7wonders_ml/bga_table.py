@@ -24,11 +24,15 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import urllib.parse
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 import py7wonders
 
-from . import bga_games, bga_own, bga_watch
+from . import bga_games, bga_own, bga_page, bga_watch
 
 ARDIA_SESSION = "bga-tracker"  # its own tab, apart from bga_watch's
 TAB_MISSING_MARKERS = ("no tab", "is gone")
@@ -38,7 +42,11 @@ SCRIPT_S_MAX = 90
 TABLE_ID_DIGITS_MAX = 12
 PRIVATE_CHANNEL = "/player/p"  # the history's channel for the viewer's own notes
 SETUPS_MAX = 16  # tables whose seating and boards stay cached between syncs
+# What reading a note that is not as expected raises: the page then answers.
+MALFORMED = (AttributeError, IndexError, KeyError, TypeError, ValueError, AssertionError, StopIteration)
 CHOOSING_SIDE = 10  # BGA's game state while every seat picks its board's side
+TROUBLE_DIR = Path(__file__).resolve().parents[2] / "data" / "bga-trouble"  # private: players' names
+TROUBLES_MAX = 50  # files kept there, the newest
 PICK_DISCARD = 36  # BGA's game state while a seat builds from the discard pile
 
 FETCH_JS = """
@@ -69,7 +77,9 @@ const call = (url, kind) => page.evaluate(async ([url, kind]) => {
       else if (ch === '}' && --depth === 0) {
         const data = JSON.parse(text.slice(start, i + 1));
         const players = Object.fromEntries(Object.entries(data.players).map(([id, p]) => [id, {name: p.name, wonder: p.wonder}]));
-        return {body: {players, playerorder: data.playerorder, neighbours: data.neighbours, leaders: data.is_leaders, edifice: data.is_edifice}};
+        return {body: {players, playerorder: data.playerorder, neighbours: data.neighbours, leaders: data.is_leaders, edifice: data.is_edifice, page: {
+          players: data.players, tableau: data.tableau, hand: data.hand, age: data.age, discardCount: data.discardCount,
+          gamestate: data.gamestate, cardChosen: data.cardChosen, packet: (data.notifications || {}).last_packet_id}}};
       }
     }
     return {error: 'could not read the game page'};
@@ -124,18 +134,204 @@ def follow(body: dict) -> dict:
         setup = fetched["setup"]
         while len(SETUPS) >= SETUPS_MAX:
             del SETUPS[next(iter(SETUPS))]
-        SETUPS[table] = setup
+        SETUPS[table] = {key: value for key, value in setup.items() if key != "page"}
     me = viewer_id(fetched["packets"], str(fetched.get("me") or ""))
-    game, hand = game_from(setup, fetched["packets"], me)
-    game["pile"] = pile_seen(fetched["packets"], me)
     # Labelled before anything else reads the table: see bga_own.
     bga_own.add(me, table)
+    reading = checked_reading(table, setup, fetched, me)
+    if reading.game is None:
+        raise TableError(f"could not read the table's log: {reading.trouble}")
     return {
-        "game": game,
-        "hand": hand,
+        "game": reading.game,
+        "hand": reading.hand,
         "choosingSide": choosing_side(fetched["packets"]),
+        "yourTurn": my_turn(fetched["packets"], me),
+        "trouble": reading.trouble,
         "bga": {"table": table, "gameserver": fetched["gameserver"]},
     }
+
+
+def checked_reading(table: str, setup: dict, fetched: dict, me: str) -> Reading:
+    """The table from its log, held against BGA's page when that is due; the
+    page's table where the two do not agree. ``fetched`` moves on with a
+    second fetch."""
+    reading = read_log(setup, fetched["packets"], me)
+    if choosing_side(fetched["packets"]):
+        return reading
+    if table not in CHECKS:
+        while len(CHECKS) >= SETUPS_MAX:
+            del CHECKS[next(iter(CHECKS))]
+        CHECKS[table] = Checks()
+    checks = CHECKS[table]
+    page = (fetched.get("setup") or {}).get("page")
+    if page is None and checks.due(reading, fetched["packets"]):
+        again = fetch(table, fetched["gameserver"], True)
+        page, fetched["packets"] = again["setup"].get("page"), again["packets"]
+        reading = read_log(setup, fetched["packets"], me)
+    if page is not None:
+        checks.checked(fetched["packets"])
+        settled = settle(reading, setup, fetched["packets"], me, page)
+        checks.settled = settled if settled.trouble else None
+        if settled.trouble:
+            keep_trouble(table, settled.trouble, setup, fetched["packets"], page)
+    return checks.settled or reading
+
+
+@dataclass
+class Reading:
+    """A table as read. ``trouble`` says what does not add up in its log,
+    None if all does."""
+
+    game: dict | None
+    hand: list[int] | None
+    trouble: str | None = None
+
+
+@dataclass
+class Checks:
+    """When a followed table was last held against BGA's page."""
+
+    at: int = -1  # turns and picks made by then
+    seen: int = -1  # the same, at the last sync
+    packet: int = -1  # the log's last packet at the last page
+    settled: Reading | None = None  # what stands in for a log that does not add up
+
+    def due(self, reading: Reading, packets: list[dict]) -> bool:
+        """At once when the log does not add up (once per change of it), else
+        once per turn, a sync after it began so that advice comes first."""
+        plays, last = plays_made(packets), last_packet(packets)
+        settled, self.seen = plays == self.seen, plays
+        if reading.trouble is not None or self.settled is not None:
+            return last != self.packet
+        return settled and plays != self.at
+
+    def checked(self, packets: list[dict]) -> None:
+        self.at, self.packet = plays_made(packets), last_packet(packets)
+
+
+CHECKS: dict[str, Checks] = {}
+
+
+def plays_made(packets: list[dict]) -> int:
+    return sum(note["type"] == "cardsPlayed" for packet in packets for note in packet["data"])
+
+
+def last_packet(packets: list[dict]) -> int:
+    return max((int(packet["packet_id"]) for packet in packets), default=0)
+
+
+def read_log(setup: dict, packets: list[dict], me: str) -> Reading:
+    """The table as its log tells it, and whether that adds up by itself: the
+    log replays, and when BGA waits for the viewer, so does the replay."""
+    try:
+        game, hand = game_from(setup, packets, me)
+        game["pile"] = pile_seen(packets, me)
+    except TableError as error:
+        return Reading(None, None, str(error))
+    except MALFORMED as error:
+        return Reading(None, None, f"a note in the log has an unknown shape: {error!r}")
+    if choosing_side(packets):
+        return Reading(game, hand)
+    try:
+        view = replayed(game)
+    except ValueError as error:
+        return Reading(game, hand, f"the log does not fit: {error.args[-1]}")
+    if my_turn(packets, me):
+        viewer = game["viewer"]
+        if viewer not in view["acting"]:
+            return Reading(game, hand, "BGA waits for you, the log does not")
+        if view["next"] == "turn" and len(hand or []) != view["seats"][viewer]["hand_size"]:
+            return Reading(game, hand, "the log does not show your hand")
+        try:
+            replayed(game, hand if view["next"] == "turn" else None)
+        except ValueError as error:
+            return Reading(game, hand, f"your hand does not fit the log: {error.args[-1]}")
+    return Reading(game, hand)
+
+
+def replayed(game: dict, hand: list[int] | None = None) -> dict:
+    """The engine's view of the table after ``game``'s log."""
+    wonders = [player["wonder"] for player in game["players"]]
+    steps = [bga_games.step_tuple(step) for step in game["steps"]]
+    state = py7wonders.track(wonders, game["viewer"], steps, hand, pile=game.get("pile"), last_card_first=True)
+    return py7wonders.table_view(state, game["viewer"])
+
+
+def settle(reading: Reading, setup: dict, packets: list[dict], me: str, page: dict) -> Reading:
+    """``reading`` if BGA's page agrees with it, else the table as the page
+    shows it: ``game["snapshot"]`` then stands in for the steps."""
+    ring, viewer = seat_ring(setup, me)
+    age = min(3, int(page.get("age") or 1))
+    try:
+        shown = bga_page.snapshot(page, ring, viewer, hands_dealt(packets, age))
+        wonders = [bga_games.BOARDS[int(page["players"][player]["wonder"])] for player in ring]
+        bga_page.table(wonders, viewer, shown)  # it must make a table before it replaces one
+    except (bga_page.PageError, *MALFORMED):
+        return reading  # no better: whatever the log gave stands, trouble and all
+    trouble = reading.trouble
+    if trouble is None:
+        if int(page.get("packet") or -1) != last_packet(packets):
+            return reading  # the table moved on between the two: compare next time
+        assert reading.game is not None
+        found = bga_page.differences(replayed(reading.game), shown, reading.hand, viewer)
+        if not found:
+            return reading
+        trouble = "BGA's page differs from the log: " + "; ".join(found)
+    names = {str(key): value for key, value in setup["players"].items()}
+    players = [{"name": str(names[player]["name"]), "wonder": wonder} for player, wonder in zip(ring, wonders)]
+    steps = reading.game["steps"] if reading.game is not None else []
+    game = {"players": players, "viewer": viewer, "steps": steps, "hand": None, "leaders": False, "lastCardFirst": True, "pile": shown["pile"], "snapshot": shown}
+    return Reading(game, shown["hands"][viewer] or None, trouble)
+
+
+def hands_dealt(packets: list[dict], age: int) -> list[list[int]]:
+    """The viewer's hands of ``age`` in the order BGA dealt them."""
+    ages = card_ages()
+    hands = []
+    for packet in sorted(packets, key=lambda p: int(p["packet_id"])):
+        for note in packet["data"]:
+            if note["type"] == "newHand":
+                hand = [bga_games.BGA_CARD_TYPES[int(card["type"])] for card in bga_games.played_cards(note["args"])]
+                if hand and ages[hand[0]] == age:
+                    hands.append(hand)
+    return hands
+
+
+@lru_cache(maxsize=1)
+def card_ages() -> dict[int, int]:
+    return {card: age for card, _, age, *_ in py7wonders.catalog()[0]}
+
+
+def my_turn(packets: list[dict], me: str) -> bool:
+    """Whether BGA is waiting for the viewer."""
+    state = latest_state(packets)
+    if state is None:
+        return False
+    if int(state["id"]) in (PICK_DISCARD, bga_page.STATE_LAST_CARD):
+        return str(state.get("active_player")) == me
+    if int(state["id"]) != bga_page.STATE_PLAY:
+        return False
+    waiting = None
+    for packet in sorted(packets, key=lambda p: int(p["packet_id"])):
+        for note in packet["data"]:
+            if note["type"] == "gameStateMultipleActiveUpdate":
+                waiting = [str(player) for player in bga_page.rows(note["args"])]
+    return waiting is None or me in waiting
+
+
+def keep_trouble(table: str, trouble: str, setup: dict, packets: list[dict], page: dict) -> None:
+    """Keep what BGA sent when the log did not add up, to fix the reader by.
+    The advice goes on without it, so a failed write only gets a line."""
+    path = TROUBLE_DIR / f"{table}-{last_packet(packets)}.json"
+    if path.exists():
+        return
+    try:
+        TROUBLE_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"trouble": trouble, "setup": setup, "packets": packets, "page": page}))
+        for old in sorted(TROUBLE_DIR.glob("*.json"), key=lambda kept: kept.stat().st_mtime)[:-TROUBLES_MAX]:
+            old.unlink()
+    except OSError as error:
+        print(f"could not keep the trouble with table {table}: {error}", file=sys.stderr, flush=True)
 
 
 def table_address(body: dict) -> tuple[str, str | None]:

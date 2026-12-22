@@ -63,6 +63,8 @@ SERVER_DEFAULT = "http://127.0.0.1:8765"
 SERVER_LOG = Path(tempfile.gettempdir()) / "7wonders-tracker-server.log"  # of a server started here
 SERVER_START_S_MAX = 60.0  # it loads torch, which can take a while on a cold disk
 SERVER_STOP_S_MAX = 5.0
+UPDATE_CHECK_S = 10.0
+TRACKER_FILES = ("tracker_cli.py", "tracker_api.py", "bga_table.py", "bga_page.py", "bga_games.py")  # a change here needs a restart
 START_HINT = "quit and open this again to restart it"
 # A followed real-time table is read every 3 s, as the web app does: each
 # read is one BGA request and about 0.6 s of the single-threaded server. A
@@ -153,15 +155,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.seek and args.saved is not None:
         ap.error("--seek follows BGA; --saved shows a saved game")
     client = Client(args.server)
-    server: subprocess.Popen | None = None
+    server = OwnServer(client)
     try:
-        try:
-            client.get("/api/catalog")
-        except ServerDown:
-            server = start_server(client)
+        server.ensure()
         catalog = Catalog.from_reply(client.get("/api/catalog"))
         review = review_game(client, args.saved, args.step, args.end) if args.saved else None
-        show(App(client, catalog, review, seek=args.seek, still=args.still))
+        show(App(client, catalog, review, seek=args.seek, still=args.still, server=server))
     except ServerDown as error:
         sys.exit(f"No tracker server at {args.server}: {error}")
     except ServerError as error:
@@ -169,8 +168,13 @@ def main(argv: list[str] | None = None) -> None:
     except KeyboardInterrupt:
         pass  # while the server started
     finally:
-        if server is not None:
-            stop_server(server)
+        server.stop()
+
+
+def newest_file() -> float:
+    """When the tracker's own files last changed."""
+    here = Path(__file__).parent
+    return max((path.stat().st_mtime for path in (here / name for name in TRACKER_FILES) if path.exists()), default=0.0)
 
 
 def show(app: App) -> None:
@@ -202,6 +206,31 @@ class ServerError(Exception):
     """The server refused a request; the message is its own."""
 
 
+class OwnServer:
+    """The tracker server as this process needs it: one that answers, started
+    here if there is none, and again if it dies during a game."""
+
+    def __init__(self, client: Client):
+        self.client = client
+        self.process: subprocess.Popen | None = None
+
+    def ensure(self) -> bool:
+        """See to it that a server answers; True if one had to be started.
+        ServerDown says why none could be."""
+        try:
+            self.client.get("/api/catalog")
+            return False
+        except ServerDown:
+            self.stop()  # it may hang rather than be gone
+            self.process = start_server(self.client)
+            return True
+
+    def stop(self) -> None:
+        if self.process is not None:
+            stop_server(self.process)
+            self.process = None
+
+
 def start_server(client: Client) -> subprocess.Popen:
     """Start the tracker server at ``client``'s address and wait until it
     answers. It stops when this process is gone, however that ends: it holds
@@ -209,7 +238,8 @@ def start_server(client: Client) -> subprocess.Popen:
     address = urllib.parse.urlparse(client.base)
     if address.hostname not in ("127.0.0.1", "localhost") or address.port is None:
         raise ServerDown("it runs on another machine, so start it there")
-    print("Starting the tracker server ...", flush=True)
+    if threading.current_thread() is threading.main_thread():  # not over a running screen
+        print("Starting the tracker server ...", flush=True)
     with SERVER_LOG.open("w") as log:
         command = [sys.executable, "-m", "py7wonders_ml.tracker_api", "--port", str(address.port), "--until-stdin-closes"]
         server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
@@ -814,6 +844,9 @@ class Model:
     view: dict | None = None
     state_error: str | None = None
     synced_at: float | None = None
+    your_turn: bool = False  # BGA waits for you, whatever the replay says
+    trouble: str | None = None  # what in BGA's log did not add up: the table then comes from its page
+    outdated: bool = False  # the tracker's files changed since it started
     sync_error: str | None = None
     search: Search | None = None
     sides: Sides | None = None
@@ -1381,7 +1414,15 @@ def trouble_lines(model: Model) -> list[Line]:
     troubles = [model.sync_error, model.search.error if model.search else None, model.ratings_error if model.details else None]
     if model.note and model.note.startswith("could not"):
         troubles.append(model.note)
-    return [[(" " * MARGIN + trouble, "loss")] for trouble in troubles if trouble]
+    lines: list[Line] = [[(" " * MARGIN + trouble, "loss")] for trouble in troubles if trouble]
+    if model.trouble and model.phase == "following":
+        # The advice holds; only what the log would add to it is missing.
+        lines.append([(" " * MARGIN + "BGA's log did not add up, so this goes by the table as BGA shows it", "secondary")])
+        if model.details:
+            lines.append([(" " * MARGIN + model.trouble, "muted")])
+    if model.outdated:
+        lines.append([(" " * MARGIN + "the tracker was updated: q, then start it again to use it", "gold")])
+    return lines
 
 
 def lobby_scene(model: Model, seconds: float | None) -> scene_motion.Rows:
@@ -1500,7 +1541,8 @@ def advice_sections(model: Model, width: int, now: float, large: bool) -> list[S
     assert game is not None
     asked = question(model)
     if asked is None:
-        return [GAP, (0, [centred([("waiting for the other seats", "secondary")], width)])]
+        words = "BGA waits for you: reading your hand ..." if model.your_turn else "waiting for the other seats"
+        return [GAP, (0, [centred([(words, "accent" if model.your_turn else "secondary")], width)])]
     if search is None or not search.actions:
         words = "no move to make" if search is not None and not search.running and not search.error else "asking the network ..."
         return [GAP, (0, [centred([(words, "secondary")], width)])]
@@ -1869,8 +1911,9 @@ class App:
     following one, each question's stream) run in daemon threads and post
     events to ``inbox``; a stopped worker's late events are told apart by key."""
 
-    def __init__(self, client: Client, catalog: Catalog, review: dict | None, seek: bool = False, still: bool = False):
+    def __init__(self, client: Client, catalog: Catalog, review: dict | None, seek: bool = False, still: bool = False, server: OwnServer | None = None):
         self.client = client
+        self.server = server
         self.model = Model(catalog, still=still)
         self.inbox: queue.Queue[tuple] = queue.Queue()
         self.stops: dict[str, threading.Event] = {}  # one per running worker role
@@ -1897,6 +1940,7 @@ class App:
         drawn: list[Line] = []
         size = (0, 0)
         typed = ""
+        started, checked_at = newest_file(), time.monotonic()
         last = time.monotonic()
         print(KEYS_ON, end="", flush=True)
         while True:
@@ -1908,6 +1952,8 @@ class App:
             tick = time.monotonic()
             ease_model(self.model, tick - last)
             watch_title(self.model, time.time())
+            if tick >= checked_at + UPDATE_CHECK_S:
+                checked_at, self.model.outdated = tick, newest_file() > started
             last = tick
             if styles.use(screen, board_shown(self.model)) or screen.getmaxyx() != size or curses.KEY_RESIZE in codes:
                 size = screen.getmaxyx()
@@ -2022,6 +2068,10 @@ class App:
             if model.state_error is None:
                 if not choosing:  # until then the boards' sides are placeholders
                     self.rate_plays(game)
+        elif kind == "revived":
+            model.sync_error, self.asked = None, None
+        elif kind == "told":
+            _, model.your_turn, model.trouble = event
         elif kind == "chances":
             model.history.setdefault(event[1], event[2])  # a search's own number stands
         elif kind == "rated" and event[1] == model.rated_turns:
@@ -2215,7 +2265,7 @@ class App:
         self.stop_all()
         self.asked = None
         self.ticket += 1  # the last game's streams no longer count
-        self.model = Model(self.model.catalog, phase="seeking", me=self.model.me, seek=Seek(), holds=self.model.holds, still=self.model.still)
+        self.model = Model(self.model.catalog, phase="seeking", me=self.model.me, seek=Seek(), holds=self.model.holds, still=self.model.still, outdated=self.model.outdated)
         self.spawn("find", self.seek_loop)
 
     def leave_joined(self) -> None:
@@ -2342,13 +2392,28 @@ class App:
                 reply = self.client.post("/api/bga", address, BGA_S_MAX)
                 address = reply["bga"]
                 game = {**reply["game"], "bga": reply["bga"]}
+                self.post("told", bool(reply.get("yourTurn")), reply.get("trouble"))
                 if self.read_state(game, stop, reply["hand"], reply["choosingSide"]):
                     return
             except ServerError as error:
                 self.post("sync_error", f"could not read the table: {error}")
             except ServerDown:
-                self.post("sync_error", f"the tracker server stopped answering; {START_HINT}")
+                self.post("sync_error", "the tracker server stopped answering: starting it again ...")
+                self.revive()
+            except Exception as error:  # noqa: BLE001 - a dead reader would freeze the screen without a word
+                self.post("sync_error", f"reading the table failed, trying again: {error!r}")
             stop.wait(max(0.0, interval - (time.monotonic() - started)))
+
+    def revive(self) -> None:
+        """Start the server again and ask anew what it was asked."""
+        if self.server is None:
+            return
+        try:
+            self.server.ensure()
+        except ServerDown as error:
+            self.post("sync_error", f"the tracker server does not start: {error}")
+            return
+        self.post("revived")
 
     def read_state(self, game: dict, stop: threading.Event, hand: list[int] | None = None, choosing: bool = False) -> bool:
         """Post the table after ``game``'s log; True once the game is over."""
