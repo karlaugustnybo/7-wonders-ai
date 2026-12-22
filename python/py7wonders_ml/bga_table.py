@@ -128,6 +128,9 @@ def follow(body: dict) -> dict:
     me = viewer_id(fetched["packets"], str(fetched.get("me") or ""))
     game, hand = game_from(setup, fetched["packets"], me)
     game["pile"] = pile_seen(fetched["packets"], me)
+    if picking_discard(fetched["packets"]):
+        wonders = [player["wonder"] for player in game["players"]]
+        game["steps"] = bga_games.without_early_babylon(game["steps"], wonders)
     # Labelled before anything else reads the table: see bga_own.
     bga_own.add(me, table)
     return {
@@ -257,6 +260,12 @@ def choosing_side(packets: list[dict]) -> bool:
     """Whether the table is in BGA's side-picking state."""
     state = latest_state(packets)
     return state is not None and int(state["id"]) == CHOOSING_SIDE
+
+
+def picking_discard(packets: list[dict]) -> bool:
+    """Whether a seat, any seat, is building from the discard pile."""
+    state = latest_state(packets)
+    return state is not None and int(state["id"]) == PICK_DISCARD
 
 
 def pile_seen(packets: list[dict], me: str) -> list[int] | None:

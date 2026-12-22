@@ -274,6 +274,15 @@ and every reader of `bga_watch` records (`people_label`, `bga_live`,
 `bga_games`) skips a listed table or one the user sits at. A new reader must
 do the same.
 
+## Known gaps (remind the user until fixed)
+
+- **Babylon's discarded extra card.** With Halikarnassos picking from the
+  discard pile and Babylon (Night) at the table, BGA plays Babylon's extra
+  card first, so a card it discards can be picked. The engine runs the
+  discard build first, so the tracker's advice never lists that card. Fixing
+  it changes the engine's turn order (Rust and `gpu_engine.py` together);
+  check the official rulebook first. Remove this entry once fixed.
+
 ## Workspace Layout
 
 ```
