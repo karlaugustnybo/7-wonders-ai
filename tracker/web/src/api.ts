@@ -204,7 +204,17 @@ export type SidesEvent =
 
 export type SearchEvent =
   | { type: "start"; value: number | null; actions: Move[]; worlds: number; moves: number; rollouts: string }
-  | { type: "progress"; worlds: number; results: (SearchResult | null)[] };
+  | { type: "progress"; worlds: number; results: (SearchResult | null)[] }
+  | PaymentEvent;
+
+/** Ends a search whose picked move could pay either neighbour at the same
+ * cost: the split that played out better, for the move at index `move`. */
+export interface PaymentEvent {
+  type: "payment";
+  move: number;
+  left: number;
+  right: number;
+}
 
 /** The app's one choice. The server picks the network and how the search
  * runs, per player count (`SEARCH_SETTINGS` in `tracker_api.py`). */

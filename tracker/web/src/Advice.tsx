@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type Advice as AdviceReply, type Catalog, type CatalogCard, type Game, type Move, type Play, type SearchResult } from "./api";
+import { api, ApiError, type Advice as AdviceReply, type Catalog, type CatalogCard, type Game, type Move, type PaymentEvent, type Play, type SearchResult } from "./api";
 import { cardById, paymentText } from "./game";
 import { CardSymbols } from "./Symbols";
 
@@ -53,6 +53,7 @@ export function Advice({ catalog, game, onSuggest }: Props) {
   const key = JSON.stringify(game);
   const [advice, setAdvice] = useState<{ key: string; reply: AdviceReply } | null>(null);
   const [searched, setSearched] = useState<{ key: string; search: Searched } | null>(null);
+  const [payment, setPayment] = useState<{ key: string; event: PaymentEvent } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   /** The key whose search ran to the end; a stopped or failed one leaves the choice to you. */
@@ -77,7 +78,8 @@ export function Advice({ catalog, game, onSuggest }: Props) {
 
   const current = advice?.key === key ? advice : null;
   const search_ = searched?.key === key ? searched.search : null;
-  const moves = current?.reply.actions ?? [];
+  const paid = payment?.key === key ? payment.event : null;
+  const moves = (current?.reply.actions ?? []).map((move, i) => (i === paid?.move ? { ...move, left: paid.left, right: paid.right } : move));
   // Rows stay in the network's order while the search runs, so the squares grow and the rows do not move.
   const order = moves.map((_, i) => i).sort((a, b) => moves[b]!.probability - moves[a]!.probability);
   const lead = search_ === null ? (order[0] ?? 0) : gatedLeader(search_.results, order[0] ?? 0);
@@ -94,6 +96,7 @@ export function Advice({ catalog, game, onSuggest }: Props) {
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    setPayment(null);
     setSearching(true);
     setError(null);
     const started = performance.now();
@@ -103,6 +106,10 @@ export function Advice({ catalog, game, onSuggest }: Props) {
       await api.search(game, controller.signal, (event) => {
         if (event.type === "start") {
           total = event.worlds;
+          return;
+        }
+        if (event.type === "payment") {
+          setPayment({ key, event });
           return;
         }
         const next = nextSearched(previous, event.results, event.worlds, total, (performance.now() - started) / 1000);

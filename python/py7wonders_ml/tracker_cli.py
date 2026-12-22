@@ -906,6 +906,12 @@ def search_progress(search: Search, event: dict, now: float) -> None:
     search.results, search.worlds, search.seconds = results, worlds, now - search.started
 
 
+def search_payment(search: Search, event: dict) -> None:
+    """The pick could pay either neighbour the same: take the split the
+    server found better, so the move reads and is logged with it."""
+    search.actions[event["move"]].update(left=event["left"], right=event["right"])
+
+
 def network_order(actions: list[dict]) -> list[int]:
     """Moves by the network's probability; ties keep the server's order."""
     return sorted(range(len(actions)), key=lambda i: -actions[i]["probability"])
@@ -2118,6 +2124,8 @@ class App:
         if endpoint == "search":
             if event["type"] == "start":
                 model.search = search_started(key, event, model.search.started if model.search else now)
+            elif model.search is not None and event["type"] == "payment":
+                search_payment(model.search, event)
             elif model.search is not None:
                 search_progress(model.search, event, now)
                 model.chances = event["results"][pick(model.search)]["seats"]

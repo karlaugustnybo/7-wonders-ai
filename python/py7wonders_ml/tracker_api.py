@@ -23,6 +23,9 @@ editing the log. Endpoints (JSON):
                                   ``rollouts`` is who plays the
                                   other seats (``PATH@T`` or ``self@T``,
                                   optionally ``^WEIGHT:ANCHOR``)
+                                  When the picked move could pay either
+                                  neighbour at the same cost, a last
+                                  ``payment`` line says whom to pay.
     POST /api/sides   {game, model, worlds, rollouts}   JSON lines: the
                                   viewer's board's Day and Night ids, then
                                   running results per side, before turn one
@@ -126,6 +129,13 @@ PIKL_ROLLOUTS = "checkpoints_hub/pf5-a-bref/best.pt@1^0.05:checkpoints_hub/bref1
 # for 2.4 s in place of 1.2 s on a 7p first turn here. The app has no
 # settings: the server picks these, gated at z = 1 client-side (f10).
 SEARCH_SETTINGS = {players: SearchSettings(256, 8, PIKL_ROLLOUTS) for players in range(3, 8)}
+PICK_Z = 1.0  # the search's pick must beat the network's top move at z > this (the clients' SEARCH_Z)
+# When either neighbour could be paid at the same cost, the network's list
+# offers one split: the most to the neighbour with more points. Playing both
+# out for the picked move and keeping the better is worth about +0.9 strength
+# a game at 3-5 players (EXPERIMENTS.md, "Who gets the coins"). Both splits
+# meet the same worlds and the same luck, so few worlds tell them apart.
+PAYMENT_WORLDS = 256
 TEMPERATURE_MAX = 100.0  # beyond it a softmax is uniform; above it the request is broken
 # An anchor nudges the rollout network (piKL, ``Persona``); past 1 it would
 # outweigh it, and then that network should play instead.
@@ -591,7 +601,8 @@ class Advisor:
         ``moves`` (null for all) searches only the network's most likely
         moves; the rest get a null result, so time goes where it matters.
         ``worlds`` and ``moves`` left out of the request are the player
-        count's ``SEARCH_SETTINGS``."""
+        count's ``SEARCH_SETTINGS``. A search that runs to its end closes
+        with a ``payment`` event if its pick has a choice of whom to pay."""
         model, venv, actions, value = self.prepare(body)
         rollouts, opponents = self.rollout_opponents(body, model)
         settings = search_settings(body)
@@ -604,8 +615,14 @@ class Advisor:
         if not actions:
             return
         last: list[dict] = []  # the latest progress event, kept however the search ends
+        payment = None
         try:
             yield from self.search_worlds(body, model, opponents, venv, actions, worlds, moves_max, last)
+            payment = choose_payment(model, opponents, venv, body["game"], actions, search_pick(actions, last[0]["results"]))
+            if payment is not None:
+                # The saved decision lists the pick as it was advised.
+                actions[payment["move"]].update(left=payment["left"], right=payment["right"])
+                yield payment
         finally:
             # A stopped search is saved too, with the worlds it reached.
             search = {
@@ -614,6 +631,7 @@ class Advisor:
                 "moves": moves_max,
                 "rollouts": rollouts,
                 "results": last[0]["results"] if last else None,
+                "payment": payment,
             }
             save_game(body, {**self.decision(body, actions, value), "search": search})
 
@@ -949,12 +967,83 @@ def paired_z(differences: np.ndarray, worlds: int) -> np.ndarray:
     return mean / np.maximum(np.sqrt(variance / worlds), 1e-9)
 
 
-def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray | None, count: int, rng) -> tuple[np.ndarray, np.ndarray]:
+def search_pick(actions: list[dict], results: list[dict | None]) -> int:
+    """The move the clients show as the search's pick: the best score if it
+    beats the network's top move at z > ``PICK_Z``, else that top move."""
+    top = max(range(len(actions)), key=lambda i: actions[i]["probability"])
+    best = max((i for i, result in enumerate(results) if result is not None), key=lambda i: results[i]["score"])
+    return best if best == top or results[top] is None or results[best]["z"] > PICK_Z else top
+
+
+def other_split(state, players: int, viewer: int, move: dict) -> tuple[int, int] | None:
+    """The split of ``move``'s trade, as coins (left, right), that costs the
+    same and moves the most coins to the other neighbour; None if there is
+    no choice."""
+    if move["left"] + move["right"] == 0:
+        return None
+    env = py7wonders.SevenWondersEnv(players=players, seed=0)
+    env.reset()
+    env.restore(state)
+    plans = []
+    for action in env.legal_actions(viewer):
+        if action[0] == move["kind"] and action[1] == move["card"] and (action[0] != "wonder" or action[2] == move["stage"]):
+            plans.append(action[2] if action[0] == "build" else action[3])
+    listed = next(plan for plan in plans if (plan[3], plan[4], plan[5]) == (move["left"], move["right"], move["free"]))
+    # A plan is (.., .., coins in all, coins left, coins right, how it is free).
+    equal = {(plan[3], plan[4]) for plan in plans if plan[2] == listed[2] and plan[5] == listed[5]} - {(move["left"], move["right"])}
+    return max(equal, key=lambda split: (abs(split[0] - move["left"]), split)) if equal else None
+
+
+def choose_payment(model, opponents: Persona, venv, game: dict, actions: list[dict], index: int) -> dict | None:
+    """Whom move ``index`` should pay when either neighbour costs the same:
+    a ``payment`` event with the better split, the other one (``instead``)
+    and the score between them, or None when there is no choice."""
+    viewer, players, move = game["viewer"], len(game["players"]), actions[index]
+    other = other_split(track(game), players, viewer, move)
+    if other is None:
+        return None
+    splits = ((move["left"], move["right"]), other)
+    half = CHUNK_TABLES // 2  # both splits of a world play in one batch
+    assert PAYMENT_WORLDS % half == 0, "whole batches of worlds"
+    seed = int(np.random.default_rng().integers(2**40))
+    noise = TwinNoise(half * players)
+    totals = np.zeros(2)
+    for first in range(0, PAYMENT_WORLDS, half):
+        seeds = np.tile(np.arange(first, first + half), 2) + seed
+        branch = venv.branch([0] * CHUNK_TABLES, [viewer] * CHUNK_TABLES, seeds.tolist())
+        ranks, points = rollout(model, opponents, branch, viewer, np.full(CHUNK_TABLES, index), len(actions), noise, np.repeat(np.array(splits), half, 0))
+        totals += (ranks[:, viewer] + POINTS_TIEBREAK * points).reshape(2, half).sum(1)
+    score = totals / PAYMENT_WORLDS
+    best = int(score[1] > score[0])  # level: as the network lists it
+    (left, right), instead = splits[best], splits[1 - best]
+    return {"type": "payment", "move": index, "left": left, "right": right, "instead": {"left": instead[0], "right": instead[1]}, "gain": float(score[best] - score[1 - best]), "worlds": PAYMENT_WORLDS}
+
+
+class TwinNoise:
+    """The opponents' sampling noise for a batch whose second half replays
+    the first: a seat and its twin draw the same, so the halves differ only
+    by what was changed. ``rollout`` sets ``rows``, the batch rows asked for."""
+
+    def __init__(self, half: int):
+        self.half = half  # rows (table x players) in each half
+        self.rng = np.random.default_rng()
+        self.rows = np.zeros(0, int)
+
+    def gumbel(self, size: tuple[int, int]) -> np.ndarray:
+        assert size[0] == len(self.rows), "noise is drawn for the rows asked for"
+        return self.rng.gumbel(size=(self.half, size[1]))[self.rows % self.half]
+
+
+def rollout(
+    model, opponents: Persona, branch, viewer: int, forced: np.ndarray | None, count: int, rng, paid: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """Play each branch table to the end, the viewer's first move forced
     (unless ``forced`` is None) and then the network greedy for the viewer,
     ``opponents`` in the other seats; every seat's rank score
     (``[tables, players]``) and the viewer's points.
-    ``count`` is how many moves the viewer has first, checked when forced."""
+    ``count`` is how many moves the viewer has first, checked when forced;
+    ``paid`` ``[tables, 2]`` is how that move's coins go left and right."""
+    assert paid is None or forced is not None, "a payment belongs to a forced move"
     players = branch.players
     tables = branch.num_envs
     roots = np.arange(tables) * players + viewer
@@ -971,6 +1060,8 @@ def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray |
             choices[seat_index[mine]] = trainer.greedy_act(model, rows.select(torch.from_numpy(np.nonzero(mine)[0])))[0].numpy()
         if not mine.all():
             theirs = np.nonzero(~mine)[0]
+            if isinstance(rng, TwinNoise):
+                rng.rows = seat_index[theirs]
             choices[seat_index[theirs]] = opponents.act(rows.select(torch.from_numpy(theirs)), rng)
         if t == 0 and forced is not None:
             row_of_seat = np.full(tables * players, -1)
@@ -978,7 +1069,8 @@ def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray |
             assert (row_of_seat[roots] >= 0).all(), "the viewer does not act in a world"
             assert (rows.counts.numpy()[row_of_seat[roots]] == count).all(), "a world changed the viewer's moves"
             choices[roots] = forced
-        done, rank_score, scores = trainer.step(branch, choices)
+        payments = [(int(row), int(left), int(right)) for row, (left, right) in zip(roots, paid)] if t == 0 and paid is not None else None
+        done, rank_score, scores = trainer.step(branch, choices, payments)
         finished = done & np.isnan(points)
         rank[finished] = rank_score[finished]
         points[finished] = scores[finished, viewer]

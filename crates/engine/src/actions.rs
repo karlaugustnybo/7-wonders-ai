@@ -222,7 +222,8 @@ pub fn canonical_payments_given(left_ahead: bool, actions: &mut Vec<Action>) {
 /// most measured.
 const PLAYS_ON_STACK: usize = 64;
 
-fn payment_of(action: &Action) -> Option<&PaymentPlan> {
+/// How `action` pays; None for a play that costs nothing to anyone.
+pub fn payment_of(action: &Action) -> Option<&PaymentPlan> {
     match action {
         Action::BuildCard { payment, .. } | Action::BuildWonder { payment, .. } => Some(payment),
         _ => None,
@@ -231,7 +232,7 @@ fn payment_of(action: &Action) -> Option<&PaymentPlan> {
 
 /// Whether `a` and `b` are the same play, ignoring how they pay: what
 /// `canonical_payments` groups by.
-fn same_play(a: &Action, b: &Action) -> bool {
+pub fn same_play(a: &Action, b: &Action) -> bool {
     match (a, b) {
         (
             Action::BuildCard { card, naval, .. },

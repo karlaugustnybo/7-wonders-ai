@@ -1080,9 +1080,10 @@ def device_of(model: torch.nn.Module) -> torch.device:
     return next(model.parameters()).device
 
 
-def step(venv: py7wonders.VecEnv, choices: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Apply choices; returns (done [E] bool, rank_score [E, P], final points [E, P])."""
-    done, rank_score, scores = venv.step(choices.astype(np.int32).tobytes())
+def step(venv: py7wonders.VecEnv, choices: np.ndarray, payments: list[tuple[int, int, int]] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Apply choices; returns (done [E] bool, rank_score [E, P], final points [E, P]).
+    ``payments`` splits a row's trade otherwise: (row, coins left, coins right)."""
+    done, rank_score, scores = venv.step(choices.astype(np.int32).tobytes(), payments)
     shape = (venv.num_envs, venv.players)
     return (
         np.frombuffer(done, np.uint8).astype(bool),

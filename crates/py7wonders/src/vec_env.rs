@@ -34,7 +34,9 @@
 use std::sync::Arc;
 
 use content::BaseContent;
-use engine::actions::{Action, PlayerAction, canonical_payments_given, legal_actions_into};
+use engine::actions::{
+    Action, PlayerAction, canonical_payments_given, legal_actions_into, payment_of, same_play,
+};
 use engine::cards::CardRegistry;
 use engine::rng::RngState;
 use engine::rules::{advance, setup};
@@ -637,10 +639,17 @@ impl PyVecEnv {
     /// `(done, rank_score, scores)`: uint8 `[E]`, float32 `[E, P]` (share of
     /// opponents beaten, ties half) and float32 `[E, P]` final scores, both
     /// zero for tables still playing. Finished tables are re-dealt.
+    ///
+    /// `payments` splits a chosen move's trade otherwise, as `(row, coins to
+    /// the left neighbour, coins to the right)` with row = table x P + seat.
+    /// The split must be legal and cost as much as the listed one; canonical
+    /// payments list only one of several equal ones.
+    #[pyo3(signature = (choices, payments=None))]
     fn step<'py>(
         &mut self,
         py: Python<'py>,
         choices: &[u8],
+        payments: Option<Vec<(usize, u16, u16)>>,
     ) -> PyResult<(
         Bound<'py, PyBytes>,
         Bound<'py, PyBytes>,
@@ -661,6 +670,9 @@ impl PyVecEnv {
             .map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
             .collect();
         validate_choices(&self.legal, &choices)?;
+        for (row, left, right) in payments.unwrap_or_default() {
+            self.split_payment(&choices, row, left, right)?;
+        }
 
         let num_envs = self.envs.len();
         let mut done = vec![0u8; num_envs];
@@ -863,6 +875,45 @@ fn run_jobs<R: Send>(jobs: Vec<impl FnOnce() -> R + Send>) -> Vec<R> {
             .map(|handle| handle.join().expect("a VecEnv worker thread panicked"))
             .collect()
     })
+}
+
+impl PyVecEnv {
+    /// Replace `row`'s chosen action with the same play paying `left` and
+    /// `right` coins to its neighbours, at the same total cost.
+    fn split_payment(
+        &mut self,
+        choices: &[i32],
+        row: usize,
+        left: u16,
+        right: u16,
+    ) -> PyResult<()> {
+        let players = self.players();
+        let choice = choices
+            .get(row)
+            .and_then(|&choice| usize::try_from(choice).ok())
+            .ok_or_else(|| PyValueError::new_err(format!("row {row} plays nothing to pay for")))?;
+        let chosen = &self.legal[row][choice];
+        let cost = payment_of(chosen).map(|plan| (plan.coins, plan.free));
+        let mut legal = Vec::new();
+        legal_actions_into(
+            &self.envs[row / players],
+            (row % players) as PlayerId,
+            &mut legal,
+        );
+        let split = legal.into_iter().find(|action| {
+            same_play(action, chosen)
+                && payment_of(action).is_some_and(|plan| {
+                    Some((plan.coins, plan.free)) == cost
+                        && (plan.coins_left, plan.coins_right) == (left, right)
+                })
+        });
+        self.legal[row][choice] = split.ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "row {row}: its move cannot pay {left} left and {right} right at the same cost"
+            ))
+        })?;
+        Ok(())
+    }
 }
 
 /// What `step` reads; `advance` applies one range of tables.

@@ -4132,3 +4132,13 @@ and on the true cards, each pick scored on the real table:
 - A first run showed +9 to +15 a decision: the test's own bug. A rebuilt
   hand lists its cards in another order, so moves must be matched by what
   they are. The app does (it lists moves from its own rebuilt table).
+
+**Built: the search says whom to pay.** After its last world, if the pick
+could pay either neighbour the same, the server plays both splits out in
+256 shared worlds (`choose_payment`) and sends a `payment` line; the web app
+and the CLI show the move with that split. `VecEnv.step` takes exact splits
+for it. The shipped function, its choice scored by a second run of its own:
+4p +0.51 ± 0.29 strength per tie, +1.3 a game (118 ties); 3p +0.54 ± 0.30,
++0.7 a game (61); 7p -0.01 ± 0.09 (24). It switches from the leader in
+39-56% of ties and takes 0.06-0.24 s. The val rating does not count it:
+its judge keeps the listed split.
