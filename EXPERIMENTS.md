@@ -3434,3 +3434,44 @@ random sides, same deals), rollouts mix:pf5-b-brefb@1^0.05:brefb-forks
 - Nothing survives: -0.5 ± 3.1 strength over both counts. With p1, bref2,
   p2/p3 and bref3, training against people or planners is closed. The
   clean rebuild keeps tuned opponents.
+
+## 2026-12-22: The app on all 1000 val tables (wv-0..7, local)
+
+wv-0..7 plus top-ups wv-4b..6b (the 55-minute cap stopped three parts
+early) judged every val game under the protocol above: 1000 tables,
+4169 seats. The shipped advisor, top8@256, one noise-corrected transfer:
+
+| ruler | cards | rating [95%] | 3p | 4p | 5p | 6p | 7p |
+|---|---|---|---|---|---|---|---|
+| main | all | 1702 [1690, 1717] | 1686 | 1703 | 1716 | 1702 | 1666 |
+| held | all | 1696 [1685, 1710] | 1681 | 1698 | 1711 | 1684 | 1661 |
+| main | proven | 1659 [1646, 1671] | 1649 | 1662 | 1676 | 1647 | 1609 |
+| held | proven | 1654 [1645, 1667] | 1643 | 1657 | 1673 | 1634 | 1613 |
+
+People as they played read 1532; the network's top move 1630 with all
+cards, 1598 proven. Transfer 0.42-0.43 per point of regret (all cards).
+
+- **The goal's val number is 1696 [1685, 1710]** (held ruler, all cards).
+  The protocol named `--proven` the goal's number, written before the
+  synthetic control showed that it under-reads by about 50 while all
+  cards is unbiased; proven stays as a floor. Against the bar, the shrunk
+  best player at 1759, the whole interval sits about 50-75 below.
+- **Ruler kill: not triggered.** Held reads 5 below main (proven).
+- **7 players is the weak count** (1661-1666), 5 the strongest.
+
+**The pick rule** (pre-registered: chosen on odd games, reported on even
+ones, held ruler, proven, transfer frozen at top8@256's odd fit; the 75
+rules K x W x z rescored offline from the judge's pick statistics):
+
+| reading | chosen on odd | even-game gain over top8@256 [95%] |
+|---|---|---|
+| held, proven (the protocol) | top8@256 z 1.5 | +1.5 [-1.1, +3.4] |
+| held, all cards | top6@256 z 1 | -0.5 [-2.3, +1.3] |
+| main, all cards | top8@256 z 1 itself | - |
+
+Every 64- and 128-world rule ranks below its 256-world twin. top4@256
+z 1 reads -2.1 to -2.6 on the even games (the wide judge's +7 on its own
+picks does not hold), z 0.5 -0.5 to -4.2, z 2 -3.0 to -3.3.
+
+- **Kill applied: SEARCH_SETTINGS stay top 8 x 256, z = 1.** No rule
+  clears +5, and the chosen ones sit inside +-3. Tuning the pick is done.
