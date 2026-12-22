@@ -3721,3 +3721,22 @@ The bar set at 14k for going on was about +2, so it stops here.
 nw-ppo-47 (bref1-ppo-a, the same stage of the same recipe at 145k
 parameters) and tk8. It is worth a forks stage only if the search on it
 beats nw-ppo-47 by +2 strength pooled over the two counts.
+
+## 2026-12-22: Correcting the val rating's estimator (d01, s01, molab + local)
+
+The user's own games are no longer used as evidence for the rating (their
+wish), so the look schedule for them is dropped, and the val tables need
+an estimator that is right.
+
+**A third field, chosen before any corrected estimator exists:** the
+planning field at lambda 0.1 (`pikl@0.1`, otherwise as at 0.03), weaker
+than the one at 0.03 and stronger than the plain people network. d01-34 and
+d01-567 play the app against it (320 tables per count); s01-0..3 judge
+its own games with the **lowest-id** rebuild, exactly as val was judged.
+
+- The corrected estimator is built on the two fields already read
+  (sv-true, sv-lowest, sp-true). It is then frozen, committed, and run
+  once on this one.
+- It passes if it reads within 30 Elo of direct play and the difference's
+  95% interval covers zero. Only then is it run on val, once, and that
+  number reported whatever it is. If it fails, val has no rating.
