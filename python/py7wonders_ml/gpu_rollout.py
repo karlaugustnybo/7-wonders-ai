@@ -205,9 +205,22 @@ class MixedPolicy:
     best move at temperature 0, else draws one from softmax(logits / T) by
     Gumbel-max with `generator`. Each network scores only the seats of the
     personas that use it, so a mix costs what its seats ask for.
+
+    With `bury` (an index into `policies`), sampled persona seats keep their
+    own odds of discarding, staging and building, but which card a discard
+    or a stage buries is drawn from that network's softmax among the moves
+    of that kind: people models never learn it, since BGA hides the card.
     """
 
-    def __init__(self, policies: list[GreedyPolicy], weights: torch.Tensor, temperature: torch.Tensor, who: torch.Tensor, generator: torch.Generator):
+    def __init__(
+        self,
+        policies: list[GreedyPolicy],
+        weights: torch.Tensor,
+        temperature: torch.Tensor,
+        who: torch.Tensor,
+        generator: torch.Generator,
+        bury: int | None = None,
+    ):
         assert weights.shape == (len(temperature), len(policies)), "one weight per (persona, network)"
         assert bool((weights >= 0).all()), "networks add to a persona's logits"
         assert bool((weights > 0).any(1).all()), "every persona plays some network"
@@ -218,6 +231,8 @@ class MixedPolicy:
         self.temperature = temperature
         self.who = who
         self.generator = generator
+        assert bury is None or 0 <= bury < len(policies), "the bury network is one of the policies"
+        self.bury = bury
 
     def choose(self, engine: Engine, state: State, d, legal: Legal) -> torch.Tensor:
         """`play_out`'s move per seat [T, N]: a slot while drafting, the
@@ -234,7 +249,10 @@ class MixedPolicy:
             uses = weight[:, k] > 0
             # A seat whose persona skips this network adds nothing (its weight is 0, its logits -inf).
             logits += torch.where(uses.unsqueeze(1), weight[:, k, None] * policy.draft_logits(states[k], state, legal, dynamic, uses), 0.0)
-        choice = self.pick(logits, legal.mask.reshape(b, SLOTS), persona).reshape(t, n)
+        mask = legal.mask.reshape(b, SLOTS)
+        if self.bury is not None:
+            logits = self.buried(logits, mask, persona, states[self.bury], state, legal, dynamic)
+        choice = self.pick(logits, mask, persona).reshape(t, n)
         building = (state.phase == PHASE_DISCARD_BUILD) & ~state.retired
         if bool(building.any()):
             tables = building.nonzero().squeeze(1)
@@ -247,6 +265,28 @@ class MixedPolicy:
                 pile_logits += torch.where(w > 0, w * policy.logits(states[k][rows], pile_features, pile_ids * pile_mask).float(), 0.0)
             choice[tables, builder] = self.pick(pile_logits, pile_mask, persona[rows])
         return choice
+
+    def buried(self, logits, mask, persona, h, state: State, legal: Legal, dynamic) -> torch.Tensor:
+        """`logits` [B, S] with each sampled persona seat's discards and
+        stages re-weighted: P(kind) from its own softmax, the card within the
+        kind from the bury network's. Scaled by the seat's temperature, so
+        `pick` draws exactly that distribution."""
+        temperature = self.temperature[persona]
+        seats = (persona > 0) & (temperature > 0)  # persona 0 is the root, greedy
+        if not bool(seats.any()):
+            return logits
+        scale = temperature.clamp_min(1e-6).unsqueeze(1)
+        own = torch.log_softmax((logits / scale).masked_fill(~mask, -torch.inf), 1)
+        other = self.policies[self.bury].draft_logits(h, state, legal, dynamic, seats).float()
+        verb = torch.arange(SLOTS, device=logits.device) % 3
+        mixed = own
+        for kind in (VERB_DISCARD, VERB_WONDER):
+            inside = mask & (verb == kind)
+            # A row with no move of this kind selects nothing here, so its NaNs never land.
+            share = torch.logsumexp(own.masked_fill(~inside, -torch.inf), 1, keepdim=True)
+            within = torch.log_softmax(other.masked_fill(~inside, -torch.inf), 1)
+            mixed = torch.where(inside, share + within, mixed)
+        return torch.where(seats.unsqueeze(1), mixed * scale, logits)
 
     def pick(self, logits: torch.Tensor, mask: torch.Tensor, persona: torch.Tensor) -> torch.Tensor:
         """A legal slot per row of `logits` [B, S] for row `i`'s persona; -1 where none is legal."""
@@ -348,6 +388,8 @@ def rollout_values(
     temperature: float = 0.0,
     rng: np.random.Generator | None = None,
     own: ActionScoringNet | None = None,
+    bury: ActionScoringNet | None = None,
+    soft: float = 0.0,
 ) -> np.ndarray:
     """`trainer.rollout_values` for network rollouts played to the end, on
     the network's device. The branches' tables play as one batch, in order:
@@ -357,8 +399,11 @@ def rollout_values(
     `temperature`, or play `personas` (`personas.Persona`s), seat `s` of
     table `i` persona `continuation[i, s]`. `own`, when given, plays the
     roots' later moves greedily in place of `model`. Sampling draws its
-    seed from `rng`. Returns the roots' rank scores [tables]."""
-    return rollout_results(model, branches, seats, forced, counts, personas, continuation, temperature, rng, own)[0]
+    seed from `rng`. `bury` picks the cards persona seats bury
+    (`MixedPolicy`). With `soft` > 0 a root's value is its soft pairwise
+    score (`soft_score`) in place of its rank score. Returns the roots'
+    values [tables]."""
+    return rollout_results(model, branches, seats, forced, counts, personas, continuation, temperature, rng, own, bury=bury, soft=soft)[0]
 
 
 def rollout_results(
@@ -373,6 +418,8 @@ def rollout_results(
     rng: np.random.Generator | None = None,
     own: ActionScoringNet | None = None,
     roots_persona: bool = False,
+    bury: ActionScoringNet | None = None,
+    soft: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """`rollout_values` with the roots' final points as well: (rank scores,
     points) [tables]. With `roots_persona` the roots play on as their
@@ -380,6 +427,8 @@ def rollout_results(
     people continuation) in place of `model` greedy."""
     assert not roots_persona or personas is not None, "roots play a persona only among personas"
     assert not roots_persona or own is None, "roots play either their persona or own"
+    assert bury is None or personas is not None, "the bury network picks persona seats' buried cards"
+    assert soft >= 0, "a soft score's noise is not negative"
     players = branches[0].players
     assert all(branch.players == players for branch in branches), "one batch has one player count"
     # concatenate copies, so torch gets a writable array.
@@ -395,17 +444,35 @@ def rollout_results(
             policy = _policy(model)
         else:
             assert rng is not None, "sampled seats draw their seed from a generator"
-            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)), own, roots_persona)
+            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)), own, roots_persona, bury)
+        # Read before play_out moves the state on.
+        turns_left = (2 - state.age) * 6 + (7 - state.turn).clamp_min(1)
         result = play_out(engine, state, policy, choice)
         at = torch.arange(state.tables, device=device)
-        value = result.rank_score[at, roots].cpu().numpy()
+        if soft > 0:
+            value = soft_score(result.points, roots, soft * turns_left.double().sqrt()).cpu().numpy()
+        else:
+            value = result.rank_score[at, roots].cpu().numpy()
         points = result.points[at, roots].cpu().numpy()
     if device.type == "cuda":
         # Hand this round's peak back: runs sharing the GPU rarely peak at once,
         # but each one's caching allocator would otherwise hold its peak forever.
-        del state, result, choice, roots, policy, at
+        del state, result, choice, roots, policy, at, turns_left
         torch.cuda.empty_cache()
     return value, points
+
+
+def soft_score(points: torch.Tensor, roots: torch.Tensor, sigma: torch.Tensor) -> torch.Tensor:
+    """Each root's expected share of opponents it beats [T] when every final
+    margin carries normal noise of SD `sigma` [T]: the rank score's pairwise
+    wins, smoothed, so a one-point simulated win counts about half. The
+    noise stands for what the rollouts get wrong about real play, which
+    grows with the turns left (EXPERIMENTS 2026-12-22, soft margins)."""
+    t, n = points.shape
+    at = torch.arange(t, device=points.device)
+    margin = points[at, roots].unsqueeze(1).double() - points.double()
+    win = torch.special.ndtr(margin / sigma.unsqueeze(1))
+    return ((win.sum(1) - 0.5) / (n - 1)).float()  # the root's own column, margin 0, adds 0.5
 
 
 def mixed_policy(
@@ -418,6 +485,7 @@ def mixed_policy(
     seed: int,
     own: ActionScoringNet | None = None,
     roots_persona: bool = False,
+    bury: ActionScoringNet | None = None,
 ) -> MixedPolicy:
     """`rollout_values`' seats as a `MixedPolicy`: persona 0, `own` (or
     `model`) greedy, at the roots, unless `roots_persona`; persona 1 +
@@ -444,6 +512,8 @@ def mixed_policy(
     mixes.insert(0, ([((model if own is None else own, None), 1.0)], 0.0))
     # Each (network, extra columns) once: personas sharing one share its forward pass.
     networks = list({_policy_key(*network): network for parts, _ in mixes for network, _ in parts}.values())
+    if bury is not None and _policy_key(bury, None) not in {_policy_key(*network) for network in networks}:
+        networks.append((bury, None))  # no persona adds its logits: weight 0 throughout
     index = {_policy_key(*network): k for k, network in enumerate(networks)}
     weights = torch.zeros((len(mixes), len(networks)), dtype=torch.float32)
     for p, (parts, _) in enumerate(mixes):
@@ -452,7 +522,14 @@ def mixed_policy(
     temperatures = torch.tensor([t for _, t in mixes], dtype=torch.float32)
     generator = torch.Generator(device=device)
     generator.manual_seed(seed)
-    return MixedPolicy([_policy(network, extra) for network, extra in networks], weights.to(device), temperatures.to(device), who, generator)
+    bury_index = None if bury is None else index_of(networks, bury)
+    return MixedPolicy([_policy(network, extra) for network, extra in networks], weights.to(device), temperatures.to(device), who, generator, bury_index)
+
+
+def index_of(networks: list, model: ActionScoringNet) -> int:
+    """Where `model`, without extra columns, sits in `mixed_policy`'s networks."""
+    keys = [_policy_key(*network) for network in networks]
+    return keys.index(_policy_key(model, None))
 
 
 def share_device(device: str | torch.device) -> None:

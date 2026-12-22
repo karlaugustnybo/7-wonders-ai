@@ -154,11 +154,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.rollout_self is not None:
         opponents = {weights_digest(network) for network in field.networks()}
         assert weights_digest(args.rollout_self) not in opponents, "the searcher's continuation plays an opponent's own network"
+    args.rollout_bury_model = personas.network(args.rollout_bury, args.device, models) if args.rollout_bury else None
     if args.personas and not args.allow_leak:
         # By weights, not by object: a persona archive saves its own copy of
         # the network it styles (a1b's model.pt is the champion's weights).
         opponents = {weights_digest(network) for network in field.networks()}
         mine = {weights_digest(network) for persona in args.personas for network in persona.networks()}
+        if args.rollout_bury_model is not None:
+            mine.add(weights_digest(args.rollout_bury_model))
         assert not mine & opponents, "a rollout persona plays an opponent's own network"
     if args.allow_leak or args.see != "own":
         print(f"DIAGNOSTIC, not strength: see={args.see} allow_leak={args.allow_leak}", flush=True)
@@ -262,6 +265,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--pikl-candidates", type=int, default=4, help="a pikl@ seat's candidate moves")
     ap.add_argument("--pikl-worlds", type=int, default=64, help="a pikl@ seat's worlds per candidate")
     ap.add_argument("--pikl-rollout", help="the network that plays a pikl@ seat's playouts (default: its own people network)")
+    ap.add_argument(
+        "--rollout-bury",
+        help="network that picks which card a rollout persona's discard or wonder stage buries; the persona keeps its odds of each kind (GPU rollouts)",
+    )
+    ap.add_argument(
+        "--soft-margin",
+        type=float,
+        default=0.0,
+        help="score each world by pairwise wins smoothed with normal margin noise of SD S x sqrt(turns left) in place of the rank score (GPU rollouts)",
+    )
     ap.add_argument("--seed", type=int, default=0, help="search randomness; deals are fixed")
     ap.add_argument("--field-rating", type=float, help=f"the field's BGA rating; prints the searcher's expected rating ({PLANNING_FIELD_RATING} for the planning field)")
     ap.add_argument("--out", help="save per-table results to OUT-<players>p.npz for compare")
@@ -287,6 +300,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args.rollout, args.rollout_depth, args.value_model, args.rollout_sample = "network", 0, None, False
     assert not args.allow_leak or args.rollout_personas, "--allow-leak names the rollout personas"
     assert not args.rollout_self or args.rollout_device == "gpu", "--rollout-self plays GPU rollouts"
+    assert not args.rollout_bury or args.rollout_device == "gpu", "--rollout-bury plays GPU rollouts"
+    assert not args.rollout_bury or args.rollout_personas, "--rollout-bury picks rollout personas' buried cards"
+    assert args.soft_margin >= 0, "a margin's noise is not negative"
+    assert args.soft_margin == 0 or args.rollout_device == "gpu", "--soft-margin scores GPU rollouts"
     if args.inner_candidates:
         assert args.inner_candidates >= 2, "an inner search chooses between moves"
         assert args.inner_worlds >= 1, "an inner search plays worlds"
@@ -634,6 +651,8 @@ def choose(args, model, venv, rows, seat_index: np.ndarray, mine: np.ndarray, rn
 
 # The field's own searches never take the searcher's diagnostic (--see), its continuation or its second ply.
 HONEST = {"search_oracle": False, "search_future": False, "rollout_self": None, "inner_candidates": 0}
+# The searcher's rollout experiments; a field seat's own search keeps plain rollouts.
+PLAIN = {"rollout_bury_model": None, "soft_margin": 0.0}
 
 
 def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np.ndarray, target: np.ndarray, rng) -> np.ndarray:
@@ -644,7 +663,7 @@ def spoil(args, spoiler: Spoiler, venv, rows, seat_index: np.ndarray, theirs: np
     every rollout seat."""
     # GPU rollouts value the root only, so a spoiler's search stays on VecEnv.
     budget = argparse.Namespace(
-        **{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0, "rollout_device": "cpu", **HONEST}
+        **{**vars(args), "candidates": args.spoiler_candidates, "worlds": args.spoiler_worlds, "search_worlds_max": 0, "rollout_device": "cpu", **HONEST, **PLAIN}
     )
     model = spoiler.model
     choice = policy_act(model, rows.select(torch.from_numpy(theirs)), sample=False)[0].numpy()
@@ -696,7 +715,7 @@ def planned(args, planner: Planner, venv, rows, seat_index: np.ndarray, candidat
     candidates, prior = candidates[open_rows], prior[open_rows] / persona.temperature
     valid = np.isfinite(prior)
     per_world = np.full((len(open_rows), worlds, candidates_count), np.nan)
-    budget = argparse.Namespace(**{**vars(args), "candidates": candidates_count, "worlds": worlds, "search_worlds_max": 0, **HONEST})
+    budget = argparse.Namespace(**{**vars(args), "candidates": candidates_count, "worlds": worlds, "search_worlds_max": 0, **HONEST, **PLAIN})
     chunk = search_tables_max(budget) // (candidates_count * worlds)
     for start in range(0, len(open_rows), chunk):
         part = np.arange(start, min(len(open_rows), start + chunk))

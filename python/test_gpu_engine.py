@@ -279,6 +279,75 @@ def test_gpu_personas_sample_as_cpu():
         np.testing.assert_array_less(np.abs(seen - expected), 5 * np.sqrt(expected * (1 - expected) / copies) + 2e-3)
 
 
+def test_gpu_bury_keeps_each_kind_odds():
+    """With a bury network, each sampled persona seat discards, stages and
+    builds as often as its own softmax says, but within discards and within
+    stages draws the card from the bury network's softmax."""
+    import numpy as np
+    import torch
+
+    import py7wonders
+    from py7wonders_ml import gpu_rollout, trainer
+    from py7wonders_ml.gpu_engine import Content, Engine
+    from py7wonders_ml.personas import Persona
+
+    players, copies = 4, 4096
+    model, bury = _sharp_net(3), _sharp_net(5)
+    cast = [Persona(model, 0.7)]
+    venv = py7wonders.VecEnv(num_envs=1, players=players, seed=7, wonder_sides="random", canonical_payments=True)
+    branch = venv.branch([0] * copies, [0] * copies, [0] * copies, oracle=True, future=True)
+    engine = Engine(Content("cpu"), players, "day", "eager")
+    words = np.frombuffer(branch.export_states(), np.int32).reshape(copies, -1).copy()
+    with torch.no_grad():
+        state = engine.from_words(torch.from_numpy(words))
+        roots = torch.zeros(copies, dtype=torch.int64)
+        continuation = np.zeros((copies, players), np.int64)
+        policy = gpu_rollout.mixed_policy(model, cast, continuation, 0.0, roots, players, seed=11, bury=bury)
+        d = engine.derive(state)
+        legal = engine.legal(state, d)
+        choice = policy.choose(engine, state, d, legal)
+    rows, _ = trainer.observe_rows(venv, None, half=False)
+    for seat in range(1, players):
+        row = rows.select(torch.tensor([seat]))
+        own = np.asarray(cast[0].logits(row), np.float64) / cast[0].temperature
+        other = np.asarray(Persona(bury, 1.0).logits(row), np.float64)
+        p = np.exp(own - own.max())
+        p /= p.sum()
+        kind = (legal.mask[0, seat].nonzero().squeeze(1) % 3).numpy()  # VecEnv's k-th action is the k-th legal slot
+        expected = p.copy()
+        for verb in (0, 2):  # discard, wonder stage
+            inside = kind == verb
+            if inside.any():
+                q = np.exp(other[inside] - other[inside].max())
+                expected[inside] = p[inside].sum() * q / q.sum()
+        assert (kind == 0).any(), "a discard is always open"
+        mask = legal.mask[:, seat]
+        action = (mask.long().cumsum(1) - 1)[torch.arange(copies), choice[:, seat]].numpy()
+        seen = np.bincount(action, minlength=len(expected)) / copies
+        np.testing.assert_allclose(expected.sum(), 1.0)
+        np.testing.assert_array_less(np.abs(seen - expected), 5 * np.sqrt(expected * (1 - expected) / copies) + 2e-3)
+        for verb in (0, 1, 2):
+            np.testing.assert_allclose(expected[kind == verb].sum(), p[kind == verb].sum())
+
+
+def test_soft_score_runs_from_rank_wins_to_a_coin_flip():
+    """Tiny noise gives the pairwise win share (ties half); at noise 1 a
+    margin of m points counts Phi(m); huge noise gives one half."""
+    import torch
+
+    from py7wonders_ml.gpu_rollout import soft_score
+
+    points = torch.tensor([[50.0, 40.0, 50.0, 60.0], [30.0, 31.0, 29.0, 30.0]])
+    roots = torch.tensor([0, 1])
+    sharp = soft_score(points, roots, torch.full((2,), 1e-6, dtype=torch.float64))
+    torch.testing.assert_close(sharp, torch.tensor([(1 + 0.5) / 3, 1.0]))
+    one = soft_score(points, roots, torch.ones(2, dtype=torch.float64))
+    phi = torch.special.ndtr(torch.tensor([1.0, 2.0], dtype=torch.float64))
+    torch.testing.assert_close(one[1], ((2 * phi[0] + phi[1]) / 3).float())  # margins 1, 2 and 1
+    flat = soft_score(points, roots, torch.full((2,), 1e9, dtype=torch.float64))
+    torch.testing.assert_close(flat, torch.full((2,), 0.5))
+
+
 def test_gpu_own_network_plays_only_the_root():
     """`--rollout-self`: with personas in the other seats, rolling out
     `model` with `own` plays exactly as rolling out `own` itself, and not as

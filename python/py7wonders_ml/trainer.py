@@ -2767,10 +2767,13 @@ def rollout_values(
         branches = branch if isinstance(branch, list) else [branch]
         temperature = args.rollout_opponent_temperature
         own = getattr(args, "rollout_self", None)
+        # search_arena's --rollout-bury and --soft-margin, set on the searcher's own args only.
+        bury, soft = getattr(args, "rollout_bury_model", None), getattr(args, "soft_margin", 0.0)
         if getattr(args, "inner_candidates", 0) > 0:
             assert own is None, "a nested search plays the searcher's own network"
+            assert bury is None and soft == 0, "a nested search scores plain rollouts"
             return nested_rollout_values(model, branches, seats, forced, counts, args, rng, personas, continuation)
-        return gpu_rollout.rollout_values(model, branches, seats, forced, counts, personas, continuation, temperature, rng, own)
+        return gpu_rollout.rollout_values(model, branches, seats, forced, counts, personas, continuation, temperature, rng, own, bury=bury, soft=soft)
     assert not isinstance(branch, list), "only GPU rollouts play several branches as one"
     assert getattr(args, "rollout_self", None) is None, "only GPU rollouts play another network at the root"
     assert args.rollout_depth > 0 or not args.value_model, "--value-model scores cut rollouts: pass --rollout-depth"
