@@ -3929,3 +3929,38 @@ own 14 GB cap per run, not for lack of GPU memory. The cap is now 22% of
 the card, about 21 GB; nw-x512-47c reruns it after the sg runs. Greedy,
 gr-x512-47 against gr-ppo-47: 4p 43.4, 17.5% / 53.5, +1.0 ± 4.7; 7p 46.1,
 9.7% / 54.8, -1.2 ± 3.9: level.)
+
+**Seats with plans of their own, result: fail, low** (one run, estimator
+unchanged since e82fd46; 697 games, 2895 seats, none left out):
+
+| players | strength | win / points | the others' points |
+|---|---|---|---|
+| 3 | 88.6 | 81.4% / 60.2 | 50.6 |
+| 4 | 81.9 | 65.3% / 59.9 | 50.1 |
+| 5 | 84.5 | 61.3% / 62.5 | 51.5 |
+| 6 | 78.8 | 50.6% / 62.1 | 52.6 |
+| 7 | 79.3 | 42.2% / 61.3 | 52.4 |
+
+Direct 1766 [1753, 1781], ruler 1734 [1716, 1753], **difference -33
+[-55, -10]**: outside 30, zero excluded.
+
+- The threat was that the ruler charges people for plans it does not
+  understand and so reads high. With these players it reads low. The rule
+  withdraws the val number for a high miss only, so 1867 stays, but **the
+  estimator is not accurate to 30 Elo**, and the claim now carries its error.
+- Six checks against direct play: -59 and -28 (built on), +2, +15, -1,
+  -33: rms 31, never clearly high. With that error the app is **1867
+  [1804, 1930]**, in place of [1849, 1886], which held the tables' luck only.
+
+| the app over | gap [95%] | chance it is ahead |
+|---|---|---|
+| the top 25's average (1720) | +147 [+81, +214] | 100% |
+| the best player, shrunk (1759 ± 36) | +108 [+35, +180] | 99.8% |
+| the strongest of the top 25, all uncertainty (1777 [1721, 1844]) | +89 [-2, +175] | 97% |
+| the best raw performance (1842 [1783, 1913]) | +25 [-65, +115] | 71% |
+
+- **The claim, as worded from here:** "We estimate the app at 1867 BGA
+  Elo [1804, 1930], probably stronger than the best BGA player (about
+  97%). The estimate comes from finished tables and is checked against
+  simulated players only, not against people."
+- Unchecked: seats that turn on the leader, and people as such.
