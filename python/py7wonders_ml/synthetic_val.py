@@ -96,7 +96,13 @@ def judge(args, model, people, opponents) -> None:
     start = time.time()
     for number in range(args.skip + 1, args.skip + args.games + 1):
         game_rng = np.random.default_rng([args.seed, number])
-        game, states = play_game(people, game_rng, number)
+        try:
+            game, states = play_game(people, game_rng, number)
+        except ValueError as error:
+            # The spectator's log does not rebuild (the tracker misplaced a face-down card); val leaves such games out too.
+            print(f"game {number} left out: {error}", flush=True)
+            games.append(None)
+            continue
         games.append(game)
         # The judge's random numbers depend on the game alone, so the variants pair.
         judge_rng = np.random.default_rng([args.seed, number, 1])
@@ -249,7 +255,7 @@ def write_atomic(path: Path, body: dict) -> None:
 def write_games(path: Path, games: list[dict], skip: int) -> None:
     """The games as ``real_regret export`` writes them, padded so that game
     number n (1-based, as the judge numbers it) sits at index n - 1."""
-    clean = [{**g, "steps": [strip_free(s) for s in g["steps"]]} for g in games]
+    clean = [g and {**g, "steps": [strip_free(s) for s in g["steps"]]} for g in games]
     padded = [None] * skip + clean
     partial = path.with_suffix(".tmp")
     with gzip.open(partial, "wt") as f:

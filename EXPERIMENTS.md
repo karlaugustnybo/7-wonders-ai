@@ -3831,3 +3831,10 @@ relative rating held fixed; val 1867 [1849, 1886] and 1843 [1823, 1860]).
 - The claimed val number is the plain reading's if it passes; if only
   `--hold-elo` passes, that one's; if both pass, the lower one. If neither
   passes, val has no claimed rating, whatever it reads.
+
+(mx-1 stopped at its second game: the tracker could not place a card that
+Halikarnassos built from the discard pile, on its second such build. The
+simulator now leaves such games out and counts them. mx-1b
+reruns that part; nothing of the mixed field has been read. The hidden-card
+check on the planning field, sp-lowest-0..2, 300 games: 1641 [1624, 1666]
+against 1627 direct on the same tie rule, +15 [-12, +46], a pass.)
