@@ -4190,3 +4190,30 @@ The first of the roadmap's Leaders steps, base models being done.
   both decks together (94.6% of val and 92.0% of test tables replay). 125,194
   train decisions, none unmatched. The draft is hidden, so no model learns
   people's picks there.
+
+## 2026-12-22: Leaders, wave 1: how to start (molab, 25 minutes each)
+
+All on Leaders tables, half with the Expert leaders, both sides of the
+boards, the base game's recipe (PPO, shaping 0.5, 8 epochs, 1,024 games an
+iteration). Compared locally, greedy, one seat against a table of the other,
+2,048 tables per player count.
+
+| run | start, field | against ld1-self (3p / 4p / 7p strength) |
+|---|---|---|
+| **ld1-self** | B-ref, self-play only | |
+| ld1-tune | B-ref, 3/4 tuned bots | 41.9 / 43.0 / 44.3 |
+| ld1-fast | the same, lr 3e-4 | not played; ld1-self scores 58.4 / 60.6 / 59.5 against it |
+| ld1-scratch | 5 min imitation, then as ld1-tune | 35.5 / 36.9 / 37.0 |
+| B-ref itself | base game only, blind to leaders | 29.7 / 32.9 / 33.4 |
+
+- **Self-play alone wins every pairing** (± 1.4 to 1.8). B-ref already beats
+  the tuned bots by so much that tables against them teach little.
+- Against a table of B-ref, ld1-self wins 52.1% / 41.7% / 28.2% with 67.8 /
+  66.0 / 67.4 points to their 61.8 / 60.4 / 61.2.
+- **People fits** (one minute each on the GPU): lpf1-a from pf5-a-bref, val
+  log-loss 1.296 to 1.020, top move 53.5% to 59.6%; lpf1-b from pf5-b-brefb,
+  1.147 to 1.020, 59.0%. As close to people as the base game's fits. Both
+  overfit after 20 to 35 epochs; best.pt is the held-out best. Against a
+  table of lpf1-a, ld1-self wins 75.9% / 59.3% / 46.5% (71.4 / 68.2 / 68.4
+  points to 57.5 / 56.4 / 56.4), B-ref 56.6% / 41.5% / 30.6%.
+- `gpu-bench --leaders` checks the compiled engine on molab's GPU.

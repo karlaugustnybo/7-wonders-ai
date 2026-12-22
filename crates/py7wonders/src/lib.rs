@@ -1417,6 +1417,15 @@ impl PyBatch {
 #[pyclass(name = "GameStateSnapshot")]
 pub(crate) struct PyGameState(pub(crate) engine::state::GameState);
 
+#[pymethods]
+impl PyGameState {
+    /// Whether the game plays the Leaders expansion.
+    #[getter]
+    fn leaders(&self) -> bool {
+        self.0.config.expansions.leaders
+    }
+}
+
 /// Python module definition.
 #[pymodule]
 fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {

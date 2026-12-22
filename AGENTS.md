@@ -253,6 +253,10 @@ cd python && uv run python -m py7wonders_ml.tracker_games          # newest game
 cd python && uv run python -m py7wonders_ml.tracker_games --list   # all saved games
 ```
 
+A Leaders game is advised by networks of its own (`LEADERS_MODEL`,
+`LEADERS_ROLLOUTS`), on every kind of step, the draft and the recruitments
+included; a network for the other kind of table is refused.
+
 The app's games tab lists, reopens and deletes them. Analyse from that; `Advisor` in `tracker_api` reruns the network or the
 search on any prefix of the log.
 

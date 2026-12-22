@@ -52,7 +52,10 @@ seat, card}``. A Leaders game (``leaders: true``) also has ``{type:
 "draft", hand, keep}``, ``{type: "recruit", hand, plays: [{seat, kind,
 leader, left, right}], drawn}`` and ``{type: "leader_power", plays}``;
 ``drawn`` lists the leaders the viewer drew (Roma), and ``leaderHand`` the
-viewer's leaders on the leader step now being played. With
+viewer's leaders on the leader step now being played; ``expertLeaders``
+says the Expert leaders are in the deck. Its advice comes from networks of
+its own (``LEADERS_MODEL``), on leader steps too: such a move names a
+``leader`` in place of a card. With
 ``--web DIR`` (default ``tracker/web/dist`` when built) the server also
 serves the app itself.
 
@@ -129,6 +132,12 @@ PIKL_ROLLOUTS = "checkpoints_hub/pf5-a-bref/best.pt@1^0.05:checkpoints_hub/bref1
 # for 2.4 s in place of 1.2 s on a 7p first turn here. The app has no
 # settings: the server picks these, gated at z = 1 client-side (f10).
 SEARCH_SETTINGS = {players: SearchSettings(256, 8, PIKL_ROLLOUTS) for players in range(3, 8)}
+# A Leaders game has networks of its own, whose inputs hold the leaders too:
+# they are the first trained (EXPERIMENTS.md, "Leaders, wave 1"), and the
+# search settings are the base game's until arenas at Leaders tables say more.
+LEADERS_MODEL = "checkpoints_hub/ld1-self/best.pt"
+LEADERS_ROLLOUTS = f"checkpoints_hub/lpf1-a/best.pt@1^0.05:{LEADERS_MODEL}"
+LEADERS_SEARCH_SETTINGS = {players: SearchSettings(256, 8, LEADERS_ROLLOUTS) for players in range(3, 8)}
 PICK_Z = 1.0  # the search's pick must beat the network's top move at z > this (the clients' SEARCH_Z)
 # When either neighbour could be paid at the same cost, the network's list
 # offers one split: the most to the neighbour with more points. Playing both
@@ -143,7 +152,8 @@ ANCHOR_WEIGHT_MAX = 1.0
 GAMES_DIR = REPO / "data" / "tracker-games"  # every logged game; private (friends' names), gitignored
 BODY_BYTES_MAX = 1 << 20  # a whole game log is a few kilobytes
 PLAYERS_MIN, PLAYERS_MAX = 3, 7
-assert sorted(SEARCH_SETTINGS) == list(range(PLAYERS_MIN, PLAYERS_MAX + 1)), "a player count has no search settings"
+for settings in (SEARCH_SETTINGS, LEADERS_SEARCH_SETTINGS):
+    assert sorted(settings) == list(range(PLAYERS_MIN, PLAYERS_MAX + 1)), "a player count has no search settings"
 # A point is worth this much rank score in the search: enough to split moves
 # that all win (or all lose) every world, too little to trade a place for
 # points (ten points weigh as much as losing a place in 1 world of 300 at 4p).
@@ -164,6 +174,11 @@ WIN_CALIBRATION = (0.77, -0.04)
 NIGHT_SHARE_MEAN = 0.674
 NIGHT_SHARE_BOARD = {"Alexandria": 0.624, "Babylon": 0.716, "Ephesos": 0.718, "Gizah": 0.690, "Halikarnassos": 0.671, "Olympia": 0.604, "Rhodos": 0.691}
 NIGHT_SHARE_PLAYERS = {3: 0.674, 4: 0.632, 5: 0.763, 6: 0.719, 7: 0.771}
+# The same at Leaders tables, whose decks and boards differ: shares of
+# leaders-v1's train split (5,874 seats).
+LEADERS_NIGHT_SHARE_MEAN = 0.711
+LEADERS_NIGHT_SHARE_BOARD = {"Abu Simbel": 0.366, "Alexandria": 0.683, "Babylon": 0.766, "Ephesos": 0.824, "Gizah": 0.782, "Halikarnassos": 0.758, "Olympia": 0.689, "Rhodos": 0.808, "Roma": 0.706}
+LEADERS_NIGHT_SHARE_PLAYERS = {3: 0.688, 4: 0.698, 5: 0.730, 6: 0.745, 7: 0.762}
 SIDES = ("day", "night")
 # Worlds per side: a side is picked once a game, and 2048 worlds take 2 s at
 # four seats, 4 s at seven; there a gap of 0.01 in rank score (0 to 1) is
@@ -193,8 +208,8 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises (an action-scoring checkpoint)")
-    ap.add_argument("--rollouts", help=f"who plays the other seats in the search's rollouts at every player count, in place of SEARCH_SETTINGS: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
+    ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises at base-game tables (an action-scoring checkpoint)")
+    ap.add_argument("--rollouts", help=f"who plays the other seats in the search's rollouts of a base game at every player count, in place of SEARCH_SETTINGS: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
     ap.add_argument("--web", default=str(REPO / "tracker" / "web" / "dist"), help="built app to serve, if present")
     ap.add_argument("--until-stdin-closes", action="store_true", help="stop when the program that started this server is gone")
     ap.add_argument("--no-save", action="store_true", help="save no games (a second server for tests, beside the real one)")
@@ -204,7 +219,7 @@ def main(argv: list[str] | None = None) -> None:
     model = Path(args.model).resolve()
     assert model.is_file(), f"{model} is missing; fetch it from the hub (AGENTS.md) or pass --model"
     Handler.advisor = Advisor(str(model.relative_to(REPO)) if model.is_relative_to(REPO) else str(model), args.rollouts)
-    for path in Handler.advisor.rollouts_paths():
+    for path in (LEADERS_MODEL, *Handler.advisor.rollouts_paths()):
         assert (REPO / path).is_file(), f"{path} is missing; fetch it from the hub (AGENTS.md) or pass --rollouts"
     web = Path(args.web)
     Handler.web = web if (web / "index.html").is_file() else None
@@ -316,6 +331,9 @@ def track(game, before: int | None = None) -> py7wonders.GameState:
     leaders = game.get("leaders", False)
     if not isinstance(leaders, bool):
         raise BadGame(None, "leaders must be true or false")
+    expert_leaders = game.get("expertLeaders", False)
+    if not isinstance(expert_leaders, bool):
+        raise BadGame(None, "expertLeaders must be true or false")
     leader_hand = game.get("leaderHand")
     # The pile BGA shows while the viewer builds from it; it belongs to the log's end only.
     pile = game.get("pile") if before is None else None
@@ -337,6 +355,7 @@ def track(game, before: int | None = None) -> py7wonders.GameState:
             pile=card_list(pile, len(steps)) if pile is not None else None,
             # BGA's order at an age's end; games typed in follow the rules.
             last_card_first=game.get("lastCardFirst") is True,
+            expert_leaders=expert_leaders,
         )
     except ValueError as error:
         if len(error.args) == 2 and isinstance(error.args[0], int):
@@ -468,15 +487,25 @@ class Advisor:
 
     def __init__(self, default: str, rollouts_override: str | None = None):
         self.default = default
-        # In place of every player count's SEARCH_SETTINGS rollouts (--rollouts).
+        # In place of every player count's SEARCH_SETTINGS rollouts (--rollouts);
+        # Leaders games keep theirs, since no network reads both tables.
         self.rollouts_override = rollouts_override
         self.loaded: dict[str, torch.nn.Module] = {}  # models load on first use, so the app starts at once
 
     def model_path(self, body: dict) -> str:
-        return body.get("model") or self.default
+        return body.get("model") or (LEADERS_MODEL if plays_leaders(body) else self.default)
 
     def network(self, body: dict):
-        return self.load(self.model_path(body))
+        return self.load_for(self.model_path(body), body)
+
+    def load_for(self, path: str, body: dict):
+        """The network at ``path``, which must read the request's kind of
+        table: Leaders tables have more inputs than base-game ones."""
+        model = self.load(path)
+        reads_leaders = model.config["obs_size"] != action_net.OBSERVATION_FEATURES_V3
+        if reads_leaders != plays_leaders(body):
+            raise BadGame(None, f"{path} plays {'only' if reads_leaders else 'no'} Leaders games")
+        return model
 
     def rollout_opponents(self, body: dict, model) -> tuple[str, Persona]:
         """The spec of who plays the other seats in the rollouts and that
@@ -484,12 +513,13 @@ class Advisor:
         softmax temperature, 0 for greedy, optionally anchored to another
         listed network (``parse_rollouts``). Without one in the request,
         the player count's ``SEARCH_SETTINGS`` pick it."""
-        spec = body.get("rollouts") or self.rollouts_override or search_settings(body).rollouts
+        override = None if plays_leaders(body) else self.rollouts_override
+        spec = body.get("rollouts") or override or search_settings(body).rollouts
         rollouts = parse_rollouts(spec)
-        network = model if rollouts.path == SELF else self.load(rollouts.path)
+        network = model if rollouts.path == SELF else self.load_for(rollouts.path, body)
         anchor = None
         if rollouts.anchor_path:
-            anchor = model if rollouts.anchor_path == SELF else self.load(rollouts.anchor_path)
+            anchor = model if rollouts.anchor_path == SELF else self.load_for(rollouts.anchor_path, body)
         for path, other in ((rollouts.path, network), (rollouts.anchor_path, anchor)):
             if other is None:
                 continue
@@ -506,7 +536,7 @@ class Advisor:
         return spec, Persona(network, rollouts.temperature, anchor=anchor, anchor_weight=rollouts.anchor_weight)
 
     def load(self, path: str):
-        if path not in (self.default, *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_specs())["models"]}:
+        if path not in (self.default, LEADERS_MODEL, *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_specs())["models"]}:
             raise BadGame(None, f"unknown model {path}")
         if path not in self.loaded:
             try:
@@ -519,11 +549,13 @@ class Advisor:
         return self.loaded[path]
 
     def rollouts_specs(self) -> dict[int, str]:
-        """Who plays the other seats in the rollouts, per player count."""
+        """Who plays the other seats in a base game's rollouts, per player count."""
         return {players: self.rollouts_override or settings.rollouts for players, settings in SEARCH_SETTINGS.items()}
 
     def rollouts_paths(self) -> list[str]:
-        paths = {path: None for spec in self.rollouts_specs().values() for path in rollouts_files(parse_rollouts(spec))}
+        """The files the rollouts of either kind of game play with."""
+        specs = [*self.rollouts_specs().values(), *(settings.rollouts for settings in LEADERS_SEARCH_SETTINGS.values())]
+        paths = {path: None for spec in specs for path in rollouts_files(parse_rollouts(spec))}
         return list(paths)
 
     def prepare(self, body: dict):
@@ -531,9 +563,6 @@ class Advisor:
         viewer's moves with the network's probabilities and value."""
         game = body.get("game")
         state = track(game)
-        if game.get("leaders"):
-            # The network's inputs describe only the base game.
-            raise BadGame(None, "advice does not cover Leaders games yet")
         viewer = game["viewer"]
         model = self.network(body)
         venv, moves = network_moves(model, state, len(game["players"]), [viewer])
@@ -557,8 +586,6 @@ class Advisor:
             raise BadGame(None, "the request carries no game")
         game = {**game, "hand": None, "leaderHand": None}
         track(game)  # the whole log must fit before any part of it is rated
-        if game.get("leaders"):
-            raise BadGame(None, "reviews do not cover Leaders games yet")
         steps = game["steps"]
         if body.get("step") is not None:
             index = checked_int(body["step"], "step", 0, len(steps) - 1)
@@ -591,7 +618,7 @@ class Advisor:
 
     def decision(self, body: dict, actions: list[dict], value: float | None) -> dict:
         """What the saved game keeps of the advice for this step."""
-        return {"model": self.model_path(body), "hand": body["game"].get("hand"), "value": value, "actions": actions}
+        return {"model": self.model_path(body), "hand": body["game"].get("hand"), "leaderHand": body["game"].get("leaderHand"), "value": value, "actions": actions}
 
     def search(self, body: dict):
         """Yield the search's progress: first the moves, then the running
@@ -703,18 +730,17 @@ class Advisor:
         game = body.get("game")
         if not isinstance(game, dict):
             raise BadGame(None, "the request carries no game")
-        if game.get("leaders"):
-            raise BadGame(None, "side advice does not cover Leaders games yet")
         if game.get("steps"):
             raise BadGame(None, "a board's side is picked before the first turn")
-        game = {**game, "steps": [], "hand": None, "leaderHand": None}
+        game = {**game, "steps": [], "hand": None, "leaderHand": None, "snapshot": None}
         track(game)  # the seats and boards must make a game
         model = self.network(body)
         rollouts, opponents = self.rollout_opponents(body, model)
         worlds = checked_int(body.get("worlds", SIDES_WORLDS_DEFAULT), "worlds", 1, WORLDS_MAX)
-        _, catalog = py7wonders.catalog()
-        name_of = {index: name for index, name, _ in catalog}
-        wonder_id = {(name, side): index for index, name, side in catalog}
+        # The Leaders boards; a base game that names one failed to replay above.
+        boards = [*py7wonders.catalog()[1], *py7wonders.leader_catalog()[1]]
+        name_of = {index: name for index, name, _ in boards}
+        wonder_id = {(name, side): index for index, name, side in boards}
         viewer = game["viewer"]
         names = [name_of[player["wonder"]] for player in game["players"]]
         yield {"type": "start", "board": names[viewer], "sides": [wonder_id[(names[viewer], side)] for side in SIDES], "worlds": worlds, "rollouts": rollouts}
@@ -723,7 +749,8 @@ class Advisor:
     def sides_worlds(self, model, opponents: Persona, game: dict, names: list[str], wonder_id: dict, worlds: int):
         """The side comparison's progress events (see ``sides``)."""
         viewer, players = game["viewer"], len(names)
-        night_shares = np.array([night_share(name, players) for name in names])
+        leaders = plays_leaders({"game": game})
+        night_shares = np.array([night_share(name, players, leaders) for name in names])
         chunk = max(1, min(worlds, CHUNK_TABLES // len(SIDES)))
         totals = np.zeros((3, len(SIDES)))  # wins, points, rank score per side
         scores = np.zeros((2, len(SIDES)))  # score, summed and squared
@@ -740,12 +767,12 @@ class Advisor:
             night = np.concatenate([night, night])
             night[:, viewer] = np.repeat([False, True], size)
             patterns, table = np.unique(night, axis=0, return_inverse=True)
-            venv = py7wonders.VecEnv(len(patterns), players=players, seed=0, canonical_payments=canonical, pass_gain=pass_gain, threads=trainer.observe_threads())
+            venv = py7wonders.VecEnv(len(patterns), players=players, seed=0, canonical_payments=canonical, pass_gain=pass_gain, threads=trainer.observe_threads(), leaders=leaders_option(leaders))
             for index, pattern in enumerate(patterns):
                 key = tuple(pattern.tolist())
                 if key not in states:
                     wonders = [wonder_id[(name, SIDES[at_night])] for name, at_night in zip(names, key)]
-                    states[key] = py7wonders.track(wonders, viewer, [], None)
+                    states[key] = track({**game, "players": [{"wonder": wonder} for wonder in wonders]})
                 venv.load(index, states[key])
             # World w gets the same seed under both sides: common random numbers.
             seeds = np.tile(np.arange(done, done + size), len(SIDES)) + seed
@@ -785,8 +812,6 @@ class Advisor:
             raise BadGame(None, "the request carries no game")
         game = {**game, "hand": None, "leaderHand": None}
         state = track(game)  # the whole log must fit before any part of it is played out
-        if game.get("leaders"):
-            raise BadGame(None, "win chances do not cover Leaders games yet")
         worlds = checked_int(body.get("worlds", ODDS_WORLDS_DEFAULT), "worlds", 1, CHUNK_TABLES)
         model = self.network(body)
         players, viewer, steps = len(game["players"]), game["viewer"], game["steps"]
@@ -803,7 +828,7 @@ class Advisor:
         seed = int(np.random.default_rng().integers(2**40))
         canonical = action_net.plays_canonical(model)
         for k, index in enumerate(indices):
-            venv = py7wonders.VecEnv(1, players=players, seed=0, canonical_payments=canonical, pass_gain=action_net.uses_pass_gain(model), threads=trainer.observe_threads())
+            venv = py7wonders.VecEnv(1, players=players, seed=0, canonical_payments=canonical, pass_gain=action_net.uses_pass_gain(model), threads=trainer.observe_threads(), leaders=leaders_option(state.leaders))
             venv.load(0, track(game, before=index) if index < len(steps) else state)
             branch = venv.branch([0] * worlds, [viewer] * worlds, (np.arange(worlds) + seed).tolist())
             yield {"type": "position", "index": k, "win": win_shares(play_out(model, branch)).tolist()}
@@ -851,12 +876,15 @@ def seat_chances(shares: np.ndarray, viewer: int, viewer_win: float) -> list[flo
     return chances.tolist()
 
 
-def night_share(board: str, players: int) -> float:
+def night_share(board: str, players: int, leaders: bool) -> float:
     """The chance a person at a ``players``-seat table picks ``board``'s
     Night side: the board's and the player count's shares added as
     log-odds around the overall share (see ``NIGHT_SHARE_MEAN``)."""
+    of_board, of_players, mean = NIGHT_SHARE_BOARD, NIGHT_SHARE_PLAYERS, NIGHT_SHARE_MEAN
+    if leaders:
+        of_board, of_players, mean = LEADERS_NIGHT_SHARE_BOARD, LEADERS_NIGHT_SHARE_PLAYERS, LEADERS_NIGHT_SHARE_MEAN
     logit = lambda share: np.log(share / (1 - share))  # noqa: E731
-    odds = logit(NIGHT_SHARE_BOARD[board]) + logit(NIGHT_SHARE_PLAYERS[players]) - logit(NIGHT_SHARE_MEAN)
+    odds = logit(of_board[board]) + logit(of_players[players]) - logit(mean)
     return float(1 / (1 + np.exp(-odds)))
 
 
@@ -875,7 +903,19 @@ CHUNK_TABLES = 256
 def search_settings(body: dict) -> SearchSettings:
     """The search for the request's player count; the game is already
     checked (``track``), so its count is one the table covers."""
-    return SEARCH_SETTINGS[len(body["game"]["players"])]
+    settings = LEADERS_SEARCH_SETTINGS if plays_leaders(body) else SEARCH_SETTINGS
+    return settings[len(body["game"]["players"])]
+
+
+def plays_leaders(body: dict) -> bool:
+    """Whether the request's game, already checked, plays the Leaders expansion."""
+    return body["game"].get("leaders", False)
+
+
+def leaders_option(leaders: bool) -> str:
+    """``VecEnv``'s ``leaders`` for tables loaded from a game. The deck it
+    names is only dealt from, so it need not be the game's."""
+    return "standard" if leaders else "off"
 
 
 def models(default: str, rollouts: dict[int, str]) -> dict:
@@ -985,9 +1025,10 @@ def other_split(state, players: int, viewer: int, move: dict) -> tuple[int, int]
     env.reset()
     env.restore(state)
     plans = []
+    kind, item = ("wonder_leader", move["leader"]) if "leader" in move else (move["kind"], move["card"])
     for action in env.legal_actions(viewer):
-        if action[0] == move["kind"] and action[1] == move["card"] and (action[0] != "wonder" or action[2] == move["stage"]):
-            plans.append(action[2] if action[0] == "build" else action[3])
+        if action[0] == kind and action[1] == item and (kind == "build" or action[2] == move["stage"]):
+            plans.append(action[2] if kind == "build" else action[3])
     listed = next(plan for plan in plans if (plan[3], plan[4], plan[5]) == (move["left"], move["right"], move["free"]))
     # A plan is (.., .., coins in all, coins left, coins right, how it is free).
     equal = {(plan[3], plan[4]) for plan in plans if plan[2] == listed[2] and plan[5] == listed[5]} - {(move["left"], move["right"])}
@@ -1097,6 +1138,7 @@ def network_moves(model, state, players: int, seats: list[int], persona: Persona
         canonical_payments=canonical,
         pass_gain=action_net.uses_pass_gain(model),
         threads=trainer.observe_threads(),
+        leaders=leaders_option(state.leaders),
     )
     venv.load(0, state)
     encode = np.zeros(players, bool)
@@ -1107,12 +1149,13 @@ def network_moves(model, state, players: int, seats: list[int], persona: Persona
         logits, value = trainer.flat_forward(model, rows)
     if persona is not None and persona.temperature > 0:
         logits = torch.as_tensor(persona.logits(rows) / persona.temperature)
-    ids = rows.action_ids.numpy() - 1
+    ids = rows.action_ids.numpy()
     for row, seat in enumerate(acting):
         actions = moves[seat][0]
         first, count = int(rows.offsets[row]), int(rows.counts[row])
         assert count == len(actions), "the network sees a different number of moves than the engine lists"
-        assert all(int(i) == a["card"] for i, a in zip(ids[first : first + count], actions)), "the network's moves are in another order"
+        listed = [venv.first_leader_id + a["leader"] if "leader" in a else a["card"] + 1 for a in actions]
+        assert ids[first : first + count].tolist() == listed, "the network's moves are in another order"
         probability = torch.softmax(logits[first : first + count].float(), 0).cpu().numpy()
         for action, p in zip(actions, probability):
             action["probability"] = float(p)
@@ -1164,8 +1207,15 @@ def expect_play(play: dict, actions: list[dict]) -> dict:
     return {"probability": groups[played], "predicted": played == likeliest, "options": len(groups), "likeliest": {"kind": likeliest[0], "card": likeliest[1], "probability": groups[likeliest]}}
 
 
+LEADER_KINDS = ("keep", "recruit", "entomb", "discard_leader", "wonder_leader")  # the engine's moves with a leader
+# The ones the log calls by the same name as a card's.
+LEADER_PLAY_KINDS = {"discard_leader": "discard", "wonder_leader": "wonder"}
+
+
 def describe_actions(state, players: int, viewer: int, canonical: bool) -> list[dict]:
-    """The viewer's legal moves in the order the network scores them."""
+    """The viewer's legal moves in the order the network scores them. A
+    move on a leader step has the ``leader`` it plays and no card; its kind
+    is the log's ("keep", "recruit", "discard", "wonder" or "entomb")."""
     env = py7wonders.SevenWondersEnv(players=players, seed=0)
     env.reset()
     env.restore(state)
@@ -1173,6 +1223,9 @@ def describe_actions(state, players: int, viewer: int, canonical: bool) -> list[
     for action in env.legal_actions(viewer, canonical=canonical):
         kind, card = action[0], action[1]
         described = {"kind": kind, "card": card, "left": 0, "right": 0, "free": "paid"}
+        if kind in LEADER_KINDS:
+            kind = LEADER_PLAY_KINDS.get(kind, kind)
+            described.update(kind=kind, card=None, leader=action[1])
         if kind == "build" or kind == "wonder":
             payment = action[2] if kind == "build" else action[3]
             described.update(left=payment[3], right=payment[4], free=payment[5])
@@ -1237,7 +1290,8 @@ def game_digest(game) -> str | None:
     steps = game.get("steps")
     if not isinstance(steps, list):
         return None
-    first = steps[0].get("hand") if steps and isinstance(steps[0], dict) else game.get("hand")
+    # A Leaders game starts with the draft, so its first hand is of leaders.
+    first = steps[0].get("hand") if steps and isinstance(steps[0], dict) else game.get("hand") or game.get("leaderHand")
     if not first:
         return None
     players = game.get("players")
