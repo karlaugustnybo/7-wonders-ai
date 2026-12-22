@@ -207,6 +207,8 @@ them with zero weights, so `--init` takes one. The strength check then plays
 `--eval-opponent` at Leaders tables. `gpu_leaders.py` plays Leaders on the GPU
 engine, so `--rollout-device gpu` works there too (`gpu_diff --leaders random`
 checks it against Rust; run it after any change to a leader's rule).
+People models for it are fitted on `split build --variant leaders`'s tables,
+labelled by `people_label` like the base game's.
 
 `VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
 GIL while stepping, and re-deals finished tables. `observe` returns actions

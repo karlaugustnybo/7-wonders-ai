@@ -37,11 +37,13 @@ VAL_BUCKET_END = 90  # [80, 90) are validation, [90, 100) test
 SPLITS = ("train", "val", "test")
 # Games per split for each variant's first dataset (docs/roadmap.md,
 # "Each dataset has a round size after filtering").
-COUNTS = {"base": {"train": 10_000, "val": 1_000, "test": 1_000}}
-REPLAYABLE = ("base",)  # variants the engine can replay, so can check
+COUNTS = {"base": {"train": 10_000, "val": 1_000, "test": 1_000}, "leaders": {"train": 1_400, "val": 180, "test": 180}}
+# The tables a dataset's variant takes, by their own (`variant`): those the
+# engine can replay, so can check. Leaders has too few to split by deck.
+REPLAYABLE = {"base": ("base",), "leaders": ("leaders", "leaders-expert")}
 # Files whose changes can change which tables convert; a dataset records
 # the commit and refuses to build from uncommitted changes to them.
-CONVERTER_PATHS = ("python/py7wonders_ml/bga_games.py", "python/py7wonders_ml/bga_own.py", "crates")
+CONVERTER_PATHS = ("python/py7wonders_ml/bga_games.py", "python/py7wonders_ml/bga_leaders.py", "python/py7wonders_ml/bga_own.py", "crates")
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -109,15 +111,23 @@ def eligibility(record: dict, own) -> str:
     hotseat, and replays in the engine to BGA's final scores."""
     from . import bga_games
 
+    games = converter(variant(record))
     if own.holds(record):
         return "the user's own"
     try:
-        bga_games.replay(bga_games.convert(record))
+        games.replay(games.convert(record))
     except bga_games.Skip as error:
         return f"skipped: {error}"
     except ValueError:
         return "no game fits"
     return "eligible"
+
+
+def converter(kind: str):
+    """The module that converts and replays tables of variant ``kind``."""
+    from . import bga_games, bga_leaders
+
+    return bga_games if kind == "base" else bga_leaders
 
 
 def converter_commit() -> str:
@@ -144,18 +154,20 @@ def main(argv: list[str] | None = None) -> None:
     build_ap = sub.add_parser("build", help="write the snapshot's manifest and a dataset version")
     build_ap.add_argument("--snapshot", required=True, help="a snapshot folder holding tables/")
     build_ap.add_argument("--name", required=True, help="the dataset version, e.g. base-v1")
-    build_ap.add_argument("--variant", default="base", choices=REPLAYABLE)
+    build_ap.add_argument("--variant", default="base", choices=list(REPLAYABLE))
+    build_ap.add_argument("--out", help="the folder to write the dataset to (default: the snapshot)")
     args = ap.parse_args(argv)
-    build(Path(args.snapshot), args.name, args.variant)
+    build(Path(args.snapshot), args.name, args.variant, Path(args.out or args.snapshot))
 
 
-def build(snapshot: Path, name: str, chosen_variant: str) -> None:
+def build(snapshot: Path, name: str, chosen_variant: str, folder: Path) -> None:
     from . import bga_own, bga_watch
     from .resources import apply_limits
 
     apply_limits()
     commit = converter_commit()
-    out = snapshot / f"{name}.json"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{name}.json"
     if out.exists():
         raise SystemExit(f"{out} exists: a dataset version is frozen once")
     own = bga_own.load()
@@ -174,7 +186,7 @@ def build(snapshot: Path, name: str, chosen_variant: str) -> None:
         split = split_of(table)
         kind = variant(record)
         complete[(kind, split)] += 1
-        if kind != chosen_variant:
+        if kind not in REPLAYABLE[chosen_variant]:
             continue
         reason = eligibility(record, own)
         if reason == "eligible":
@@ -196,15 +208,15 @@ def build(snapshot: Path, name: str, chosen_variant: str) -> None:
         "train_failures": dict(reasons.most_common()),
         "files_sha256": files,
     }
-    (snapshot / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
     out.write_text(json.dumps(dataset) + "\n")
     print(f"split: {len(paths)} records; eligible {chosen_variant} " + " / ".join(f"{split} {len(eligible[split])}" for split in SPLITS), flush=True)
     for split in SPLITS:
-        replayable = sum(n for (kind, s), n in complete.items() if kind == chosen_variant and s == split)
+        replayable = sum(n for (kind, s), n in complete.items() if kind in REPLAYABLE[chosen_variant] and s == split)
         print(f"split: {split} replays {len(eligible[split])} of {replayable} complete ({len(eligible[split]) / max(replayable, 1):.1%})", flush=True)
     for reason, n in reasons.most_common():
         print(f"split: train {n:5d}  {reason}", flush=True)
-    print(f"split: wrote {out} ({' / '.join(str(counts[s]) for s in SPLITS)}) and {snapshot / 'manifest.json'} at {commit[:10]}", flush=True)
+    print(f"split: wrote {out} ({' / '.join(str(counts[s]) for s in SPLITS)}) and {folder / 'manifest.json'} at {commit[:10]}", flush=True)
 
 
 if __name__ == "__main__":

@@ -65,6 +65,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import py7wonders
 import torch
 import torch.nn.functional as F
 
@@ -119,6 +120,10 @@ def fit(args) -> None:
     model = action_net.load(args.init).to(args.device)
     anchor = action_net.load(args.init).to(args.device).eval() if args.anchor > 0 else None
     rows, labels = load_shards(args.data, expect_split="train")
+    for network in (model, anchor):
+        # Leaders shards read more columns than a base-game network does yet.
+        if network is not None and rows.obs.shape[1] > network.config["obs_size"]:
+            action_net.fit_to_tables(network, py7wonders.VecEnv(1, players=3, leaders="standard"))
     assert int(labels["canonical"]) == action_net.plays_canonical(model), "the shards were labelled for other payments"
     assert int(labels["pass_gain"]) == action_net.uses_pass_gain(model), "the shards were labelled for other action columns"
     assert rows.hands.shape[1] >= action_net.hand_slots(model), "the shards lack the hands the network reads"

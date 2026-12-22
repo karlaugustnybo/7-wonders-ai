@@ -56,7 +56,7 @@ use engine::schema_v3::{
 };
 use engine::scoring::{final_ranks, final_score, score_breakdown};
 use engine::state::{GameConfig, GamePhase, GameState};
-use engine::types::{PlayerId, Seed};
+use engine::types::{LeaderId, PlayerId, Seed};
 use engine::wonders::WonderRegistry;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -228,6 +228,12 @@ impl PyVecEnv {
     #[getter]
     fn players(&self) -> usize {
         self.config.players as usize
+    }
+
+    /// The embedding id of leader 0; the others follow in id order.
+    #[getter]
+    fn first_leader_id(&self) -> u32 {
+        schema_leaders::leader_id(&self.envs[0], LeaderId(0))
     }
 
     /// Whether the tables play the Leaders expansion.

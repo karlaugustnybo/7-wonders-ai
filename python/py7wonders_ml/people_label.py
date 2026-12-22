@@ -10,6 +10,9 @@ sealed"). Rebuilds each table with the table tracker (``bga_games``,
 ``py7wonders.track``), so it runs where that engine is built, and writes
 one shard per ``--games-per-shard`` games so memory stays bounded. See
 ``people`` for what a row means. Shards hold no names or table ids.
+
+A Leaders dataset (``bga_leaders``) adds a row per recruitment and leader
+power; the draft is hidden, so nobody's picks are rows.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ NIGHT_WONDERS = frozenset(bga_games.BOARDS[k] for k in range(len(bga_games.BOARD
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--snapshot", required=True, help="the snapshot folder holding tables/ and the dataset")
-    ap.add_argument("--dataset", required=True, help="the dataset version in the snapshot, e.g. base-v1")
+    ap.add_argument("--dataset", required=True, help="the dataset version in the snapshot, e.g. base-v1, or a dataset's .json file")
     ap.add_argument("--split", required=True, choices=split.SPLITS)
     ap.add_argument("--final-test", action="store_true", help="a phase's final evaluation: allows --split test")
     ap.add_argument("--model", required=True, help="a network whose input flags (payments, pass gain, hands) the rows follow")
@@ -47,7 +50,8 @@ def main(argv: list[str] | None = None) -> None:
 
 def label(args) -> None:
     snapshot = Path(args.snapshot)
-    dataset = split.load(snapshot / f"{args.dataset}.json")
+    path = Path(args.dataset)
+    dataset = split.load(path if path.suffix == ".json" else snapshot / f"{args.dataset}.json")
     split.assert_converter_matches(dataset)
     ids = split.tables(dataset, args.split, final_test=args.final_test)
     model = action_net.load(args.model)
@@ -62,9 +66,9 @@ def label(args) -> None:
     assert args.games_per_shard > 0
     for part, start in enumerate(range(0, len(ids), args.games_per_shard)):
         chunk = ids[start : start + args.games_per_shard]
-        path = out / f"{args.dataset}-{args.split}-{part:02d}.pt"
+        path = out / f"{dataset['name']}-{args.split}-{part:02d}.pt"
         shard, outcomes = label_tables(snapshot, chunk, flags, own)
-        shard.update(split=args.split, dataset=args.dataset)
+        shard.update(split=args.split, dataset=dataset["name"])
         torch.save(shard, path)
         print(
             f"label: {path.name}: {len(shard['counts'])} decisions from {outcomes['games']} games; "
@@ -82,12 +86,13 @@ def label_tables(snapshot: Path, ids: list[str], flags: dict, own: bga_own.Own) 
     for table in ids:
         record = bga_watch.read_record(snapshot / "tables" / f"{table}{bga_watch.RECORD_SUFFIX}")
         assert not own.holds(record), "a dataset holds one of the user's own tables"
-        game = bga_games.convert(record)
-        bga_games.replay(game)
+        games = split.converter(split.variant(record))
+        game = games.convert(record)
+        games.replay(game)
         index = outcomes["games"]
         outcomes["games"] += 1
         ranks = seat_ranks(game["scores"])
-        for rows, seats, turn in game_rows(game, flags, outcomes):
+        for rows, seats, turn in game_rows(games, game, flags, outcomes):
             n = len(rows)
             parts.append(rows)
             columns["game"].append(np.full(n, index))
@@ -122,26 +127,31 @@ def seat_ranks(scores: list[int]) -> list[int]:
     return [1 + sum(other > score for other in scores) for score in scores]
 
 
-def game_rows(game: dict, flags: dict, outcomes: dict):
-    """One ``(Rows, seats, turn)`` per turn: each seat's decision that had a
-    choice, with ``policy_target`` spread over the moves that fit what it
-    played, the seat behind each row, and the turn's index (0-17; Babylon's extra
-    turn shares the turn before it)."""
+def game_rows(games, game: dict, flags: dict, outcomes: dict):
+    """One ``(Rows, seats, turn)`` per step that people choose in: each seat's
+    decision that had a choice, with ``policy_target`` spread over the moves
+    that fit what it played, the seat behind each row, and the turn's index
+    (0-17). Babylon's extra turn and a board's leader power share the turn
+    before them, a recruitment the turn after it."""
     count = len(game["wonders"])
+    leaders = "standard" if "expert" in game else "off"  # either deck reads the same
     turn = -1
     for k, step in enumerate(game["steps"]):
-        if step["type"] != "turn":
+        if step["type"] not in ("turn", "recruit", "leader_power"):
             continue
-        if not babylon_extra(step, game["wonders"]):
+        if step["type"] == "turn" and not babylon_extra(step, game["wonders"]):
             turn += 1
-        assert 0 <= turn < bga_games.TURNS, f"turn {turn} out of range"
-        state = bga_games.replay(game, before=k)
-        venv = py7wonders.VecEnv(1, players=count, seed=0, canonical_payments=flags["canonical"], pass_gain=flags["pass_gain"], threads=observe_threads())
+        shown = turn + 1 if step["type"] == "recruit" else max(turn, 0)
+        assert 0 <= shown < bga_games.TURNS, f"turn {shown} out of range"
+        state = games.replay(game, before=k)
+        venv = py7wonders.VecEnv(1, players=count, seed=0, canonical_payments=flags["canonical"], pass_gain=flags["pass_gain"], threads=observe_threads(), leaders=leaders)
         venv.load(0, state)
         observed, seats = observe_rows(venv, None, half=True, hand_slots=flags["hand_slots"])
-        env = py7wonders.SevenWondersEnv(players=count, seed=0)
-        env.reset()
-        env.restore(state)
+        env = None
+        if step["type"] == "turn":
+            env = py7wonders.SevenWondersEnv(players=count, seed=0, leaders=leaders != "off")
+            env.reset()
+            env.restore(state)
         kept, seats_kept = [], []
         for play in step["plays"]:
             if play["seat"] in game["skipped"]:
@@ -149,10 +159,14 @@ def game_rows(game: dict, flags: dict, outcomes: dict):
                 continue
             assert play["seat"] in seats, "a seat played but does not act"
             position = list(seats).index(play["seat"])
-            actions = env.legal_actions(play["seat"], canonical=flags["canonical"])
             offset, width = int(observed.offsets[position]), int(observed.counts[position])
-            assert [a[1] for a in actions] == (observed.action_ids[offset : offset + width] - 1).tolist(), "the network's moves are in another order"
-            played = played_moves(actions, play, flags["canonical"])
+            moves = slice(offset, offset + width)
+            if env is None:
+                played = played_leader_moves(observed.action_features[moves].numpy(), observed.action_ids[moves].numpy() - venv.first_leader_id, play)
+            else:
+                actions = env.legal_actions(play["seat"], canonical=flags["canonical"])
+                assert [a[1] for a in actions] == (observed.action_ids[moves] - 1).tolist(), "the network's moves are in another order"
+                played = played_moves(actions, play, flags["canonical"])
             if width == 1:
                 outcomes["forced"] += 1
             elif not played:
@@ -163,7 +177,7 @@ def game_rows(game: dict, flags: dict, outcomes: dict):
                 kept.append(position)
                 seats_kept.append(play["seat"])
         if kept:
-            yield observed.select(torch.tensor(kept)), seats_kept, turn
+            yield observed.select(torch.tensor(kept)), seats_kept, shown
 
 
 def played_moves(actions: list[tuple], play: dict, canonical: bool) -> list[int]:
@@ -175,6 +189,15 @@ def played_moves(actions: list[tuple], play: dict, canonical: bool) -> list[int]
         matches = [i for i in matches if payment(actions[i])[3:5] == (play["left"], play["right"])]
     assert len(matches) <= 1 or play["card"] is None, f"{len(matches)} legal moves fit one seen build"
     return matches
+
+
+def played_leader_moves(features: np.ndarray, leaders: np.ndarray, play: dict) -> list[int]:
+    """``played_moves`` for a leader step, from its rows' features: a leader
+    recruited or entombed is seen, one sold or built under a stage is not."""
+    column = action_net.LEADER_COLUMNS[play["kind"]]
+    matches = np.flatnonzero((features[:, column] == 1.0) & ((leaders == play["leader"]) | (play["leader"] is None)))
+    assert len(matches) <= 1 or play["leader"] is None, f"{len(matches)} legal moves fit one seen leader"
+    return matches.tolist()
 
 
 def payment(action: tuple) -> tuple:

@@ -58,6 +58,9 @@ MASKED_LOGIT = -1e9
 AUX_OUTPUTS = 3  # final points / 50 of the viewer, its left and its right neighbour
 OBSERVATION_FEATURES_V3 = 309  # schema v3's floats per decision
 ACTION_FEATURES_V3 = 46  # schema v3's per-action floats
+# The column that is 1 for each kind of leader move, named as ``bga_leaders``
+# logs them (schema_leaders.rs).
+LEADER_COLUMNS = {"wonder": 1, "discard": 2, "keep": 47, "recruit": 48, "entomb": 49}
 PASS_GAIN_FEATURES = 25  # VecEnv(pass_gain=True) appends these: the card's gain to the next holder
 HAND_SEATS = 6  # other seats per hand block, as VecEnv.hands orders them
 HAND_CARDS = 7  # card slots per hand
