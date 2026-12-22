@@ -3505,3 +3505,32 @@ same deals) against bz (`--rollout-bury brefb-forks`, held out from the
 field) and sm (`--soft-margin 2.3`). Kill a treatment below +2 strength
 pooled over 3p and 4p. A survivor is confirmed at 640+ tables per count
 and then on the val tables (held ruler) before the app changes.
+
+## 2026-12-22: Does the search mis-value some kinds of move? (train-B, local)
+
+Outside review #5's third idea, read off tr-roll-base (B-ref, 4 x 64,
+the app's rollout field, 645 train-B tables, 2661 seats). Per decision the
+search's best move is picked on half the worlds and the regret of the
+person's move is measured on the other half; per seat the regret is summed
+by the class of the search's best move (kind x age) and centred on the
+table. OLS of the seat's real points relative to the table on those sums
+and relative Elo; bootstrap over tables. Real points lost per point of
+regret:
+
+| search's best | age I | age II | age III |
+|---|---|---|---|
+| build | 0.12 ± 0.03 | 0.38 ± 0.04 | 0.62 ± 0.04 |
+| wonder stage | -0.03 ± 0.09 | 0.39 ± 0.06 | 0.43 ± 0.08 |
+| discard | 0.15 ± 0.12 | 0.44 ± 0.16 | 1.24 ± 0.29 |
+
+- Age, not kind, sets the transfer: 0.1 in age I to 0.6 in age III
+  (pooled 0.30). In age I the search's preference for a wonder stage over
+  the person's move is worth nothing on real tables; in age III a little
+  less than a build's.
+
+**Replication, written before it:** the same analysis on the val tables
+(wv-0..7 and top-ups, the held-out split). Idea 3 goes on only if
+wonder-best transfers less than build-best, pooled over the three ages
+(weighted by inverse variance), by more than 0.1 with a 95% interval
+excluding zero. Then the search would shrink a wonder stage's edge by the
+ratio, screened in the arena like bz and sm. Otherwise idea 3 is closed.
