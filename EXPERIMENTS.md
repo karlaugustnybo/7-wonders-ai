@@ -3682,3 +3682,42 @@ sv-true-0..2 (298 games, 1249 seats), minus direct play:
 (sp-true runs at about 75 games in its 55 minutes, not 100. sp-true-3,
 games 301-375, fills the planned 300; added before any sp-true result was
 read. The rule is applied once, to all four.)
+
+**Planning field, result (sp-true-0..3, 391 games, 1621 seats).** Direct
+play 1629 [1612, 1647]; the estimators, minus direct play:
+
+| credit per point of regret | held ruler | main ruler |
+|---|---|---|
+| today's transfer (0.45, 0.43) | 1535, **-94 [-118, -76]** | 1537, -92 [-118, -72] |
+| slope on A (0.84, 0.84) | 1561, -69 [-94, -40] | 1575, -54 [-85, -28] |
+| full credit | 1574, -56 [-75, -36] | 1586, -43 [-64, -23] |
+
+- **The rule fires: the val rating is withdrawn (1696, and every earlier
+  `val_rating` number).** It reads low on both fields with known answers:
+  the app's true lead is 129 where it says 35, and 452 where it says 187.
+- What this does not say: how much too low 1696 is. The two fields miss by
+  different amounts, and real people are neither. Independent of the
+  method stand the user's own 48 games, 1696 [1620, 1778], and the
+  planning arena (1729 at 4p, 1668 at 7p), whose 1590 anchor is rough.
+- Comparisons made with it (pick rules, rollout settings) ranked variants
+  by the same regret at one transfer. A variant's sign survives a wrong
+  transfer; the size of its gain does not. The +5 bar for the pick rule
+  was read at a credit about half of the right one.
+- Full credit misses by the same amount on both fields (-56 and -59 held,
+  -43 and -46 main), and the slope on A is the same (0.81-0.84). That is a
+  lead for a corrected estimator, found after the fact: it needs the part
+  the app takes from the other seats' points.
+- Two of 29409 decisions had no scored move with planner odds; they count
+  as A = 0. The run overshot the planned 300 games because sp-true-3 ran
+  its full 100. Nothing was read before all four were in.
+
+**x512 at 22k iterations** (512 x 3, brefb-ppo's recipe): quick arena
+50.5, 50.6, 53.5, 52.0 at 16-22k, mean 51.7 against 50.2 at 8-14k, +1.5.
+The bar set at 14k for going on was about +2, so it stops here.
+
+**Does x512 help the app? (x5, written before it runs)** Its best.pt
+(53.5) greedy (gr-x512-47) and under the app's search (nw-x512-47), 4p and
+7p, 320 tables on the planning field, the same deals as gr-ppo-47 and
+nw-ppo-47 (bref1-ppo-a, the same stage of the same recipe at 145k
+parameters) and tk8. It is worth a forks stage only if the search on it
+beats nw-ppo-47 by +2 strength pooled over the two counts.
