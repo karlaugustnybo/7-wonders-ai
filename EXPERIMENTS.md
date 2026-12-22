@@ -3678,3 +3678,7 @@ sv-true-0..2 (298 games, 1249 seats), minus direct play:
 - The slope on A halves the miss but does not close it. Even full credit
   is short, as it must be: the other seats' points are held as they were,
   while in direct play the app also takes points from them.
+
+(sp-true runs at about 75 games in its 55 minutes, not 100. sp-true-3,
+games 301-375, fills the planned 300; added before any sp-true result was
+read. The rule is applied once, to all four.)
