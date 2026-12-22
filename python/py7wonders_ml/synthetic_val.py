@@ -24,6 +24,9 @@ the app are ``search_arena``'s, so the pair checks ``val_rating`` against a
 known answer. The games file keeps each seat's move odds (``odds``, by step
 and seat): the policy whose average move a played one is measured from.
 
+``--people A|B|C --elo a,b,c`` seats a mixed table, as real ones are: each
+seat draws one of the players and carries its rating.
+
 The rebuild is unbiased for the val number when ``lowest`` or ``seeded``
 reads what ``true`` reads; Astra's 40-game control (review #4) found
 ``lowest`` adds 3.2 points of regret per seat that is not there.
@@ -39,7 +42,7 @@ from pathlib import Path
 import numpy as np
 import py7wonders
 
-from py7wonders_ml import action_net, bga_games, real_regret, resources, search_arena, trainer
+from py7wonders_ml import action_net, bga_games, personas, real_regret, resources, search_arena, trainer
 from py7wonders_ml.tracker_api import network_moves
 
 # The val split's player counts (base-v2 val, 1000 tables), so the control
@@ -56,7 +59,8 @@ def main(argv: list[str] | None = None) -> None:
     resources.apply_limits()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True)
-    ap.add_argument("--people", required=True, help="who plays every seat: a network, sampled at T = 1, or pikl@LAMBDA:SPEC")
+    ap.add_argument("--people", required=True, help="who plays every seat: a network, sampled at T = 1, or pikl@LAMBDA:SPEC; A|B|... draws one per seat")
+    ap.add_argument("--elo", help=f"the players' ratings, one per --people entry (default {ELO})")
     ap.add_argument("--variant", choices=VARIANTS, required=True)
     ap.add_argument("--games", type=int, default=125)
     ap.add_argument("--skip", type=int, default=0, help="start at this game number, so parts of one seed tile")
@@ -79,7 +83,7 @@ def main(argv: list[str] | None = None) -> None:
 
     gpu_rollout.share_device(args.device)
     model = action_net.load(args.model).to(args.device).eval()
-    people = Planning(args) if args.people.startswith(search_arena.PIKL) else action_net.load(args.people).to(args.device).eval()
+    people = seated_players(args)
     (opponents,) = search_arena.rollout_personas(args.rollouts, model, args.device, {})
     if args.ruler_rollouts:
         (args.held_ruler,) = search_arena.rollout_personas(args.ruler_rollouts, model, args.device, {})
@@ -106,22 +110,43 @@ def judge(args, model, people, opponents) -> None:
             break
 
 
+class Mixed:
+    """Several players and their ratings; each seat of a game draws one."""
+
+    def __init__(self, players: list, elo: list[int]):
+        assert len(players) == len(elo), "one rating per player"
+        self.players = players
+        self.elo = elo
+
+
+def seated_players(args):
+    """``--people``: a network, ``Planning``, or ``Mixed`` for several."""
+    specs = args.people.split("|")
+    players = [Planning(args, spec) if spec.startswith(search_arena.PIKL) else personas.network(spec, args.device, {}).eval() for spec in specs]
+    if len(players) == 1:
+        assert args.elo is None, "--elo rates a mix's players"
+        return players[0]
+    assert args.elo is not None, "a mixed table needs --elo"
+    return Mixed(players, [int(rating) for rating in args.elo.split(",")])
+
+
 class Planning:
     """``pikl@LAMBDA:SPEC`` in every seat, as ``search_arena`` seats it: the
     same parser, so the same candidates, worlds and playouts by default."""
 
-    def __init__(self, args):
-        self.options = search_arena.parse_args(["--model", args.model, "--opponent", args.people, "--device", args.device, "--rollout-device", "gpu"])
-        (self.planner,) = search_arena.load_field(args.people, args.device).styles
+    def __init__(self, args, spec: str):
+        self.options = search_arena.parse_args(["--model", args.model, "--opponent", spec, "--device", args.device, "--rollout-device", "gpu"])
+        (self.planner,) = search_arena.load_field(spec, args.device).styles
         self.network = self.planner.persona.model
         networks = self.planner.networks()
         assert len({action_net.uses_pass_gain(network) for network in networks}) == 1, "the planner's networks read different features"
         self.hand_slots = max(trainer.acting_hand_slots(network) for network in networks)
 
-    def draw(self, venv, rng) -> dict[int, tuple[int, np.ndarray]]:
-        """Per acting seat of ``venv``'s one table: the move drawn and the
-        odds it was drawn from, over the seat's legal moves."""
-        rows, seat_index = trainer.observe_rows(venv, None, half=False, hand_slots=self.hand_slots)
+    def draw(self, venv, rng, seats: np.ndarray | None = None) -> dict[int, tuple[int, np.ndarray]]:
+        """Per acting seat of ``venv``'s one table (of ``seats``, a mask, if
+        given): the move drawn and the odds it was drawn from, over the
+        seat's legal moves."""
+        rows, seat_index = trainer.observe_rows(venv, seats, half=False, hand_slots=self.hand_slots)
         options = self.options
         planned = search_arena.planned(options, self.planner, venv, rows, seat_index, options.pikl_candidates, options.pikl_worlds, rng)
         odds = [np.ones(1)] * len(rows)  # a seat with one move plays it
@@ -139,11 +164,14 @@ def play_game(people, rng, number: int) -> tuple[dict, dict]:
     seat's move: the val export's dict (face-down cards unseen), with the
     odds the moves were drawn from, and the true table before each turn
     step, by step index."""
-    planning = people if isinstance(people, Planning) else None
-    people = planning.network if planning else people
+    mixed = people if isinstance(people, Mixed) else Mixed([people], [ELO])
     counts = np.array(list(PLAYER_COUNTS.values()), float)
     players = int(rng.choice(list(PLAYER_COUNTS), p=counts / counts.sum()))
-    canonical = action_net.plays_canonical(people)
+    # A single player draws no seating, so its games stay as they were.
+    seating = rng.integers(len(mixed.players), size=players) if len(mixed.players) > 1 else np.zeros(players, int)
+    networks = [player.network if isinstance(player, Planning) else player for player in mixed.players]
+    canonical = action_net.plays_canonical(networks[0])
+    assert all(action_net.plays_canonical(network) == canonical for network in networks), "the players list different payments"
     env = py7wonders.SevenWondersEnv(players=players, seed=int(rng.integers(2**31)), wonder_sides="random")
     env.reset()
     wonders = [int(env.observation(seat)["self"]["wonder"]) for seat in range(players)]
@@ -152,8 +180,14 @@ def play_game(people, rng, number: int) -> tuple[dict, dict]:
         if env.is_done():
             break
         state = env.snapshot()
-        venv, moves = network_moves(people, state, players, list(range(players)))
-        drawn = planning.draw(venv, rng) if planning else {}
+        moves, drawn = {}, {}
+        for index, player in enumerate(mixed.players):
+            mine = np.nonzero(seating == index)[0].tolist()
+            venv, theirs = network_moves(networks[index], state, players, mine)
+            moves.update(theirs)
+            if isinstance(player, Planning) and venv is not None:
+                acting = np.array([bool(moves[seat][0]) if seat in mine else False for seat in range(players)])
+                drawn.update(player.draw(venv, rng, acting))
         joint, plays, step_odds = [None] * players, [], {}
         for seat in range(players):
             actions = moves[seat][0]
@@ -161,7 +195,7 @@ def play_game(people, rng, number: int) -> tuple[dict, dict]:
                 continue
             legal = env.legal_actions(seat, canonical=canonical)
             assert len(legal) == len(actions), "the engine and the people model list different moves"
-            if planning:
+            if seat in drawn:
                 chosen, probability = drawn[seat]
             else:
                 probability = np.array([a["probability"] for a in actions])
@@ -181,7 +215,7 @@ def play_game(people, rng, number: int) -> tuple[dict, dict]:
         env.step(joint)
     assert env.is_done(), f"game {number} ran past {STEPS_MAX} steps"
     scores = [int(score) for score in env.result()["scores"]]
-    game = {"wonders": wonders, "steps": steps, "scores": scores, "skipped": [], "elo": [ELO] * players, "odds": odds}
+    game = {"wonders": wonders, "steps": steps, "scores": scores, "skipped": [], "elo": [mixed.elo[index] for index in seating], "odds": odds}
     bga_games.replay(game)  # the spectator's log must rebuild to the real scores
     return game, states
 

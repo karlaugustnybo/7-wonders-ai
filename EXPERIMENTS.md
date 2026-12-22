@@ -3816,3 +3816,18 @@ Regret 14.5 points per seat-game, slope 0.71 [0.67, 0.75], gain 10.2.
   game to the search where people lose 14.5, and score 54.4 at 4p where
   real tables score about 51. The 1590 was anchored on the app and on the
   user's own games, so it never was independent.
+
+**A mixed field (dm, mx, molab), written before it runs.** Each seat is
+one of the three known players, a third each: the planner at 0.03, at 0.1,
+or the plain people network. Their ratings are set from the app's direct
+lead over each (452, 190, 129): 1500, 1762 and 1823, an app at 1952. dm-34
+and dm-567 play the app against that mix (320 tables per count); mx-0..3
+judge the mix's own games with hidden cards. Both readings are run once,
+as they stand in this commit: `rate` and `rate --hold-elo` (the slope with
+relative rating held fixed; val 1867 [1849, 1886] and 1843 [1823, 1860]).
+
+- A reading passes within 30 Elo of direct play on the mix with zero in
+  the difference's 95% interval, as before.
+- The claimed val number is the plain reading's if it passes; if only
+  `--hold-elo` passes, that one's; if both pass, the lower one. If neither
+  passes, val has no claimed rating, whatever it reads.

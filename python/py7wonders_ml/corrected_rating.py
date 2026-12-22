@@ -17,6 +17,10 @@ the third, held-out field:
 - **Loss.** Against both known fields the app also cost its table about 5
   points in all, spread evenly over the other seats.
 
+``--hold-elo`` fits the credit with the seat's rating (relative to its
+table) held fixed: strong people also win in ways the act does not see, and
+the plain slope takes part of that as credit.
+
 The seat then meets its table's points and ratings, as in ``val_rating``,
 and the bootstrap over tables refits all of it but the loss.
 
@@ -56,6 +60,7 @@ def main() -> None:
     odds_ap.add_argument("network", type=Path)
     rate_ap = commands.add_parser("rate", help="the corrected rating")
     rate_ap.add_argument("odds", type=Path)
+    rate_ap.add_argument("--hold-elo", action="store_true", help="fit the credit at a fixed relative rating")
     for command in (odds_ap, rate_ap):
         command.add_argument("games", type=Path)
         command.add_argument("regrets", type=Path, nargs="+")
@@ -67,7 +72,7 @@ def main() -> None:
             pickle.dump(people_odds(args.network, games, args.regrets), f)
         return
     with open(args.odds, "rb") as f:
-        report(read_seats(games, pickle.load(f), args.regrets))
+        report(read_seats(games, pickle.load(f), args.regrets), args.hold_elo)
 
 
 def people_odds(network: Path, games: list[dict], regrets: list[Path]) -> dict[tuple[int, int, int], list[float]]:
@@ -124,7 +129,7 @@ def read_seats(games: list[dict], odds: dict, regrets: list[Path]) -> dict[str, 
     return seats
 
 
-def report(seats: dict[str, np.ndarray]) -> None:
+def report(seats: dict[str, np.ndarray], hold_elo: bool) -> None:
     subject, opponent = seat_pairs(seats)
     tables = int(seats["table"].max()) + 1
     rng = np.random.default_rng(0)
@@ -134,7 +139,7 @@ def report(seats: dict[str, np.ndarray]) -> None:
     slopes, played, corrected = [], [], []
     for draw in draws:
         weights = draw[seats["table"]]
-        slope, points = app_points(seats, weights)
+        slope, points = app_points(seats, weights, hold_elo)
         slopes.append(slope)
         played.append([rating(seats, seats["points"], 0.0, subject[g], opponent[g], weights) for _, g in groups])
         corrected.append([rating(seats, points, TABLE_LOSS, subject[g], opponent[g], weights) for _, g in groups])
@@ -147,11 +152,17 @@ def report(seats: dict[str, np.ndarray]) -> None:
         print(f"{name:18s}" + "".join(f"  {group} {values[0][i]:.0f} [{lows[i]:.0f}, {highs[i]:.0f}]" for i, (group, _) in enumerate(groups)))
 
 
-def app_points(seats: dict[str, np.ndarray], weights: np.ndarray) -> tuple[float, np.ndarray]:
+def app_points(seats: dict[str, np.ndarray], weights: np.ndarray, hold_elo: bool = False) -> tuple[float, np.ndarray]:
     """The act's slope on real points, and the app's points in every seat, at one set of weights."""
     table, size = seats["table"], seats["players"]
     act = seats["act"] - table_mean(seats["act"], table)
     points = seats["points"] - table_mean(seats["points"], table)
+    if hold_elo:
+        # Frisch-Waugh: what is left of both once the relative rating is taken out gives the same slope as fitting it alongside.
+        elo = seats["elo"] - table_mean(seats["elo"], table)
+        assert weights @ elo**2 > 0, "every seat has its table's rating: nothing to hold"
+        act = act - (weights @ (act * elo)) / (weights @ elo**2) * elo
+        points = points - (weights @ (points * elo)) / (weights @ elo**2) * elo
     noise = (1 - 2 / size) * seats["act_noise"] + np.bincount(table, seats["act_noise"])[table] / size**2
     spread = weights @ act**2
     assert spread > weights @ noise, "the act's sampling noise exceeds its spread"
