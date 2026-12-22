@@ -3772,3 +3772,20 @@ not its own choices; the table loses 5 points. Minus direct play:
   the rule above, with pf5-a-bref's odds as val would use. sp-lowest
   checks the planning field the same way: a policy that does not plan as
   the baseline for seats that do.
+
+**The held-out field: passed** (`pikl@0.1`, estimator e764430 unchanged,
+one run). Direct play, 320 tables per count, that field rated 1500:
+
+| players | strength | win / points | field's points |
+|---|---|---|---|
+| 3 | 80.2 | 69.1% / 59.5 | 51.8 |
+| 4 | 76.0 | 53.4% / 59.4 | 51.7 |
+| 5 | 75.0 | 44.4% / 60.6 | 53.3 |
+| 6 | 70.2 | 34.1% / 60.2 | 54.2 |
+| 7 | 67.7 | 29.4% / 59.3 | 53.8 |
+
+- Direct 1690 [1673, 1707]; `corrected_rating` on s01-0..3 (380 games,
+  1575 seats, hidden cards, pf5-a-bref's odds) **1691 [1674, 1709];
+  difference +2 [-23, +29]**. The bar was 30 with zero inside.
+- So the estimator is read once on val, next, and that number stands
+  whatever it is.
