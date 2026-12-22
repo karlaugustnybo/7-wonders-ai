@@ -57,7 +57,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bga_own, bga_table, bga_watch, figlet_letters, scene_motion, wonder_scenes
+from . import bga_own, bga_table, bga_watch, figlet_letters, narrow_letters, scene_motion, wonder_scenes
 
 SERVER_DEFAULT = "http://127.0.0.1:8765"
 SERVER_LOG = Path(tempfile.gettempdir()) / "7wonders-tracker-server.log"  # of a server started here
@@ -1005,7 +1005,7 @@ def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
     if move["kind"] == "discard":
         return "discard", card, "for 3 coins"
     if move["free"] == "discard":
-        return "build from the pile", card, discard_look(catalog, move["card"])
+        return "build from the pile", card, discard_look(catalog, move["card"], game.get("pile"))
     paid = payment_text(move, game, pay=True) or "no trade needed"
     if move["kind"] == "wonder":
         return "build", f"Wonder {move.get('stage', 0) + 1}", f"bury {card}{BAND_SEP}{paid}"
@@ -1019,7 +1019,8 @@ def row_name(catalog: Catalog, move: dict, game: dict) -> tuple[str, str]:
     if move["kind"] == "discard":
         return card, "discard"
     if move["free"] == "discard":
-        return card, "from the pile"
+        place = pile_place(move["card"], game.get("pile"))
+        return card, f"{place} in the pile" if place else "from the pile"
     paid = payment_text(move, game, pay=False)
     if move["kind"] == "wonder":
         return f"Wonder {move.get('stage', 0) + 1}", f"bury {card}" + (f", {paid}" if paid else "")
@@ -1046,11 +1047,22 @@ def payment_text(move: dict, game: dict, pay: bool) -> str:
     return ", ".join(parts)
 
 
-def discard_look(catalog: Catalog, card: int) -> str:
-    """BGA's pile shows card art without names: what the card looks like."""
+def pile_place(card: int, pile: list[int] | None) -> str:
+    """Where a card lies in the pile as BGA lists it, "4th", reading its rows
+    from the top left; "" where the pile is not known."""
+    if not pile or card not in pile:
+        return ""
+    place = pile.index(card) + 1
+    return f"{place}{'th' if 10 < place % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(place % 10, 'th')}"
+
+
+def discard_look(catalog: Catalog, card: int, pile: list[int] | None) -> str:
+    """BGA's pile shows card art without names: which card it is, and what it
+    looks like, as several can look the same."""
     _, age, colour, effects = catalog.cards[card]
     said = ", ".join(effect_text(effect) for effect in effects)
-    return f"in BGA's pile: the age {ROMAN[age]} {colour} card" + (f", {said}" if said else "")
+    place = pile_place(card, pile)
+    return (f"{place} card in the pile" if place else "in the pile") + f"{BAND_SEP}age {ROMAN[age]} {colour}" + (f", {said}" if said else "")
 
 
 def effect_text(effect: dict) -> str:
@@ -1127,7 +1139,7 @@ def big_title(title: str, width: int) -> list[Line] | None:
     too narrow; None where even the smaller font is too wide."""
     words = title.split(" ")
     splits = [[title]] + [[" ".join(words[:i]), " ".join(words[i:])] for i in range(1, len(words))]
-    for font in (figlet_letters.ROMAN, figlet_letters.BIG):
+    for font in (figlet_letters.ROMAN, narrow_letters.NARROW, figlet_letters.BIG):
         for texts in splits:
             blocks = [figlet_letters.lettering(text, font) for text in texts]
             if any(block is None or max(map(len, block)) > width - 2 for block in blocks):

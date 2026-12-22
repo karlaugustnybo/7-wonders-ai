@@ -183,7 +183,11 @@ def test_moves_name_who_is_paid_and_bga_swaps_the_trading_posts():
     verb, title, detail = headline(CATALOG, wonder, game)
     assert (verb, title) == ("build", "Wonder 2") and "bury Altar" in detail and "free by chain" in detail
     assert headline(CATALOG, {"kind": "discard", "card": 1, "left": 0, "right": 0, "free": "paid"}, game) == ("discard", "Altar", "for 3 coins")
-    assert "the age I red card, 1 shields" in headline(CATALOG, {"kind": "build", "card": 3, "left": 0, "right": 0, "free": "discard"}, game)[2]
+    taken = {"kind": "build", "card": 3, "left": 0, "right": 0, "free": "discard"}
+    assert headline(CATALOG, taken, game)[2].split() == "in the pile age I red, 1 shields".split()
+    assert headline(CATALOG, taken, {**game, "pile": [0, 0, 3, 1]})[2].startswith("3rd card in the pile")
+    assert row_name(CATALOG, taken, {**game, "pile": [3]}) == ("Barracks", "1st in the pile")
+    assert [tracker_cli.pile_place(card, list(range(22))) for card in (1, 10, 11, 20)] == ["2nd", "11th", "12th", "21st"]
 
 
 def test_table_list_is_checked_as_page_data():
@@ -400,7 +404,12 @@ def test_the_scene_goes_first_then_the_large_letters():
 def test_large_letters_wrap_shrink_and_give_up():
     assert len(big_title("Dispensary", 108)) == 9
     assert all(sum(len(t) for t, _ in line) <= 89 for line in big_title("Chamber of Commerce", 89))
-    assert 0 < len(big_title("Fortifications", 89)) < 9  # the smaller font
+    assert big_title("Fortifications", 40) is None
+    narrow = big_title("Shipowners", 87)  # too wide for the full letters, not for the narrow ones
+    assert "8" in text(narrow) and text(big_title("Shipowners", 120)) != text(narrow)
+    letters = tracker_cli.narrow_letters.NARROW
+    names = [*"abcdefghiklmnopqrstuvwxyz", *"ABCDEFGHIJKLMNOPQRSTUVWXYZ", *"01234"]
+    assert set(letters) == set(names) and all(row.isascii() for rows in letters.values() for row in rows)
     assert big_title("Fortifications", 40) is None
     assert big_title("Caf\u00e9", 108) is None
 
