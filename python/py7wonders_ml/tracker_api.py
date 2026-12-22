@@ -361,7 +361,7 @@ def step_tuple(step, index: int) -> tuple:
         return (
             "discard_build",
             checked_int(step.get("seat"), "seat", 0, PLAYERS_MAX - 1, index),
-            checked_int(step.get("card"), "card", 0, 10_000, index),
+            None if step.get("card") is None else checked_int(step["card"], "card", 0, 10_000, index),
         )
     raise BadGame(index, f"unknown step type {kind!r}")
 

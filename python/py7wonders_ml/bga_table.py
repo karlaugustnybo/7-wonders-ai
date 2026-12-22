@@ -367,10 +367,16 @@ def turns_with_hands(
         dict[int, int]
     ] = []  # the turn's hand, then each dealt since: BGA card id -> engine card id
     choices: list[int] = []
+    left_over = False  # hands[0] is what a play left, not a hand dealt
     start = 0
     for index, note in enumerate(notes):
         kind, args = note["type"], note["args"]
         if kind == "newHand":
+            if left_over and not any(card in hands[0] for card in choices):
+                # Dealt late, after a pick from the discard pile: what was left
+                # of the last hand has gone to the neighbour.
+                hands = []
+            left_over = False
             hands.append(
                 {
                     int(card["id"]): bga_games.BGA_CARD_TYPES[int(card["type"])]
@@ -382,19 +388,23 @@ def turns_with_hands(
         elif kind == "cardsPlayed":
             held = hands[0] if hands else {}
             chosen = next((card for card in reversed(choices) if card in held), None)
-            for step in bga_games.turns(notes[start : index + 1], seat):
+            for step in bga_games.turns(notes[start : index + 1], seat, declines=True):
                 if step["type"] == "turn":
                     viewer_plays(step, viewer, held, chosen)
                 steps.append(step)
             newest = hands[-1] if hands else {}
+            left_over = newest is held
             if newest is held:
                 # No hand followed (Babylon's extra turn, an age's end): what is left.
                 newest = {
                     card: engine for card, engine in held.items() if card != chosen
                 }
             hands = [newest] if newest else []
+            left_over = left_over and bool(newest)
             choices = [card for card in choices if card in newest]
             start = index + 1
+    # A discard build passed up since the last turn is a step of its own.
+    steps += bga_games.turns(notes[start:], seat, declines=True)
     return steps, sorted(hands[-1].values()) if hands else None
 
 

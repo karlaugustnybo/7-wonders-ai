@@ -9,7 +9,7 @@
 //!                                   (seat, "wonder", None, 1, 0), ...], drawn_leader_ids),
 //!     ("turn", hand_ids, [(seat, "build", card_id, coins_left, coins_right, olympia_free),
 //!                         (seat, "wonder", None, 2, 0, False), ...], drawn_leader_ids),
-//!     ("discard_build", seat, card_id),
+//!     ("discard_build", seat, card_id),  # or None: declined
 //!     ("leader_power", [(seat, "entomb", leader_id, 0, 0)]),
 //! ]
 //! try:
@@ -155,12 +155,12 @@ fn parse_step(step: &Bound<'_, PyAny>) -> Result<Step, String> {
             })
         }
         "discard_build" => {
-            let (_, seat, card): (String, u8, u32) = step
+            let (_, seat, card): (String, u8, Option<u32>) = step
                 .extract()
                 .map_err(|e| format!("a discard build is (\"discard_build\", seat, card): {e}"))?;
             Ok(Step::DiscardBuild {
                 seat: seat as PlayerId,
-                card: CardId(card),
+                card: card.map(CardId),
             })
         }
         other => Err(format!("unknown step kind {other:?}")),
@@ -224,7 +224,7 @@ fn check_ids(log: &Log, cards_len: usize, wonders_len: usize) -> PyResult<()> {
                 .copied()
                 .chain(plays.iter().filter_map(|play| play.card))
                 .collect(),
-            Step::DiscardBuild { card, .. } => vec![*card],
+            Step::DiscardBuild { card, .. } => card.iter().copied().collect(),
             Step::Draft { .. } | Step::Recruit { .. } | Step::LeaderPower { .. } => Vec::new(),
         };
         if let Some(card) = ids.iter().find(|card| bad(card)) {

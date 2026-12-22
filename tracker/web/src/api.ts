@@ -28,7 +28,7 @@ export interface LeaderPlay {
 /** `drawn` lists the leaders you drew from the box (Roma's wonder stage). */
 export type Step =
   | { type: "turn"; hand: number[] | null; plays: Play[]; drawn?: number[] }
-  | { type: "discard_build"; seat: number; card: number }
+  | { type: "discard_build"; seat: number; card: number | null } // null: declined
   | { type: "draft"; hand: number[]; keep: number }
   | { type: "recruit"; hand: number[]; plays: LeaderPlay[]; drawn?: number[] }
   | { type: "leader_power"; plays: LeaderPlay[] };

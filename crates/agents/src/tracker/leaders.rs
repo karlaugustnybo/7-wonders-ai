@@ -18,13 +18,12 @@
 
 use engine::actions::{LeaderPlayerAction, LeaderRecruitAction, leader_cost, leader_legal_actions};
 use engine::effects::Effect;
-use engine::rules::{advance, advance_leader_recruitment};
+use engine::rules::advance_leader_recruitment;
 use engine::state::{GamePhase, GameState};
 use engine::types::{LeaderId, PlayerId};
 
 use super::{
-    LeaderPlay, LeaderPlayKind, Log, PlayKind, Step, TrackError, discard_build_action,
-    expected_step,
+    LeaderPlay, LeaderPlayKind, Log, PlayKind, Step, TrackError, expected_step, play_discard_build,
 };
 
 /// Rounds of the leader draft: each seat keeps one leader per round.
@@ -595,10 +594,7 @@ pub fn replay_between(
         }
         Step::LeaderPower { plays } => power(state, log, index, plays),
         Step::DiscardBuild { seat, card } => {
-            let joint = discard_build_action(state, *seat, *card, &mut Vec::new())?;
-            advance(state, &joint)
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+            play_discard_build(state, *seat, *card, &mut Vec::new())
         }
         Step::Turn { .. } => Err(expected_step(state)),
     }

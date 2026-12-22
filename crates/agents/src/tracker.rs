@@ -45,7 +45,7 @@ use engine::edifice::EdificeRegistry;
 use engine::leaders::LeaderRegistry;
 use engine::payment::FreeReason;
 use engine::rng::RngState;
-use engine::rules::{advance, setup_with_leaders};
+use engine::rules::{advance, decline_discard_build, setup_with_leaders};
 use engine::state::{GameConfig, GamePhase, GameState};
 use engine::types::{Age, CardColor, CardId, Direction, LeaderId, PlayerId, Seed, WonderId};
 use engine::wonders::WonderRegistry;
@@ -91,8 +91,12 @@ pub enum Step {
         /// Leaders the viewer drew from the box (Roma, Night).
         drawn: Vec<LeaderId>,
     },
-    /// Halikarnassos (or Solomon) builds `card` from the discard pile.
-    DiscardBuild { seat: PlayerId, card: CardId },
+    /// Halikarnassos (or Solomon) builds `card` from the discard pile, or
+    /// declines to (None).
+    DiscardBuild {
+        seat: PlayerId,
+        card: Option<CardId>,
+    },
     /// A leader draft round: the viewer keeps `keep` from `hand` and passes
     /// the rest. What the other seats keep is hidden.
     Draft { hand: Vec<LeaderId>, keep: LeaderId },
@@ -504,13 +508,13 @@ fn read_age(
                 }
             }
             // A card from an earlier age was claimed when that age was solved.
-            Step::DiscardBuild { card, .. } if start.card_def(*card).age == age => {
-                claims.push(Claim {
-                    card: *card,
-                    turn,
-                    step: step_index,
-                })
-            }
+            Step::DiscardBuild {
+                card: Some(card), ..
+            } if start.card_def(*card).age == age => claims.push(Claim {
+                card: *card,
+                turn,
+                step: step_index,
+            }),
             Step::DiscardBuild { .. }
             | Step::Draft { .. }
             | Step::Recruit { .. }
@@ -519,7 +523,9 @@ fn read_age(
     }
     // A later age's discard build of this age's card can use any discard.
     for (step_index, step) in log.steps.iter().enumerate().skip(first + steps.len()) {
-        if let Step::DiscardBuild { card, .. } = step
+        if let Step::DiscardBuild {
+            card: Some(card), ..
+        } = step
             && start.card_def(*card).age == age
         {
             claims.push(Claim {
@@ -792,7 +798,7 @@ fn first_mention(steps: &[Step], first: usize, card: CardId) -> usize {
             hand.iter().flatten().any(|&c| c == card)
                 || plays.iter().any(|play| play.card == Some(card))
         }
-        Step::DiscardBuild { card: c, .. } => *c == card,
+        Step::DiscardBuild { card: c, .. } => *c == Some(card),
         Step::Draft { .. } | Step::Recruit { .. } | Step::LeaderPower { .. } => false,
     };
     steps
@@ -985,8 +991,7 @@ fn replay(
                 .map_err(fail)?;
             }
             Step::DiscardBuild { seat, card } => {
-                let joint = discard_build_action(state, *seat, *card, &mut legal).map_err(fail)?;
-                advance(state, &joint).map_err(|e| fail(e.to_string()))?;
+                play_discard_build(state, *seat, *card, &mut legal).map_err(fail)?;
             }
             Step::LeaderPower { plays } => {
                 leaders::power(state, log, index, plays).map_err(fail)?;
@@ -1079,6 +1084,31 @@ fn no_action(state: &GameState, play: &Play, card: CardId) -> String {
         PlayKind::Wonder => format!("seat {seat} cannot build a wonder stage {paying}"),
         PlayKind::Discard => format!("seat {seat} cannot discard {name}"),
     }
+}
+
+/// Halikarnassos builds `card` from the discard pile, or declines to (None).
+fn play_discard_build(
+    state: &mut GameState,
+    seat: PlayerId,
+    card: Option<CardId>,
+    legal: &mut Vec<Action>,
+) -> Result<(), String> {
+    if let Some(card) = card {
+        let joint = discard_build_action(state, seat, card, legal)?;
+        return advance(state, &joint)
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+    }
+    let GamePhase::DiscardBuild { .. } = state.phase else {
+        return Err(expected_step(state));
+    };
+    legal_actions_into(state, seat, legal);
+    if legal.is_empty() {
+        return Err(format!(
+            "seat {seat} has no build from the discard pile to decline"
+        ));
+    }
+    decline_discard_build(state).map_err(|e| e.to_string())
 }
 
 /// The joint action of Halikarnassos building `card` from the discard pile.

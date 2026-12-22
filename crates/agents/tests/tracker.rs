@@ -8,7 +8,9 @@ use engine::actions::{
     Action, LeaderPlayerAction, LeaderRecruitAction, PlayerAction, leader_legal_actions,
     legal_actions,
 };
-use engine::rules::{advance, advance_leader_recruitment, setup, setup_with_leaders};
+use engine::rules::{
+    advance, advance_leader_recruitment, decline_discard_build, setup, setup_with_leaders,
+};
 use engine::schema_v3::{action_tensors_v3, observation_tensor_v3};
 use engine::scoring::score_breakdown;
 use engine::state::{GameConfig, GamePhase, GameState, WonderSidePolicy};
@@ -519,7 +521,7 @@ fn play_step(
         };
         Step::DiscardBuild {
             seat: chosen.player,
-            card: card_of(&chosen.action),
+            card: Some(card_of(&chosen.action)),
         }
     };
     advance(state, &joint).unwrap();
@@ -558,6 +560,58 @@ fn rebuilds_discard_builds_and_extra_turns() {
     assert!(discard_builds > 0, "no game built from the discard pile");
     assert!(piles > 0, "the viewer never built from the discard pile");
     assert!(extra_turns > 0, "no game had Babylon's extra turn");
+}
+
+/// People may pass up a build from the discard pile, which the agents never
+/// do: the log says so and the game goes on, pile untouched.
+#[test]
+fn rebuilds_games_with_declined_discard_builds() {
+    let mut declined = 0;
+    for seed in 10..16 {
+        let mut state = new_game(7, WonderSidePolicy::Night, seed);
+        let mut log = Log {
+            wonders: state.players.iter().map(|p| p.wonder).collect(),
+            viewer: (seed % 7) as PlayerId,
+            steps: Vec::new(),
+            hand: None,
+            leaders: false,
+            leader_hand: None,
+            pile: None,
+            fill_seed: None,
+        };
+        let mut agent = HeuristicAgent::tuned();
+        for step in 0..200 {
+            if state.phase == GamePhase::GameOver {
+                break;
+            }
+            let context = format!("declining, seed {seed} step {step}");
+            let acting = set_pending(&state, &mut log);
+            let rebuilt = rebuild(&state, &log, &context);
+            if !hidden_fork(&state, &rebuilt) {
+                assert_same_view(&state, &rebuilt, acting, &context);
+            }
+            let builder = (0..7).find(|&seat| !legal_actions(&state, seat).is_empty());
+            if matches!(state.phase, GamePhase::DiscardBuild { .. }) {
+                let pile = state.discarded.len();
+                decline_discard_build(&mut state).unwrap();
+                assert!(
+                    state.discarded.len() >= pile,
+                    "{context}: a card left the pile"
+                );
+                log.steps.push(Step::DiscardBuild {
+                    seat: builder.unwrap(),
+                    card: None,
+                });
+                declined += 1;
+            } else {
+                assert!(decline_discard_build(&mut state).is_err(), "{context}");
+                let logged = play_step(&mut state, &mut agent, log.viewer, None);
+                log.steps.push(logged);
+            }
+        }
+        assert_eq!(state.phase, GamePhase::GameOver);
+    }
+    assert!(declined > 0, "nobody could decline");
 }
 
 /// Rating a past turn needs the table just before it: every seat's play on
@@ -996,7 +1050,7 @@ fn rebuilds_spectator_logs_with_babylon_and_halikarnassos() {
                 };
                 Step::DiscardBuild {
                     seat: chosen.player,
-                    card: card_of(&chosen.action),
+                    card: Some(card_of(&chosen.action)),
                 }
             };
             log.steps.push(step);

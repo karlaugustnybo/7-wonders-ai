@@ -512,6 +512,20 @@ fn open_discard_build(state: &mut GameState) -> bool {
     discard_builder(state).is_some()
 }
 
+/// Let the seat whose discard build is pending go without it, as its rule
+/// ("may build") allows. Not a move the agents are offered: it exists to
+/// replay games in which people declined.
+pub fn decline_discard_build(state: &mut GameState) -> Result<(), GameError> {
+    let GamePhase::DiscardBuild { age, turn } = state.phase else {
+        return Err(GameError::WrongPhase);
+    };
+    let builder = discard_builder(state).ok_or(GameError::WrongPhase)?;
+    let owed = &mut state.player_mut(builder).discard_builds_owed;
+    *owed &= *owed - 1; // the lowest bit: the power that resolves first
+    after_step(state, age, turn)?;
+    Ok(())
+}
+
 /// Move to the next drafting turn, Babylon's extra turn, or the Age end.
 fn next_turn_or_age_end(state: &mut GameState, age: Age, turn: u8) -> Result<bool, GameError> {
     let last_turn = turns_for_age(&state.config);

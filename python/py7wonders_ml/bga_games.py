@@ -411,10 +411,17 @@ def final_scores(notes: list[dict], cycle: list[str]) -> list[int] | None:
     return [int(finals[-1]["playerScores"][player]["score"]) for player in cycle]
 
 
-def turns(notes: list[dict], seat: dict[str, int]):
+DISCARD_DECLINED = "want to pick any card from the discard"  # in BGA's log of a declined discard build
+
+
+def turns(notes: list[dict], seat: dict[str, int], declines: bool = False):
     """Each turn and discard build as a step, in order. A turn ends with
-    ``cardsPlayed``; its tableau cards are the face-up builds."""
+    ``cardsPlayed``; its tableau cards are the face-up builds. With
+    ``declines``, a discard build someone passed up is a step with card None.
+    The datasets leave it out: such a table does not replay and is skipped,
+    and which tables are in must not change under a running evaluation."""
     plays: dict[int, dict] = {}
+    picker = None  # who BGA last asked to pick from the discard pile
     states: list[int] = []
     for note in notes:
         kind, args = note["type"], note["args"]
@@ -422,6 +429,13 @@ def turns(notes: list[dict], seat: dict[str, int]):
             continue
         if kind == "gameStateChange" and isinstance(args.get("id"), int):
             states.append(args["id"])
+            if args["id"] == STATE_DISCARD_BUILD:
+                picker = seat.get(str(args.get("active_player")))
+        elif declines and kind == "message" and DISCARD_DECLINED in str(note.get("log", "")):
+            if picker is None:
+                raise Skip("a declined discard build without a builder")
+            yield {"type": "discard_build", "seat": picker, "card": None}
+            states = []
         elif kind == "coinDelta" and "player_id" in args and args.get("player_name") is not None:
             logged = logged_play(note.get("log", ""))
             if logged is not None:

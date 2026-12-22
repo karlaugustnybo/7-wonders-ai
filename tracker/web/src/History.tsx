@@ -155,7 +155,7 @@ function StepDetail({ catalog, step, names }: { catalog: Catalog; step: Step; na
       return (
         <div className="plays">
           <span>
-            {names[step.seat]} <span className="muted">→</span> {cardById(catalog, step.card).name}
+            {names[step.seat]} <span className="muted">→</span> {step.card === null ? "took nothing from the pile" : cardById(catalog, step.card).name}
           </span>
         </div>
       );
