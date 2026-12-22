@@ -43,7 +43,12 @@ LEADER_ORDER = (
     "Ramses", "Hypatia", "Vitruvius", "Caesar", "Aganice", "Enheduanna", "Nitocris", "Gorgo", "Telesilla", "Tomyris",
     "Cynisca", "Agrippina", "Makeda", "Hatshepsut", "Berenice", "Cornelia", "Theano", "Phryne", "Eurypyle",
 )  # fmt: skip
-VARIANTS = {"leaders": False, "leaders-expert": True}  # the variants converted, and whether the Expert deck is in play
+# The variants converted (``split.variant``), and whether the Expert deck is in play.
+VARIANTS = {
+    "+".join([*boards, deck]): deck == "leaders-expert"
+    for boards in ((), ("force-new-wonders",), ("additional-wonders",), ("additional-wonders", "force-new-wonders"))
+    for deck in ("leaders", "leaders-expert")
+}
 RECRUIT_AGES = 3
 UNPAID_BUILD = re.compile(r"seat (\d+) cannot build .+ paying 0 left and 0 right")
 FREE_RETRIES_MAX = 6  # at most one free first and last card per age
@@ -66,7 +71,7 @@ LEADERS = leader_ids()
 BOARDS = board_ids()
 # BGA board id -> the board's name, the Day side of each before its Night side.
 BOARD_NAMES = {
-    **{index + 1 + night * len(bga_games.BOARD_ORDER): name for night in (0, 1) for index, name in enumerate(bga_games.BOARD_ORDER)},
+    **bga_games.BOARD_NAMES,
     **{board: name for board, (name, _side) in sorted(LEADER_BOARDS.items(), key=lambda item: item[1][1])},
 }
 RAMSES = LEADERS[LEADER_ORDER.index("Ramses") + 1]
@@ -132,7 +137,7 @@ def fitted_board(record: dict, notes: list[dict], cycle: list[str], board: dict[
     used = {BOARD_NAMES.get(known) for known in board.values()}
     fits = []
     for candidate, name in BOARD_NAMES.items():
-        if name in used:
+        if name in used or (name == bga_games.CARTHAGE and not bga_games.deals_carthage(record)):
             continue
         try:
             replay(assemble(record, notes, cycle, {**board, player: candidate}))
@@ -199,6 +204,7 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
     """A recruitment, or Roma's extra one, from the notes that lead to it."""
     states = [note["args"]["id"] for note in block if note["type"] == "gameStateChange" and isinstance(note["args"], dict) and "id" in note["args"]]
     recruited = {seat[str(card["playerId"])]: LEADERS[int(card["type"])] for card in bga_games.played_cards(block[-1]["args"])}
+    second: set[int] = set()  # who took the second effect of the stage they built
     plays: dict[int, dict] = {s: {"kind": "recruit", "leader": leader} for s, leader in recruited.items()}
     for note in block:
         kind, args = note["type"], note["args"]
@@ -210,6 +216,8 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
             if played is not None:
                 if plays.setdefault(seat[str(args["player_id"])], {"kind": played, "leader": None})["kind"] != played:
                     raise Skip("a seat plays two leaders at once")
+        elif kind == "wonderBuild" and args.get("side") == bga_games.SECOND_EFFECT:
+            second.add(seat[str(args["player_id"])])
         elif kind == "coinFromTo":
             for transfer in args["list"]:
                 if str(transfer["to"]) == bga_games.BANK:
@@ -219,6 +227,10 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
                 if payer not in plays:
                     raise Skip("a seat pays without playing a leader")
                 plays[payer][side] = plays[payer].get(side, 0) + int(transfer["qt"])
+    for s in second:
+        if plays.get(s, {}).get("kind") != "wonder":
+            raise Skip("a stage's effect without its stage")
+        plays[s]["kind"] = "wonder_second"
     return {
         "type": "leader_power" if STATE_ROMA_RECRUITS in states else "recruit",
         "plays": [{"seat": s, "left": 0, "right": 0, **play} for s, play in sorted(plays.items())],

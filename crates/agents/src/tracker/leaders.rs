@@ -778,6 +778,8 @@ fn swap_affordable(
         .leader_box
         .iter()
         .filter(|leader| !affordable(leader) && !known.contains(leader))
+        // Before Age III the step itself returns other seats' last leaders.
+        .filter(|leader| retry.leader_box.contains(leader))
         .copied()
         .collect::<Vec<_>>();
     spares.sort_by_key(|leader| leader.0);

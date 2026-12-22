@@ -30,7 +30,7 @@ def pile(seat):
 
 def test_every_bga_leader_and_board_is_one_of_the_engines():
     assert sorted(LEADERS) == list(range(1, 50)) and len(set(LEADERS.values())) == 49
-    assert len(set(BOARDS.values())) == len(BOARDS) == 18
+    assert len(set(BOARDS.values())) == len(BOARDS) == 20
 
 
 def test_an_ages_end_resolves_in_the_engines_order():

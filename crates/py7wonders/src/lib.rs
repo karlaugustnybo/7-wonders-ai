@@ -643,9 +643,11 @@ impl PyEnv {
     ///
     /// Returns a list of action tuples:
     ///     ("build", card_id, (left, right, coins, free_reason))
-    ///     ("wonder", card_id, stage, (left, right, coins, free_reason))
+    ///     ("wonder", card_id, stage, (left, right, coins, free_reason), naval, edifice, option)
     ///     ("discard", card_id)
     ///     ("babel", card_id, tile)
+    ///
+    /// `option` is the effect taken of a stage that offers two (Carthage), else 0.
     ///
     /// During the leader phases (Leaders expansion), returns leader actions
     /// instead; a seat with none sits the step out:
@@ -653,7 +655,7 @@ impl PyEnv {
     ///     ("entomb", leader_id)      Abu Simbel: entomb a recruited leader
     ///     ("recruit", leader_id)
     ///     ("discard_leader", leader_id)
-    ///     ("wonder_leader", leader_id, stage, (left, right, coins, free_reason))
+    ///     ("wonder_leader", leader_id, stage, (left, right, coins, free_reason), naval, edifice, option)
     #[pyo3(signature = (player, canonical=false))]
     fn legal_actions(&self, py: Python, player: u8, canonical: bool) -> PyResult<Vec<Py<PyAny>>> {
         let state = self
@@ -1466,6 +1468,7 @@ fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tracker::table_state, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::table_view, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(tracker::additional_boards, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::leader_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::play_options, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::leader_play_options, m)?)?;

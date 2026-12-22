@@ -546,14 +546,24 @@ pub fn catalog() -> (Vec<CatalogCard>, Vec<CatalogWonder>) {
             )
         })
         .collect();
-    let wonders = content
+    (cards, boards_of(""))
+}
+
+/// The boards BGA's additional wonders add to the base game's (Carthage), as
+/// `catalog` lists them.
+#[pyfunction]
+pub fn additional_boards() -> Vec<CatalogWonder> {
+    boards_of("additional")
+}
+
+fn boards_of(expansion: &str) -> Vec<CatalogWonder> {
+    BaseContent::build()
         .wonders
         .all()
         .iter()
-        .filter(|def| def.expansion.is_empty())
+        .filter(|def| def.expansion == expansion)
         .map(|def| (def.id.0, def.name, format!("{:?}", def.side).to_lowercase()))
-        .collect();
-    (cards, wonders)
+        .collect()
 }
 
 /// A leader for the pickers: id, name, cost in coins (None when it costs
@@ -585,14 +595,7 @@ pub fn leader_catalog(expert: bool) -> (Vec<CatalogLeader>, Vec<CatalogWonder>) 
             (def.id.0, def.name, cost, effects)
         })
         .collect();
-    let boards = content
-        .wonders
-        .all()
-        .iter()
-        .filter(|def| def.expansion == "leaders")
-        .map(|def| (def.id.0, def.name, format!("{:?}", def.side).to_lowercase()))
-        .collect();
-    (leaders, boards)
+    (leaders, boards_of("leaders"))
 }
 
 fn effect_tuple(effect: &Effect) -> EffectTuple {

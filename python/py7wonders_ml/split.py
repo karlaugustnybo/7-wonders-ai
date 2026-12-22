@@ -37,10 +37,18 @@ VAL_BUCKET_END = 90  # [80, 90) are validation, [90, 100) test
 SPLITS = ("train", "val", "test")
 # Games per split for each variant's first dataset (docs/roadmap.md,
 # "Each dataset has a round size after filtering").
-COUNTS = {"base": {"train": 10_000, "val": 1_000, "test": 1_000}, "leaders": {"train": 1_400, "val": 180, "test": 160}}
+COUNTS = {"base": {"train": 10_000, "val": 1_000, "test": 1_000}, "leaders": {"train": 1_400, "val": 180, "test": 160},
+    "additional-wonders": {"train": 1_150, "val": 130, "test": 120}, "leaders-all": {"train": 3_450, "val": 420, "test": 380}}
 # The tables a dataset's variant takes, by their own (`variant`): those the
 # engine can replay, so can check. Leaders has too few to split by deck.
-REPLAYABLE = {"base": ("base",), "leaders": ("leaders", "leaders-expert")}
+# "additional-wonders" is the base game with BGA's additional boards dealt.
+REPLAYABLE = {
+    "base": ("base",),
+    "leaders": ("leaders", "leaders-expert"),
+    # Leaders with any boards but Edifice's: a superset of "leaders".
+    "leaders-all": tuple(f"{boards}{deck}" for boards in ("", "force-new-wonders+", "additional-wonders+", "additional-wonders+force-new-wonders+") for deck in ("leaders", "leaders-expert")),
+    "additional-wonders": ("additional-wonders", "additional-wonders+force-new-wonders"),
+}
 # Files whose changes can change which tables convert; a dataset records
 # the commit and refuses to build from uncommitted changes to them.
 CONVERTER_PATHS = ("python/py7wonders_ml/bga_games.py", "python/py7wonders_ml/bga_leaders.py", "python/py7wonders_ml/bga_own.py", "crates")
@@ -127,7 +135,7 @@ def converter(kind: str):
     """The module that converts and replays tables of variant ``kind``."""
     from . import bga_games, bga_leaders
 
-    return bga_games if kind == "base" else bga_leaders
+    return bga_leaders if "leaders" in kind else bga_games
 
 
 def converter_commit() -> str:

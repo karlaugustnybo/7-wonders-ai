@@ -26,7 +26,9 @@ What the log does not say outright:
   built stages all go unscored is on Alexandria or Babylon (Night). A seat
   that built no stage never shows its board there; when it is the only such
   seat, the one leftover board that replays to BGA's final scores is its
-  board (``fitted_board``), else the table is skipped.
+  board (``fitted_board``), else the table is skipped. A stage logged with a
+  ``side`` is one of Carthage's (BGA's additional wonders), whose builder
+  picks one of two effects.
 - Correctness. A rebuilt game must end on BGA's final scores.
 - Builds. ``cardsPlayed`` lists each turn's face-up builds; the log lines
   miss some (Olympia's free builds log none). A turn that ran game state 36
@@ -50,6 +52,9 @@ from . import bga_own, bga_watch
 
 # BGA board id: 1-7 the Day sides, 8-14 the Night sides, in this order.
 BOARD_ORDER = ("Gizah", "Babylon", "Olympia", "Rhodos", "Ephesos", "Alexandria", "Halikarnassos")
+# The additional wonders' board; Ur (20, 27) is dealt only with Edifice.
+CARTHAGE = "Carthage"
+BGA_CARTHAGE_DAY, BGA_CARTHAGE_NIGHT = 21, 28
 BGA_BABYLON_NIGHT = BOARD_ORDER.index("Babylon") + 1 + len(BOARD_ORDER)
 BGA_ALEXANDRIA_NIGHT = BOARD_ORDER.index("Alexandria") + 1 + len(BOARD_ORDER)
 # BGA card type -> engine card id, read off plays BGA logs by name (base game, 80 cards).
@@ -66,6 +71,7 @@ BGA_CARD_TYPES = {
     # either way, mirrored, so this mapping also passes hands the way BGA does.
     19: 19, 20: 18,
 }
+SECOND_EFFECT = 2  # a wonderBuild note's ``side`` when the builder took a stage's second effect
 BANK = "0"  # the payee of a resource bought from the bank (Bilkis)
 STATE_PLAY = 35  # seats choose their cards
 STATE_DISCARD_BUILD = 36
@@ -149,7 +155,9 @@ def convert(record: dict) -> dict:
 def assemble(record: dict, notes: list[dict], cycle: list[str], board: dict[str, int]) -> dict:
     """``convert``'s game once every seat's board is known. Builds fresh
     steps each call, as ``replay`` clears Olympia flags in place."""
-    if len({(board[player] - 1) % len(BOARD_ORDER) for player in cycle}) < len(cycle):
+    if any(board[player] not in BOARDS for player in cycle):
+        raise Skip("a board of another expansion")
+    if len({BOARD_NAMES[board[player]] for player in cycle}) < len(cycle):
         raise Skip("two seats share a board")
     seat = {player: index for index, player in enumerate(cycle)}
     wonders = [BOARDS[board[player]] for player in cycle]
@@ -165,6 +173,12 @@ def assemble(record: dict, notes: list[dict], cycle: list[str], board: dict[str,
     return {"wonders": wonders, "steps": steps, "scores": final_scores(notes, cycle), "skipped": skipped, "elo": [elo.get(player, -1) for player in cycle]}
 
 
+def deals_carthage(record: dict) -> bool:
+    """Whether the table was dealt from the additional wonders' boards too."""
+    labels = record.get("labels") or bga_watch.labels(record["table"]["options"])
+    return "additional-wonders" in labels["expansions"]
+
+
 def built_stage(notes: list[dict], player: str) -> bool:
     return any(note["type"] == "wonderBuild" and str(note["args"]["player_id"]) == player for note in notes)
 
@@ -178,16 +192,19 @@ def fitted_board(record: dict, notes: list[dict], cycle: list[str], board: dict[
     tables where one board fit; 47 of 454 had several fits and are skipped."""
     if final_scores(notes, cycle) is None:
         raise Skip("a seat's board is unknown")
-    used = {(known - 1) % len(BOARD_ORDER) for known in board.values()}
+    used = {BOARD_NAMES.get(known) for known in board.values()}
+    days = [index + 1 for index in range(len(BOARD_ORDER))]
+    if deals_carthage(record):
+        days.append(BGA_CARTHAGE_DAY)
     fits = []
-    for index in range(len(BOARD_ORDER)):
-        if index in used:
+    for day in days:
+        if BOARD_NAMES[day] in used:
             continue
         try:
-            replay(assemble(record, notes, cycle, {**board, player: index + 1}))
+            replay(assemble(record, notes, cycle, {**board, player: day}))
         except (Skip, ValueError):
             continue
-        fits.append(index + 1)
+        fits.append(day)
     if len(fits) != 1:
         raise Skip("a seat's board is unknown" if not fits else "several boards fit a seat that built no stage")
     return fits[0]
@@ -394,6 +411,11 @@ def boards(notes: list[dict]) -> dict[str, int]:
         ids = {e["objectId"] for e in score["scoringElements"].get("wonder") or [] if e.get("objectType") == "wonder-stage"}
         if len(ids) == 1:
             board.setdefault(str(player), ids.pop())
+    for note in notes:
+        # Only Carthage's stages offer a choice: stage 2 by Day, both by Night.
+        if note["type"] == "wonderBuild" and note["args"].get("side") is not None:
+            night = note["args"]["step"] == 1
+            board.setdefault(str(note["args"]["player_id"]), BGA_CARTHAGE_NIGHT if night else BGA_CARTHAGE_DAY)
     return board
 
 
@@ -454,6 +476,8 @@ def turns(notes: list[dict], seat: dict[str, int], declines: bool = False):
                 if entry.get("kind", logged) != logged:
                     raise Skip("a seat plays twice in one turn")
                 entry["kind"] = logged
+        elif kind == "wonderBuild" and args.get("side") == SECOND_EFFECT:
+            plays.setdefault(seat[str(args["player_id"])], {})["second"] = True
         elif kind == "buildingChained":
             entry = plays.setdefault(seat[str(args["player_id"])], {})
             if entry.get("kind", "build") != "build":
@@ -492,7 +516,7 @@ def turn_step(plays: dict[int, dict], built: list[tuple[int, int]]):
         yield {
             "type": "turn",
             "plays": [
-                {"seat": s, "kind": e["kind"], "card": e.get("card"), "left": e.get("left", 0), "right": e.get("right", 0), "olympia": e.get("olympia", False)}
+                {"seat": s, "kind": "wonder_second" if e.get("second") else e["kind"], "card": e.get("card"), "left": e.get("left", 0), "right": e.get("right", 0), "olympia": e.get("olympia", False)}
                 for s, e in sorted(plays.items())
             ],
         }
@@ -529,12 +553,14 @@ def neighbour_side(payer: int, payee: int, count: int) -> str:
 
 
 def board_ids() -> dict[int, int]:
-    _cards, wonders = py7wonders.catalog()
+    wonders = [*py7wonders.catalog()[1], *py7wonders.additional_boards()]
     wonder_id = {(name, side): index for index, name, side in wonders}
     out = {}
     for k, name in enumerate(BOARD_ORDER):
         out[k + 1] = wonder_id[(name, "day")]
         out[k + 8] = wonder_id[(name, "night")]
+    out[BGA_CARTHAGE_DAY] = wonder_id[(CARTHAGE, "day")]
+    out[BGA_CARTHAGE_NIGHT] = wonder_id[(CARTHAGE, "night")]
     return out
 
 
@@ -550,6 +576,12 @@ def raw_discounts() -> dict[int, str]:
 
 
 BOARDS = board_ids()
+# BGA board id -> the board's name, which both its sides share.
+BOARD_NAMES = {
+    **{index + 1 + night * len(BOARD_ORDER): name for night in (0, 1) for index, name in enumerate(BOARD_ORDER)},
+    BGA_CARTHAGE_DAY: CARTHAGE,
+    BGA_CARTHAGE_NIGHT: CARTHAGE,
+}
 OLYMPIA = (BOARDS[3], BOARDS[10])
 RAW_DISCOUNTS = raw_discounts()
 assert sorted(RAW_DISCOUNTS.values()) == ["left", "right"], "base game: one trading post per side"

@@ -33,7 +33,9 @@ from . import action_net, bga_games, bga_own, bga_watch, split
 from .people import SHARD_VERSION
 from .trainer import Rows, acting_hand_slots, concat, observe_rows, observe_threads
 
-NIGHT_WONDERS = frozenset(bga_games.BOARDS[k] for k in range(len(bga_games.BOARD_ORDER) + 1, 2 * len(bga_games.BOARD_ORDER) + 1))
+NIGHT_WONDERS = frozenset(
+    index for index, _name, side in [*py7wonders.catalog()[1], *py7wonders.additional_boards(), *py7wonders.leader_catalog()[1]] if side == "night"
+)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -147,11 +149,9 @@ def game_rows(games, game: dict, flags: dict, outcomes: dict):
         venv = py7wonders.VecEnv(1, players=count, seed=0, canonical_payments=flags["canonical"], pass_gain=flags["pass_gain"], threads=observe_threads(), leaders=leaders)
         venv.load(0, state)
         observed, seats = observe_rows(venv, None, half=True, hand_slots=flags["hand_slots"])
-        env = None
-        if step["type"] == "turn":
-            env = py7wonders.SevenWondersEnv(players=count, seed=0, leaders=leaders != "off")
-            env.reset()
-            env.restore(state)
+        env = py7wonders.SevenWondersEnv(players=count, seed=0, leaders=leaders != "off")
+        env.reset()
+        env.restore(state)
         kept, seats_kept = [], []
         for play in step["plays"]:
             if play["seat"] in game["skipped"]:
@@ -161,12 +161,13 @@ def game_rows(games, game: dict, flags: dict, outcomes: dict):
             position = list(seats).index(play["seat"])
             offset, width = int(observed.offsets[position]), int(observed.counts[position])
             moves = slice(offset, offset + width)
-            if env is None:
-                played = played_leader_moves(observed.action_features[moves].numpy(), observed.action_ids[moves].numpy() - venv.first_leader_id, play)
-            else:
-                actions = env.legal_actions(play["seat"], canonical=flags["canonical"])
-                assert [a[1] for a in actions] == (observed.action_ids[moves] - 1).tolist(), "the network's moves are in another order"
+            actions = env.legal_actions(play["seat"], canonical=flags["canonical"])
+            first_id = 1 if step["type"] == "turn" else venv.first_leader_id
+            assert [a[1] for a in actions] == (observed.action_ids[moves] - first_id).tolist(), "the network's moves are in another order"
+            if step["type"] == "turn":
                 played = played_moves(actions, play, flags["canonical"])
+            else:
+                played = played_leader_moves(actions, play)
             if width == 1:
                 outcomes["forced"] += 1
             elif not played:
@@ -184,20 +185,25 @@ def played_moves(actions: list[tuple], play: dict, canonical: bool) -> list[int]
     """Indices of the legal moves that fit ``play``: its kind, its card when
     it was seen, and the coins it paid each neighbour when moves differ by
     payment. Empty when none fits."""
-    matches = [i for i, a in enumerate(actions) if a[0] == play["kind"] and play["card"] in (None, a[1])]
+    matches = [i for i, a in enumerate(actions) if logged_kind(a) == play["kind"] and play["card"] in (None, a[1])]
     if not canonical and play["kind"] != "discard":
         matches = [i for i in matches if payment(actions[i])[3:5] == (play["left"], play["right"])]
     assert len(matches) <= 1 or play["card"] is None, f"{len(matches)} legal moves fit one seen build"
     return matches
 
 
-def played_leader_moves(features: np.ndarray, leaders: np.ndarray, play: dict) -> list[int]:
-    """``played_moves`` for a leader step, from its rows' features: a leader
-    recruited or entombed is seen, one sold or built under a stage is not."""
-    column = action_net.LEADER_COLUMNS[play["kind"]]
-    matches = np.flatnonzero((features[:, column] == 1.0) & ((leaders == play["leader"]) | (play["leader"] is None)))
+def played_leader_moves(actions: list[tuple], play: dict) -> list[int]:
+    """``played_moves`` for a leader step: a leader recruited or entombed is
+    seen, one sold or built under a stage is not."""
+    matches = [i for i, a in enumerate(actions) if logged_kind(a) == play["kind"] and play["leader"] in (None, a[1])]
     assert len(matches) <= 1 or play["leader"] is None, f"{len(matches)} legal moves fit one seen leader"
-    return matches.tolist()
+    return matches
+
+
+def logged_kind(action: tuple) -> str:
+    """What a log calls ``action``: a stage by the effect its builder picks."""
+    kind = {"wonder_leader": "wonder", "discard_leader": "discard"}.get(action[0], action[0])
+    return "wonder_second" if kind == "wonder" and action[-1] == 1 else kind
 
 
 def payment(action: tuple) -> tuple:
