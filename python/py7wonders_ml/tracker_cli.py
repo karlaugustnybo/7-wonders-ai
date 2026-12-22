@@ -11,7 +11,8 @@ streams, and every seat's chance of winning; during the side pick, Day or Night.
 BGA: you decide and click. The scene and the large letters need about 108
 columns and 50 rows; a smaller window keeps the numbers.
 
-``--seek`` joins a table for you first. Every second it reads BGA's open
+``--seek`` joins a table for you first, once you press ENTER (ENTER after a
+game looks for the next one). Every second it reads BGA's open
 7 Wonders tables and joins one the engine can play (3 to 7 players, base
 game, any wonder sides and speed; an option it does not know rules a table
 out), the fewest seats first, then waits for the game to start and follows
@@ -28,7 +29,8 @@ torch. Requests carry only the game: the server picks the search settings.
 instead (``tracker_games --list`` lists the ids), to check the screen
 without a live table. ``--end`` shows its end. Keys: hold SPACE for every
 number, q quits, r searches again, s stops the search, f shows the table's
-tab again, 1-9 pick a table, j seeks again.
+tab again, 1-9 pick a table, ENTER looks for a table to join and s stops
+looking.
 """
 
 from __future__ import annotations
@@ -79,8 +81,9 @@ TICK_S = 0.1  # the screen's pace: ten frames a second, keys within a tenth
 # second (two small requests through Ardia, about 0.3 s); a failed read
 # waits twice as long as the last, up to 30 s, and success resets it.
 SEEK_S = 1.0
+READY = "ENTER joins the open table with the fewest seats"
 SEEK_BACKOFF_S_MAX = 30.0
-SEEK_S_MAX = 3600.0  # an hour without a table: stop, `j` seeks again
+SEEK_S_MAX = 3600.0  # an hour without a table: stop, ENTER seeks again
 JOINED_S_MAX = 12 * 3600.0  # a joined table that never starts
 JOINED_MISSING_MAX = 2  # reads in a row without the joined table: it is gone
 PLAYERS_MIN, PLAYERS_MAX = 3, 7  # what the engine plays
@@ -135,7 +138,7 @@ Key = tuple  # an eased value's name: ("worlds",), (move, "score"), ...
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--server", default=SERVER_DEFAULT, help="the tracker server's address")
-    ap.add_argument("--seek", action="store_true", help="join an open BGA table first: the fewest seats, any the engine plays")
+    ap.add_argument("--seek", action="store_true", help="join an open BGA table first, when you press ENTER: the fewest seats, any the engine plays")
     ap.add_argument("--saved", help="a saved game's id: show one of its turns instead of following BGA")
     ap.add_argument("--step", type=int, help="with --saved: the log index of the turn (default: the last turn you played)")
     ap.add_argument("--end", action="store_true", help="with --saved: the end of the game")
@@ -726,7 +729,7 @@ class Seek:
     join_error: str | None = None  # the last join failed; stays until the next join
     next_at: float | None = None  # when a failed read is tried again
     read_at: float | None = None
-    over: bool = False  # stopped: `j` seeks again
+    over: bool = False  # not looking: ENTER starts
 
 
 @dataclass
@@ -1243,12 +1246,22 @@ def screen_sections(model: Model, width: int, now: float, scene: bool, large: bo
     return top + advice_sections(model, width, now, large) + [GAP, (3, seat_lines(model, width))]
 
 
+def can_seek(model: Model) -> bool:
+    """Whether ENTER looks for a table to join: when nothing is being looked
+    for or played. A saved game under review stays just that."""
+    if model.phase in ("seeking", "joined"):
+        return model.seek is not None and model.seek.over
+    return model.phase == "following" and model.view is not None and model.view["next"] == "game_over"
+
+
 def key_line(model: Model, width: int) -> Line:
     keys = []
     if model.phase == "choosing":
         keys.append("1-9 pick a table")
-    if model.phase in ("seeking", "joined") and model.seek is not None and model.seek.over:
-        keys.append("j seek again")
+    if can_seek(model):
+        keys.append("ENTER next game" if model.phase == "following" else "ENTER find a table")
+    elif model.phase == "seeking":
+        keys.append("s stop looking")
     if model.phase in ("following", "review") and (model.view is None or model.view["next"] != "game_over"):
         keys.append("s stop" if model.search is not None and model.search.running else "r search again")
     if model.table is not None and width >= WIDE:
@@ -1290,7 +1303,8 @@ def lobby_lines(model: Model, width: int, now: float) -> list[Line]:
             lines.append([(f"next check in {ago(now, model.find_next_at)}", "secondary")])
     else:
         assert seek is not None or model.phase == "joined"
-        lines = [[("waiting for the table to start" if model.phase == "joined" else "looking for a table to join", "accent")], []]
+        title = "waiting for the table to start" if model.phase == "joined" else "ready when you are" if model.seek is not None and model.seek.over else "looking for a table to join"
+        lines = [[(title, "accent")], []]
         if seek is not None:
             lines.append([(seek.doing, "normal")])
             if seek.detail:
@@ -1698,6 +1712,7 @@ class App:
         self.stops: dict[str, threading.Event] = {}  # one per running worker role
         self.asked: str | None = None  # the key of the question being streamed
         self.space_at = -math.inf  # when SPACE last came, to tell repeats from presses
+        self.played: set[str] = set()  # finished here; BGA may list them as running a little longer
         self.ticket = 0  # counts streams started, so a stopped one's late lines are dropped
         if review is not None:
             self.model.phase = "review"
@@ -1705,7 +1720,7 @@ class App:
             self.model.hand = review["hand"]
             self.spawn("follow", lambda stop: self.read_state(review, stop, review["hand"]))
         elif seek:
-            self.start_seeking()
+            self.model.phase, self.model.seek = "seeking", Seek(doing=READY, over=True)
         else:
             self.spawn("find", self.find_loop)
 
@@ -1760,7 +1775,12 @@ class App:
             return True
         if char in ("q", "\x03"):
             return False
-        if char == "s":
+        if char in ENTER and can_seek(model):
+            self.start_seeking()
+        elif char == "s" and model.phase == "seeking":
+            self.stop("find")
+            model.seek = Seek(doing="stopped looking", over=True)
+        elif char == "s":
             self.stop("ask")  # its end event marks the search stopped
         elif char == "r":
             self.asked = None  # asks again, even the same question
@@ -1768,8 +1788,6 @@ class App:
         elif char == "f" and model.table is not None:
             table = model.table
             self.spawn("show", lambda stop: self.post("note", self.try_show(lambda: show_table(table))))
-        elif char == "j" and model.seek is not None and model.seek.over:
-            self.start_seeking()
         elif char.isdigit() and model.phase == "choosing":
             index = int(char) - 1
             if 0 <= index < len(model.tables):
@@ -1850,7 +1868,7 @@ class App:
         """A seek worker's news: fields of ``Seek`` to set; "read" marks a
         successful read of BGA."""
         seek = self.model.seek
-        if seek is None:
+        if seek is None or seek.over:  # stopped: a last read may still come in
             return
         if change.pop("read", False):
             seek.read_at, seek.error, seek.next_at = now, None, None
@@ -2011,7 +2029,13 @@ class App:
         self.post("find_error", "Stopped looking for a table after 12 hours.")
 
     def start_seeking(self) -> None:
-        self.model.phase, self.model.seek = "seeking", Seek()
+        """Look for a table, from a clean slate: the last game goes."""
+        if self.model.table is not None:
+            self.played.add(self.model.table.id)
+        self.stop_all()
+        self.asked = None
+        self.ticket += 1  # the last game's streams no longer count
+        self.model = Model(self.model.catalog, phase="seeking", me=self.model.me, seek=Seek(), holds=self.model.holds)
         self.spawn("find", self.seek_loop)
 
     def seek_loop(self, stop: threading.Event) -> None:
@@ -2041,7 +2065,7 @@ class App:
     def seek_step(self, lobby: Lobby, refused: set[str], stop: threading.Event) -> bool:
         """Act on one lobby read; True once seeking is over (a table joined
         or found to follow)."""
-        state, tables = seat_state(lobby.mine)
+        state, tables = seat_state([table for table in lobby.mine if table.id not in self.played])
         if state == "playing":
             self.post("found", lobby.me, [table.playing() for table in tables])
             return True
@@ -2059,6 +2083,8 @@ class App:
             self.post("seek", {"read": True, "doing": "no table to join yet", "detail": detail})
             return False
         self.post("seek", {"read": True, "doing": f"joining a {table.seats}-player table ({table.filled} of {table.seats} seated) ...", "detail": detail, "join_error": None})
+        if stop.is_set():
+            return True
         try:
             join_table(table.id)
         except bga_table.TableError as error:
@@ -2161,6 +2187,7 @@ KEYS_OFF = "\x1b[<u"
 KEY_SEQUENCE = re.compile(r"\x1b\[([?<>]?)([0-9:;]*)([A-Za-z~])")
 KEY_SEQUENCE_START = re.compile(r"\x1b(\[[?<>]?[0-9:;]*)?$")
 KEYS_READ_MAX = 256  # codes read in one go: a paste must not hold up the screen
+ENTER = ("\r", "\n")
 SPACE_REPEAT_S = 0.7  # a held key repeats faster than this where releases go unreported
 RELEASES = "releases"  # the event that says this terminal reports releases
 

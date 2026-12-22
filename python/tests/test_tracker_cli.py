@@ -288,7 +288,7 @@ def test_seeking_waits_while_you_sit_at_a_table():
 def seek_app() -> App:
     """An App with nothing running: seek_step's events land in its inbox."""
     app = App.__new__(App)
-    app.inbox, app.stops = queue.Queue(), {}
+    app.inbox, app.stops, app.played = queue.Queue(), {}, set()
     return app
 
 
@@ -450,6 +450,7 @@ def test_the_chart_keeps_the_searchs_own_number():
 def bare_app() -> App:
     app = App.__new__(App)
     app.model, app.stops, app.inbox, app.space_at = table_model(), {}, queue.Queue(), float("-inf")
+    app.played, app.asked, app.ticket = set(), None, 0
     return app
 
 
@@ -520,6 +521,48 @@ def test_the_waiting_screens_say_what_is_going_on():
     model = Model(CATALOG, phase="seeking", seek=Seek(doing="no table to join yet", detail="12 open, 3 the engine plays", read_at=9.0))
     shown = text(render(model, 60, 16, now=10.0))
     assert "no table to join yet" in shown and "3 the engine plays" in shown
+
+
+# ---- When to look for a table ----
+
+
+def test_seeking_waits_for_enter_and_s_stops_it():
+    app = bare_app()
+    spawned = []
+    app.spawn = lambda role, target: spawned.append(role)
+    app.model = Model(CATALOG, phase="seeking", seek=Seek(doing=tracker_cli.READY, over=True))
+    assert "ENTER find a table" in text(render(app.model, 100, 30, now=0.0))
+    app.key("press", " ")
+    assert spawned == []
+    app.key("press", "\r")
+    assert spawned == ["find"] and not app.model.seek.over
+    app.key("press", "s")
+    assert app.model.seek.over
+    app.apply(("seek", {"read": True, "doing": "no table to join yet"}))  # the last read, too late
+    assert app.model.seek.doing == "stopped looking"
+
+
+def test_enter_after_a_game_looks_for_the_next_one_only():
+    app = bare_app()
+    spawned = []
+    app.spawn = lambda role, target: spawned.append(role)
+    app.key("press", "\r")  # mid-game: nothing
+    assert spawned == [] and app.model.phase == "following"
+    app.model = table_model("game_over", acting=())
+    app.model.table, app.model.holds = Table("7", "1", False, 3), True
+    app.key("press", "\r")
+    assert spawned == ["find"]
+    assert app.model.phase == "seeking" and app.model.game is None and app.model.holds
+    # BGA may still list the finished table as running: it is not followed again.
+    app.seek_step(Lobby("42", [], [lobby("7", status="play", seated=True)]), set(), threading.Event())
+    assert not any(event[0] == "found" for event in events(app))
+
+
+def test_a_stop_just_before_joining_joins_nothing(monkeypatch):
+    monkeypatch.setattr(tracker_cli, "join_table", lambda table: pytest.fail("joined after the stop"))
+    stop = threading.Event()
+    stop.set()
+    assert seek_app().seek_step(Lobby("42", [lobby("8", 3, 1)], []), set(), stop)
 
 
 # ---- Starting the server ----
