@@ -4018,3 +4018,37 @@ Beside it the app's own Night-minus-Day (`/api/sides`' simulation, viewer
 greedy), pooled at the same counts. **Kill:** no board where the real gap
 contradicts the app's pick with a 95% interval excluding zero. Otherwise
 the simulated gap is shrunk to the real one and read once on val.
+
+**Day/Night, result: the app's advice is right.** Night minus Day per
+board, points (strength), real games against the app's simulation:
+
+| board | people pick Night | real | the app's simulation |
+|---|---|---|---|
+| Alexandria | 62% | +0.48 [-0.17, +1.13] (+1.1) | -0.27 (+0.8) |
+| Babylon | 72% | +3.39 [+2.68, +4.13] (+11.8) | +1.93 (+3.5) |
+| Ephesos | 73% | +1.44 [+0.56, +2.30] (+4.1) | +1.75 (+5.0) |
+| Gizah | 70% | +2.32 [+1.63, +3.06] (+8.5) | +1.00 (+2.8) |
+| Halikarnassos | 68% | +3.68 [+2.89, +4.37] (+12.3) | +4.78 (+9.1) |
+| Olympia | 61% | -0.57 [-1.21, +0.09] (-2.0) | -0.69 (-4.1) |
+| Rhodos | 70% | +4.47 [+3.75, +5.18] (+15.9) | +3.64 (+9.7) |
+
+- No board contradicts the pick: killed, nothing to correct. Night on all
+  boards but Olympia, where Day leads.
+- The val rating keeps the person's side, so good side picks are not in
+  it. Always taking the app's side is worth +0.73 [+0.63, +0.82] points
+  here and +0.58 [+0.36, +0.80] on val over people's mix. But only 51% of
+  base tables let players choose; with random sides at 50% Night, people
+  choose Night about 84% of the time there. So about +0.4 points at those
+  tables and +0.2 over all: some 5 Elo that no rating counts.
+
+**The search's errors by kind of move, rule written before it runs**
+(Opus's B, first test). A correction Q'(a) = Q(a) + beta[kind of a], the
+kinds being a build of each colour, a wonder stage and a discard. Fit on
+the 645 train-B tables of tr-roll-base: a seat's points relative to its
+table on its summed act, its summed surprises per kind (the move's kind
+minus the people network's odds of it), and relative rating; ridge on the
+betas. Frozen, then read once on val. **Kill unless both hold on val:**
+the frozen correction predicts real points beyond the act with a 95%
+interval above zero, and the picks it changes are worth at least +0.5
+points per seat-game, valued with val's own slope and betas on the
+held-out ruler.
