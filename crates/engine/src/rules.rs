@@ -407,6 +407,7 @@ fn is_expansion_enabled(exp: &str, set: &crate::types::ExpansionSet) -> bool {
     match exp {
         "" => true,
         "leaders" => set.leaders,
+        "leaders-expert" => set.leaders && set.expert_leaders,
         "cities" => set.cities,
         "armada" => set.armada,
         "edifice" => set.edifice,
@@ -439,6 +440,7 @@ fn rotate_hands(state: &mut GameState) {
 pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameError> {
     match state.phase {
         GamePhase::Drafting { age, turn } => {
+            start_bank_turn(state);
             resolve_actions(state, joint)?;
 
             // Babel expansion: reset per-turn Great Project participation flags.
@@ -475,6 +477,14 @@ pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameE
         }
         GamePhase::GameOver => Err(GameError::GameOver),
         _ => Err(GameError::WrongPhase),
+    }
+}
+
+/// A new turn (or recruitment) begins: Berenice's extra coin is due again.
+/// The steps a turn opens (powers, discard builds, conflicts) belong to it.
+fn start_bank_turn(state: &mut GameState) {
+    for p in &mut state.players {
+        p.bank_bonus_used = false;
     }
 }
 
@@ -627,6 +637,7 @@ pub fn advance_leader_recruitment(
         _ => return Err(GameError::WrongPhase),
     };
 
+    start_bank_turn(state);
     resolve_leader_actions(state, joint)?;
 
     // Before Age III each player holds 2 leaders and recruits 1; the other

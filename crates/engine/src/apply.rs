@@ -25,7 +25,7 @@ pub fn apply_immediate(state: &mut GameState, player: PlayerId, effect: &Effect)
     match effect {
         Effect::Coins(n) => {
             if *n >= 0 {
-                p.coins = p.coins.saturating_add(*n as u16);
+                p.gain_from_bank(*n as u16);
             } else {
                 let d = (-(*n)) as u16;
                 p.coins = p.coins.saturating_sub(d);
@@ -118,12 +118,12 @@ pub fn apply_immediate(state: &mut GameState, player: PlayerId, effect: &Effect)
         }
         Effect::CoinsPerVictoryToken(n) => {
             let coins = *n as u16 * p.victory_token_count() as u16;
-            p.coins = p.coins.saturating_add(coins);
+            p.gain_from_bank(coins);
             None
         }
         Effect::RedeemDefeatTokens(n) => {
             let coins = *n as u16 * p.defeat_tokens as u16;
-            p.coins = p.coins.saturating_add(coins);
+            p.gain_from_bank(coins);
             p.defeat_tokens = 0;
             None
         }
@@ -343,7 +343,7 @@ pub fn apply_coins_per(state: &mut GameState, player: PlayerId, effect: &Effect)
         let grant = total * (*multiplier as i32);
         let p = state.player_mut(player);
         if grant >= 0 {
-            p.coins = p.coins.saturating_add(grant as u16);
+            p.gain_from_bank(grant as u16);
         } else {
             p.coins = p.coins.saturating_sub((-grant) as u16);
         }
@@ -391,13 +391,13 @@ fn apply_deferred(state: &mut GameState, player: PlayerId, effect: &Effect) {
         Effect::CoinsToNeighbours(coins) => {
             for seat in [state.left(player), state.right(player)] {
                 let p = state.player_mut(seat);
-                p.coins = p.coins.saturating_add(*coins as u16);
+                p.gain_from_bank(*coins as u16);
             }
         }
         Effect::CoinsToOthers(coins) => {
             for seat in others {
                 let p = state.player_mut(seat);
-                p.coins = p.coins.saturating_add(*coins as u16);
+                p.gain_from_bank(*coins as u16);
             }
         }
         Effect::MonetaryLoss(amount) => {
@@ -670,11 +670,30 @@ pub fn apply_leader_effect(
     }
     if let LeaderEffect::CoinsAndLossPerAge(coins) = effect {
         let p = state.player_mut(player);
-        p.coins = p.coins.saturating_add(*coins);
+        p.gain_from_bank(*coins);
         let age = crate::actions::leader_age(state).index() as u16 + 1;
         let n = state.num_players() as PlayerId;
         for seat in (0..n).filter(|&seat| seat != player) {
             lose_coins(state, seat, age);
+        }
+        return;
+    }
+
+    if let LeaderEffect::VictoryTokenNow = effect {
+        let age = crate::actions::leader_age(state);
+        crate::military::gain_victory_token(state, player, age);
+        return;
+    }
+    if let LeaderEffect::ClearDefeats = effect {
+        state.player_mut(player).defeat_tokens = 0;
+        let n = state.num_players() as PlayerId;
+        for seat in (0..n).filter(|&seat| seat != player) {
+            // The rules let each player choose; the least valuable token is
+            // what they give up unless a pair matters to Gorgo.
+            let tokens = &mut state.player_mut(seat).victory_tokens;
+            if let Some(held) = tokens.iter_mut().find(|held| **held > 0) {
+                *held -= 1;
+            }
         }
         return;
     }
@@ -723,8 +742,18 @@ pub fn apply_leader_effect(
         LeaderEffect::WonderStageCoins => {
             p.wonder_stage_coins = true;
         }
+        LeaderEffect::BankBonus(n) => p.bank_bonus += *n,
+        LeaderEffect::TradeRefund => p.trade_refund = true,
+        LeaderEffect::DeflectDefeats => p.deflects_defeats = true,
         // End-game VP effects — not applied here; scored at game end.
-        LeaderEffect::VpPerWonderStage(_)
+        LeaderEffect::ScienceSwap
+        | LeaderEffect::ScienceMostOwned
+        | LeaderEffect::VpWithoutDefeats(_)
+        | LeaderEffect::VpIfOnlyLeader(_)
+        | LeaderEffect::VpPerTokenPair
+        | LeaderEffect::VpIfRichest(_)
+        | LeaderEffect::VpIfMostCards { .. }
+        | LeaderEffect::VpPerWonderStage(_)
         | LeaderEffect::VpBonusPerVictoryToken(_)
         | LeaderEffect::VpBonusPerScienceSet(_)
         | LeaderEffect::VpPerCardSet { .. }
@@ -733,7 +762,10 @@ pub fn apply_leader_effect(
             // Deferred to scoring.
         }
         // Handled by the early returns above.
-        LeaderEffect::Standard(_) | LeaderEffect::CoinsAndLossPerAge(_) => {}
+        LeaderEffect::Standard(_)
+        | LeaderEffect::CoinsAndLossPerAge(_)
+        | LeaderEffect::VictoryTokenNow
+        | LeaderEffect::ClearDefeats => {}
     }
 }
 
@@ -771,8 +803,21 @@ pub fn remove_leader_effect(state: &mut GameState, player: PlayerId, effect: &Le
         }
         LeaderEffect::FreeBlackCardPerAge => p.free_black_per_age = false,
         LeaderEffect::WonderStageCoins => p.wonder_stage_coins = false,
-        LeaderEffect::FreeBuildFromDiscard | LeaderEffect::CoinsAndLossPerAge(_) => {}
-        LeaderEffect::VpPerWonderStage(_)
+        LeaderEffect::BankBonus(n) => p.bank_bonus -= n,
+        LeaderEffect::TradeRefund => p.trade_refund = false,
+        LeaderEffect::DeflectDefeats => p.deflects_defeats = false,
+        LeaderEffect::FreeBuildFromDiscard
+        | LeaderEffect::CoinsAndLossPerAge(_)
+        | LeaderEffect::VictoryTokenNow
+        | LeaderEffect::ClearDefeats => {}
+        LeaderEffect::ScienceSwap
+        | LeaderEffect::ScienceMostOwned
+        | LeaderEffect::VpWithoutDefeats(_)
+        | LeaderEffect::VpIfOnlyLeader(_)
+        | LeaderEffect::VpPerTokenPair
+        | LeaderEffect::VpIfRichest(_)
+        | LeaderEffect::VpIfMostCards { .. }
+        | LeaderEffect::VpPerWonderStage(_)
         | LeaderEffect::VpBonusPerVictoryToken(_)
         | LeaderEffect::VpBonusPerScienceSet(_)
         | LeaderEffect::VpPerCardSet { .. }

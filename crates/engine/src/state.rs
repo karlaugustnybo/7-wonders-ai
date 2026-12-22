@@ -175,6 +175,19 @@ pub enum DiscardBuild {
 }
 
 impl PlayerState {
+    /// Take `coins` from the bank. Coins paid by other players do not come
+    /// this way: only the bank's trigger Berenice.
+    pub fn gain_from_bank(&mut self, coins: u16) {
+        if coins == 0 {
+            return;
+        }
+        self.coins = self.coins.saturating_add(coins);
+        if self.bank_bonus > 0 && !self.bank_bonus_used {
+            self.bank_bonus_used = true;
+            self.coins = self.coins.saturating_add(self.bank_bonus);
+        }
+    }
+
     /// Owe a free build from the discard pile at the end of this step.
     pub fn owe_discard_build(&mut self, power: DiscardBuild) {
         self.discard_builds_owed |= 1 << power as u8;
@@ -279,6 +292,18 @@ pub struct PlayerState {
     /// Coins per chain build (Vitruvius: 2 coins).
     pub coins_per_chain_build: u16,
 
+    /// Extra coins with the first ones taken from the bank each turn
+    /// (Berenice), and whether they were taken this turn.
+    pub bank_bonus: u16,
+    pub bank_bonus_used: bool,
+
+    /// Whether buying from a neighbour brings back 1 coin per neighbour and
+    /// turn (Hatshepsut).
+    pub trade_refund: bool,
+
+    /// Whether defeat tokens go to the neighbour who won (Tomyris).
+    pub deflects_defeats: bool,
+
     /// Categories the player builds for 1 fewer resource (Archimedes,
     /// Leonidas, Hammurabi; `CardCategory::Wonder` for Imhotep). Empty
     /// outside Leaders games, so pricing checks stay cheap.
@@ -382,6 +407,10 @@ impl PlayerState {
             coins_per_yellow: 0,
             coins_per_victory_token: 0,
             coins_per_chain_build: 0,
+            bank_bonus: 0,
+            bank_bonus_used: false,
+            trade_refund: false,
+            deflects_defeats: false,
             fewer_resources: Vec::new(),
             debt_tokens_1: 0,
             debt_tokens_5: 0,

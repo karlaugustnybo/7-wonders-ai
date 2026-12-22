@@ -829,7 +829,7 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
                 let deferred = build_card(state, pa.player, *card);
                 if payment.free == FreeReason::Chain {
                     let p = state.player_mut(pa.player);
-                    p.coins = p.coins.saturating_add(p.coins_per_chain_build);
+                    p.gain_from_bank(p.coins_per_chain_build);
                 }
                 deferred_coins.push((pa.player, deferred));
             }
@@ -843,7 +843,7 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
             Action::Discard { card } => {
                 state.discarded.push(*card);
                 let p = state.player_mut(pa.player);
-                p.coins = p.coins.saturating_add(DISCARD_COIN_REWARD);
+                p.gain_from_bank(DISCARD_COIN_REWARD);
             }
             Action::DiscardForFleet { card } => state.discarded.push(*card),
             Action::BuildBabelTile { card, tile } => {
@@ -1031,7 +1031,7 @@ fn build_wonder_stage(state: &mut GameState, player: PlayerId, stage: StageIndex
     p.wonder_stages.build(stage);
     // Octavia: 2 coins, and every other player loses 1.
     if p.wonder_stage_coins {
-        p.coins = p.coins.saturating_add(2);
+        p.gain_from_bank(2);
         deferred.push(Effect::MonetaryLoss(1));
     }
     // Lost Island: every stage advances a fleet of choice for free.
@@ -1082,8 +1082,8 @@ fn build_card(state: &mut GameState, player: PlayerId, card: CardId) -> Vec<Effe
     p.built_names.push(def.name);
     p.built_card_this_age = true;
     match def.color {
-        CardColor::Yellow => p.coins = p.coins.saturating_add(p.coins_per_yellow),
-        CardColor::Black => p.coins = p.coins.saturating_add(p.coins_per_black),
+        CardColor::Yellow => p.gain_from_bank(p.coins_per_yellow),
+        CardColor::Black => p.gain_from_bank(p.coins_per_black),
         _ => {}
     }
     // Babel expansion: Great Project participation.
@@ -1116,6 +1116,11 @@ pub(crate) fn apply_payment(state: &mut GameState, player: PlayerId, plan: &Paym
             let payee = state.player_mut(seat);
             payee.coins = payee.coins.saturating_add(coins);
         }
+    }
+    let p = state.player_mut(player);
+    if p.trade_refund {
+        let sellers = u16::from(plan.coins_left > 0) + u16::from(plan.coins_right > 0);
+        p.gain_from_bank(sellers);
     }
 }
 
@@ -1365,7 +1370,7 @@ pub fn resolve_leader_actions(
             }
             LeaderRecruitAction::Discard { leader } => {
                 remove_leader(&mut p.leader_hand, *leader);
-                p.coins = p.coins.saturating_add(DISCARD_COIN_REWARD);
+                p.gain_from_bank(DISCARD_COIN_REWARD);
             }
             LeaderRecruitAction::BuildWonderWithLeader {
                 leader,

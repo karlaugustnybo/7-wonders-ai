@@ -77,6 +77,49 @@ pub enum LeaderEffect {
     /// Science symbol (Euclid/Ptolemy/Pythagoras).
     Science(ScienceSymbol),
 
+    // ---- Expert leaders ----
+    /// Take a Military Victory token of the current Age (Nitocris).
+    VictoryTokenNow,
+
+    /// Discard all your Military Defeat tokens; every other player discards
+    /// a Military Victory token, the least valuable they hold (Telesilla).
+    ClearDefeats,
+
+    /// The first coins taken from the bank each turn bring `n` more
+    /// (Berenice).
+    BankBonus(u16),
+
+    /// Once per turn and neighbour, 1 coin from the bank after buying from
+    /// them (Hatshepsut).
+    TradeRefund,
+
+    /// Military Defeat tokens go to the neighbour who won instead (Tomyris).
+    DeflectDefeats,
+
+    /// End-game: replace one of your science symbols with another (Aganice).
+    ScienceSwap,
+
+    /// End-game: one more of the science symbol you have the most of
+    /// (Enheduanna).
+    ScienceMostOwned,
+
+    /// End-game: `n` VP without Military Defeat tokens (Cynisca).
+    VpWithoutDefeats(i16),
+
+    /// End-game: `n` VP if this is your only face-up leader (Agrippina).
+    VpIfOnlyLeader(i16),
+
+    /// End-game: per pair of identical Military Victory tokens, the value of
+    /// one of them (Gorgo).
+    VpPerTokenPair,
+
+    /// End-game: `n` VP with more coins than each neighbour (Makeda).
+    VpIfRichest(i16),
+
+    /// End-game: `points` VP with more `category` cards than each neighbour
+    /// (Cornelia, Theano, Phryne, Eurypyle).
+    VpIfMostCards { category: CardCategory, points: i16 },
+
     // ---- Cities bonus leaders ----
     /// Take `coins`; every other player loses as many coins as the current
     /// Age, taking debt for what they cannot pay (Arsinoe).
@@ -97,7 +140,8 @@ pub enum LeaderEffect {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum LeaderCost {
     Coins(u16),
-    /// As many coins as the current Age: 1, 2 or 3 (Arsinoe).
+    /// As many coins as the current Age: 1, 2 or 3 (Arsinoe and most Expert
+    /// leaders).
     Age,
 }
 
@@ -128,8 +172,9 @@ pub struct LeaderDefinition {
     /// Coin cost to recruit (paid to the bank).
     pub cost: LeaderCost,
     pub effect: LeaderEffect,
-    /// `""` for the Leaders deck, `"cities"` for the Cities bonus leaders,
-    /// which are dealt only when Cities is also in play.
+    /// `""` for the Standard deck, `"leaders-expert"` for the Expert deck,
+    /// `"cities"` for the Cities bonus leaders, which are dealt only when
+    /// Cities is also in play.
     pub expansion: &'static str,
 }
 

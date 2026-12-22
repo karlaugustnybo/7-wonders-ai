@@ -76,7 +76,7 @@ pub fn resolve_conflict(state: &mut GameState, age: Age) -> Fought {
             if s > ns {
                 gain_victory_token(state, p, age);
             } else if s < ns {
-                gain_defeat_token(state, p);
+                gain_defeat_token(state, p, neighbor);
             }
         }
     }
@@ -88,12 +88,18 @@ pub fn resolve_conflict(state: &mut GameState, age: Age) -> Fought {
 pub fn gain_victory_token(state: &mut GameState, player: PlayerId, age: Age) {
     let p = state.player_mut(player);
     p.victory_tokens[age.index()] += 1;
-    p.coins = p.coins.saturating_add(p.coins_per_victory_token);
+    p.gain_from_bank(p.coins_per_victory_token);
 }
 
-/// `player` takes a military defeat token.
-pub fn gain_defeat_token(state: &mut GameState, player: PlayerId) {
-    let p = state.player_mut(player);
+/// `player` lost a conflict against `winner` and takes a military defeat
+/// token, or Tomyris hands it to the winner.
+pub fn gain_defeat_token(state: &mut GameState, player: PlayerId, winner: PlayerId) {
+    let taker = if state.player(player).deflects_defeats {
+        winner
+    } else {
+        player
+    };
+    let p = state.player_mut(taker);
     p.defeat_tokens = p.defeat_tokens.saturating_add(1);
 }
 

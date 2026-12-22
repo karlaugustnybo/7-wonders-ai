@@ -32,8 +32,9 @@ from card scans and matching both the play.7wonders-online database and the
 fandom wiki; effects follow the official effects sheet. The Petra and
 Byzantium boards (both sides) match board scans. The Mourners, Shadow and
 Architects Guilds match their official promo sheets. Not modelled: the
-Engineers Guild (needs Edifice pawns), the Gamers Guild, the 15 Expert
-Leaders and the team variant.
+Engineers Guild (needs Edifice pawns), the Gamers Guild and the team variant.
+The 15 Expert Leaders follow the official effects sheet; it shows icons without
+names, so names and costs are the database's (checked 2026-12-22).
 
 Checked against a physical Second Edition copy: the disputed and new Age III
 costs (Gardens is 2 Clay + Wood; Arena, Circus, Town Hall, Craftsmens Guild,

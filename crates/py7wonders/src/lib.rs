@@ -511,7 +511,7 @@ impl PyEnv {
     ///         cities, also the Shadow Guild).
     ///     wonder_sides: "day", "night" or "random" (one draw per board).
     #[new]
-    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day"))]
+    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day", expert_leaders=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         players: u8,
@@ -524,6 +524,7 @@ impl PyEnv {
         babel: bool,
         promos: bool,
         wonder_sides: &str,
+        expert_leaders: bool,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
         let expansions = ExpansionSet {
@@ -533,6 +534,7 @@ impl PyEnv {
             edifice,
             babel,
             great_projects: babel, // great_projects comes with babel
+            expert_leaders,
             promos,
         };
         let mut config = GameConfig::standard(players);
@@ -1315,7 +1317,7 @@ struct PyBatch {
 impl PyBatch {
     /// Create `num_envs` independent environments.
     #[new]
-    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day"))]
+    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day", expert_leaders=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
@@ -1329,6 +1331,7 @@ impl PyBatch {
         babel: bool,
         promos: bool,
         wonder_sides: &str,
+        expert_leaders: bool,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
         let cards = content.cards;
@@ -1344,6 +1347,7 @@ impl PyBatch {
             edifice,
             babel,
             great_projects: babel,
+            expert_leaders,
             promos,
         };
         let mut config = GameConfig::standard(players);

@@ -130,6 +130,7 @@ fn sample(content: &BaseContent, group: &Group, games: u64) -> Vec<GameState> {
             edifice: true,
             babel: true,
             great_projects: true,
+            expert_leaders: false,
             promos: true,
         };
         config.starting_coins = 6;

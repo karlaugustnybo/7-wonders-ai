@@ -1,6 +1,11 @@
 //! Leaders expansion card definitions: the 34 Standard leaders of the
-//! Second Edition, then the 6 Cities bonus leaders. The optional Expert deck
-//! (15 leaders) is not modelled.
+//! Second Edition, then the 6 Cities bonus leaders and the 15 Expert leaders
+//! (dealt with `ExpansionSet::expert_leaders`).
+//!
+//! The official sheet describes the Expert effects by icon; which leader has
+//! which, and the costs, are from the play.7wonders-online card database, and
+//! the scores BGA gives them at real tables agree
+//! (`python/tests/test_bga_leaders.py`).
 //!
 //! Reference: `docs/rules/fandom-leaders.md` (Leader Cards page) and
 //! `docs/rules/ubg-leaders.md`.  Costs and effects are from the Second Edition.
@@ -345,6 +350,63 @@ pub fn build_leader_registry() -> LeaderRegistry {
             cost,
             effect,
             expansion: "cities",
+        });
+    }
+
+    // ── Expert deck ───────────────────────────────────────────────────────
+    let most = |category| LeaderEffect::VpIfMostCards {
+        category,
+        points: 5,
+    };
+    let expert = [
+        ("Aganice", LeaderCost::Age, LeaderEffect::ScienceSwap),
+        (
+            "Agrippina",
+            LeaderCost::Coins(1),
+            LeaderEffect::VpIfOnlyLeader(7),
+        ),
+        ("Berenice", LeaderCost::Coins(2), LeaderEffect::BankBonus(1)),
+        ("Cornelia", LeaderCost::Age, most(CardCategory::Yellow)),
+        (
+            "Cynisca",
+            LeaderCost::Age,
+            LeaderEffect::VpWithoutDefeats(6),
+        ),
+        (
+            "Enheduanna",
+            LeaderCost::Coins(4),
+            LeaderEffect::ScienceMostOwned,
+        ),
+        ("Eurypyle", LeaderCost::Age, most(CardCategory::Red)),
+        ("Gorgo", LeaderCost::Coins(5), LeaderEffect::VpPerTokenPair),
+        (
+            "Hatshepsut",
+            LeaderCost::Coins(2),
+            LeaderEffect::TradeRefund,
+        ),
+        ("Makeda", LeaderCost::Age, LeaderEffect::VpIfRichest(5)),
+        ("Nitocris", LeaderCost::Age, LeaderEffect::VictoryTokenNow),
+        ("Phryne", LeaderCost::Age, most(CardCategory::Blue)),
+        (
+            "Telesilla",
+            LeaderCost::Coins(3),
+            LeaderEffect::ClearDefeats,
+        ),
+        ("Theano", LeaderCost::Age, most(CardCategory::Green)),
+        (
+            "Tomyris",
+            LeaderCost::Coins(4),
+            LeaderEffect::DeflectDefeats,
+        ),
+    ];
+    let first = r.count() as u32;
+    for (i, (name, cost, effect)) in expert.into_iter().enumerate() {
+        r.register(LeaderDefinition {
+            id: LeaderId(first + i as u32),
+            name,
+            cost,
+            effect,
+            expansion: "leaders-expert",
         });
     }
     r

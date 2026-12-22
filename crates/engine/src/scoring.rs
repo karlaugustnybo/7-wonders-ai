@@ -14,6 +14,7 @@
 //! telemetry (spec section 2.5).
 
 use crate::apply::points_per_value;
+use crate::science::SymbolPowers;
 use crate::state::GameState;
 use crate::types::PlayerId;
 
@@ -80,7 +81,7 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
     let treasury = (p.coins / 3) as i16;
 
     // Science, with Cities masks copying neighbours' symbols.
-    let science = science_score(state, player, 0);
+    let science = science_score(state, player, 0, SymbolPowers::default());
 
     // End-game card effects (Yellow and Purple cards, Cities and Armada).
     let commercial = p
@@ -158,9 +159,10 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
 }
 
 /// Science score of `player` with an extra `bonus` per complete set
-/// (Aristotle), including the symbols their masks copy and the Armada
-/// symbols that copy the one they own most (the best one on a tie).
-fn science_score(state: &GameState, player: PlayerId, bonus: i16) -> i16 {
+/// (Aristotle) and the symbol `powers` of Expert leaders, including the
+/// symbols their masks copy and the Armada symbols that copy the one they own
+/// most (the best one on a tie).
+fn science_score(state: &GameState, player: PlayerId, bonus: i16, powers: SymbolPowers) -> i16 {
     let p = state.player(player);
     let available = if p.mask_symbols == 0 {
         [0; 3]
@@ -174,6 +176,7 @@ fn science_score(state: &GameState, player: PlayerId, bonus: i16) -> i16 {
             available,
             p.mask_symbols,
             bonus,
+            powers,
         );
     }
     let most = *p.science.counts.iter().max().expect("three symbols");
@@ -182,7 +185,13 @@ fn science_score(state: &GameState, player: PlayerId, bonus: i16) -> i16 {
         .map(|symbol| {
             let mut science = p.science.clone();
             science.counts[symbol] += copies;
-            crate::science::science_score_with_masks(&science, available, p.mask_symbols, bonus)
+            crate::science::science_score_with_masks(
+                &science,
+                available,
+                p.mask_symbols,
+                bonus,
+                powers,
+            )
         })
         .max()
         .expect("some symbol is owned most")
@@ -212,6 +221,14 @@ fn mask_symbols_available(state: &GameState, player: PlayerId) -> [u8; 3] {
 fn leader_score(state: &GameState, player: PlayerId) -> i16 {
     let p = state.player(player);
     let mut total = 0i16;
+    let mut set_bonus = 0i16;
+    let mut powers = SymbolPowers::default();
+    // More than each neighbour, compared separately.
+    let leads = |count: &dyn Fn(PlayerId) -> i16| {
+        [state.left(player), state.right(player)]
+            .into_iter()
+            .all(|neighbour| count(player) > count(neighbour))
+    };
     for &leader_id in &p.recruited_leaders {
         let def = state.leader_def(leader_id);
         match &def.effect {
@@ -221,10 +238,31 @@ fn leader_score(state: &GameState, player: PlayerId) -> i16 {
             crate::leaders::LeaderEffect::VpBonusPerVictoryToken(n) => {
                 total += n * p.victory_token_count() as i16;
             }
-            // The bonus's share of a joint optimum: wildcards may score
-            // more as sets once each set is worth extra.
-            crate::leaders::LeaderEffect::VpBonusPerScienceSet(n) => {
-                total += science_score(state, player, *n) - science_score(state, player, 0);
+            crate::leaders::LeaderEffect::VpBonusPerScienceSet(n) => set_bonus += n,
+            crate::leaders::LeaderEffect::ScienceSwap => powers.swaps += 1,
+            crate::leaders::LeaderEffect::ScienceMostOwned => powers.most_owned += 1,
+            crate::leaders::LeaderEffect::VpWithoutDefeats(n) => {
+                total += if p.defeat_tokens == 0 { *n } else { 0 };
+            }
+            // Entombed leaders lie face down.
+            crate::leaders::LeaderEffect::VpIfOnlyLeader(n) => {
+                total += if p.recruited_leaders.len() == 1 {
+                    *n
+                } else {
+                    0
+                };
+            }
+            crate::leaders::LeaderEffect::VpPerTokenPair => {
+                let [one, three, five] = p.victory_tokens.map(|held| i16::from(held / 2));
+                total += one + 3 * three + 5 * five;
+            }
+            crate::leaders::LeaderEffect::VpIfRichest(n) => {
+                let coins = |seat| state.player(seat).coins as i16;
+                total += if leads(&coins) { *n } else { 0 };
+            }
+            crate::leaders::LeaderEffect::VpIfMostCards { category, points } => {
+                let cards = |seat| crate::apply::count_category(state, seat, *category);
+                total += if leads(&cards) { *points } else { 0 };
             }
             crate::leaders::LeaderEffect::VpPerCardSet {
                 categories,
@@ -251,6 +289,12 @@ fn leader_score(state: &GameState, player: PlayerId) -> i16 {
             // during recruitment; don't double-count.
             _ => {}
         }
+    }
+    // The leaders' share of a joint optimum: wildcards may score more as sets
+    // once each set is worth extra, or a symbol can be swapped.
+    if set_bonus > 0 || powers != SymbolPowers::default() {
+        total += science_score(state, player, set_bonus, powers)
+            - science_score(state, player, 0, SymbolPowers::default());
     }
     // Abu Simbel: entombed leaders score double their cost.
     for &leader_id in &p.entombed_leaders {

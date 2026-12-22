@@ -133,6 +133,7 @@ impl Ctx {
                 babel: true,
                 great_projects: true,
                 // Kept off so the perf fingerprint stays comparable.
+                expert_leaders: false,
                 promos: false,
             };
             config.starting_coins = 6;

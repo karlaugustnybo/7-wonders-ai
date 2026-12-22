@@ -187,7 +187,7 @@ pub fn advance_fleet(state: &mut GameState, player: PlayerId, fleet: FleetColor)
         FleetColor::Red | FleetColor::Blue => {}
     }
     let p = state.player_mut(player);
-    p.coins = p.coins.saturating_add(coins);
+    p.gain_from_bank(coins);
 }
 
 /// The fleets that can still advance, as a mask over [`FleetColor::index`].
@@ -419,7 +419,7 @@ pub fn resolve_boardings(state: &mut GameState, age: Age, mut fought: Fought) {
                 std::cmp::Ordering::Equal => continue,
             };
             crate::military::gain_victory_token(state, winner, age);
-            crate::military::gain_defeat_token(state, loser);
+            crate::military::gain_defeat_token(state, loser, winner);
         }
     }
 }

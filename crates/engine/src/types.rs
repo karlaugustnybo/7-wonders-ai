@@ -337,6 +337,8 @@ pub struct ExpansionSet {
     pub edifice: bool,
     pub babel: bool,
     pub great_projects: bool,
+    /// Shuffle the 15 Expert leaders into the Leaders deck.
+    pub expert_leaders: bool,
     /// Promo guilds (Architects; Mourners with Cities). Off by default, so
     /// standard games keep the boxed guild pool.
     pub promos: bool,
@@ -350,6 +352,7 @@ impl ExpansionSet {
         edifice: false,
         babel: false,
         great_projects: false,
+        expert_leaders: false,
         promos: false,
     };
     pub const LEADERS: ExpansionSet = ExpansionSet {
@@ -359,6 +362,7 @@ impl ExpansionSet {
         edifice: false,
         babel: false,
         great_projects: false,
+        expert_leaders: false,
         promos: false,
     };
     pub fn is_base_only(self) -> bool {
