@@ -520,3 +520,18 @@ def test_the_waiting_screens_say_what_is_going_on():
     model = Model(CATALOG, phase="seeking", seek=Seek(doing="no table to join yet", detail="12 open, 3 the engine plays", read_at=9.0))
     shown = text(render(model, 60, 16, now=10.0))
     assert "no table to join yet" in shown and "3 the engine plays" in shown
+
+
+# ---- Starting the server ----
+
+
+def test_only_a_server_on_this_machine_is_started():
+    with pytest.raises(tracker_cli.ServerDown, match="another machine"):
+        tracker_cli.start_server(tracker_cli.Client("http://192.0.2.1:8765"))
+
+
+def test_a_server_that_stops_while_starting_is_reported(monkeypatch, tmp_path):
+    monkeypatch.setattr(tracker_cli, "SERVER_LOG", tmp_path / "server.log")
+    monkeypatch.setattr(tracker_cli.sys, "executable", "/usr/bin/false")
+    with pytest.raises(tracker_cli.ServerDown, match="stopped while starting"):
+        tracker_cli.start_server(tracker_cli.Client("http://127.0.0.1:9"))

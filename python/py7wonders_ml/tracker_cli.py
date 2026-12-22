@@ -18,11 +18,9 @@ out), the fewest seats first, then waits for the game to start and follows
 it. It joins exactly one table, never creates one, and does not seek while
 you sit at a 7 Wonders table or a real-time table of any game.
 
-It is a client of the tracker server, which must be running:
-
-    cd python && uv run python -m py7wonders_ml.tracker_api
-
-The server does all the thinking (and saves the game, as for the app); this
+It is a client of the tracker server (``tracker_api``). If none answers at
+the address, this starts one and stops it again on the way out; one that was
+already running is left alone. The server does all the thinking (and saves the game, as for the app); this
 process only reads BGA's table lists, talks HTTP and draws, so it imports no
 torch. Requests carry only the game: the server picks the search settings.
 
@@ -46,6 +44,7 @@ import queue
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -53,11 +52,15 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import bga_own, bga_table, bga_watch, figlet_letters, wonder_scenes
 
 SERVER_DEFAULT = "http://127.0.0.1:8765"
-START_HINT = "start it from the repo: cd python && uv run python -m py7wonders_ml.tracker_api"
+SERVER_LOG = Path(tempfile.gettempdir()) / "7wonders-tracker-server.log"  # of a server started here
+SERVER_START_S_MAX = 60.0  # it loads torch, which can take a while on a cold disk
+SERVER_STOP_S_MAX = 5.0
+START_HINT = "quit and open this again to restart it"
 # A followed real-time table is read every 3 s, as the web app does: each
 # read is one BGA request and about 0.6 s of the single-threaded server. A
 # turn-based table moves in hours, so it is read ten times less often.
@@ -144,14 +147,28 @@ def main(argv: list[str] | None = None) -> None:
     if args.seek and args.saved is not None:
         ap.error("--seek follows BGA; --saved shows a saved game")
     client = Client(args.server)
+    server: subprocess.Popen | None = None
     try:
+        try:
+            client.get("/api/catalog")
+        except ServerDown:
+            server = start_server(client)
         catalog = Catalog.from_reply(client.get("/api/catalog"))
         review = review_game(client, args.saved, args.step, args.end) if args.saved else None
-    except ServerDown:
-        sys.exit(f"The tracker server is not running at {args.server}: {START_HINT}")
+        show(App(client, catalog, review, seek=args.seek))
+    except ServerDown as error:
+        sys.exit(f"No tracker server at {args.server}: {error}")
     except ServerError as error:
         sys.exit(f"The tracker server refused: {error}")
-    app = App(client, catalog, review, seek=args.seek)
+    except KeyboardInterrupt:
+        pass  # while the server started
+    finally:
+        if server is not None:
+            stop_server(server)
+
+
+def show(app: App) -> None:
+    """Run the screen until the user quits."""
     locale.setlocale(locale.LC_ALL, "")
     # Ghostty's terminfo has `rep` (repeat a character), which ncurses sends
     # with only the last byte of a wide one: bars came out as "\ufffd". The plain
@@ -177,6 +194,41 @@ class ServerDown(Exception):
 
 class ServerError(Exception):
     """The server refused a request; the message is its own."""
+
+
+def start_server(client: Client) -> subprocess.Popen:
+    """Start the tracker server at ``client``'s address and wait until it
+    answers. It shares this terminal, so closing the window ends it too."""
+    address = urllib.parse.urlparse(client.base)
+    if address.hostname not in ("127.0.0.1", "localhost") or address.port is None:
+        raise ServerDown("it runs on another machine, so start it there")
+    print("Starting the tracker server ...", flush=True)
+    with SERVER_LOG.open("w") as log:
+        command = [sys.executable, "-m", "py7wonders_ml.tracker_api", "--port", str(address.port)]
+        server = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + SERVER_START_S_MAX
+        while time.monotonic() < deadline:
+            if server.poll() is not None:
+                raise ServerDown(f"it stopped while starting; see {SERVER_LOG}")
+            try:
+                client.get("/api/catalog")
+                return server
+            except ServerDown:
+                time.sleep(0.2)
+        raise ServerDown(f"it did not answer within {SERVER_START_S_MAX:.0f} s; see {SERVER_LOG}")
+    except BaseException:  # Ctrl+C too: never leave it running behind a failed start
+        stop_server(server)
+        raise
+
+
+def stop_server(server: subprocess.Popen) -> None:
+    server.terminate()
+    try:
+        server.wait(SERVER_STOP_S_MAX)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()
 
 
 class Client:
