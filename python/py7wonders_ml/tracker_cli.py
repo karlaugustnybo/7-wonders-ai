@@ -1464,15 +1464,14 @@ def settling(lines: list[Line], seconds: float, width: int) -> list[Line]:
     return settled
 
 
-def title_sections(verb: str, title: str, band: str, width: int, large: bool) -> list[Section]:
-    """The advice: a small spaced verb, the name in large letters and a
-    bright band; in one line of plain text where there is no room."""
+def title_sections(plain: str, title: str, band: str, width: int, large: bool) -> list[Section]:
+    """``title`` in large letters over a bright band; where there is no room,
+    ``plain`` in one line instead."""
     letters = big_title(title, width) if large else None
     if letters is None:
-        head: list[Line] = [centred([(f"{verb} {title}".upper().strip(), "accent")], width)]
+        head: list[Line] = [centred([(plain.upper(), "accent")], width)]
     else:
-        spaced = "   ".join(" ".join(word) for word in verb.upper().split(" "))
-        head = ([centred([(spaced, "accent")], width)] if verb else []) + letters
+        head = letters
     # The band says what the move pays or buries, so it wraps before it is cut.
     parts: list[str] = []
     for part in band.split(BAND_SEP):
@@ -1499,7 +1498,12 @@ def advice_sections(model: Model, width: int, now: float, large: bool) -> list[S
     if search.results and search.results[lead] is not None:
         win, points = eased(search, lead, "win"), eased(search, lead, "points")
         worth = [f"{percent(win)} to win", f"{points:.0f} points"]
-    sections = title_sections(verb, title, BAND_SEP.join([*worth, detail]), width, large)
+    # Large letters name what to build. A discard must never look like that:
+    # they say so instead, and the band starts with the card.
+    plain, parts = f"{verb} {title}", [*worth, detail]
+    if search.actions[lead]["kind"] == "discard":
+        title, parts = "Discard", [title, *parts]
+    sections = title_sections(plain, title, BAND_SEP.join(parts), width, large)
     if large and not model.still:
         sections[0] = (0, settling(sections[0][1], now - model.title_since, width))
     return sections + [GAP, (2, move_lines(model, search, lead, width, now))]
@@ -1599,7 +1603,7 @@ def sides_sections(sides: Sides | None, width: int, now: float, large: bool) -> 
     for i in (lead, 1 - lead):
         about = f"{eased(sides, i, 'points'):.1f} points"
         lines.append(share_line(">" if i == lead else " ", SIDE_NAMES[i], about, eased(sides, i, "win"), "accent" if i == lead else "secondary", i == lead, width))
-    return title_sections("pick", SIDE_NAMES[lead], BAND_SEP.join(band), width, large) + [GAP, (2, lines)]
+    return title_sections(f"pick {SIDE_NAMES[lead]}", SIDE_NAMES[lead], BAND_SEP.join(band), width, large) + [GAP, (2, lines)]
 
 
 def standings(model: Model) -> list[int]:
@@ -1643,7 +1647,7 @@ def end_sections(model: Model, width: int, large: bool) -> list[Section]:
         line: Line = [(" " * MARGIN + "  " + f"{cut(game['players'][seat]['name'], 16):<17}", "bright" if mine else "normal")]
         line += meter(total / most, width - length(line) - 6 - MARGIN, "accent" if mine else "rival")
         scores.append(line + [(f"{total:>6}", "bright" if mine else "normal")])
-    return title_sections("", title, band, width, large) + [GAP, (3, [heading("YOUR WIN CHANCE, TURN BY TURN", "win %", width), *chart]), GAP, (2, scores)]
+    return title_sections(title, title, band, width, large) + [GAP, (3, [heading("YOUR WIN CHANCE, TURN BY TURN", "win %", width), *chart]), GAP, (2, scores)]
 
 
 def own_chart(model: Model, positions: list[int], win: list[list[float]], width: int, rows: int) -> list[Line]:

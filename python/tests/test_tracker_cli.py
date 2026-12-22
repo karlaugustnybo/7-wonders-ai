@@ -405,6 +405,19 @@ def test_large_letters_wrap_shrink_and_give_up():
     assert big_title("Caf\u00e9", 108) is None
 
 
+def test_a_discard_never_looks_like_a_build():
+    model = searched_model()
+    shown = text(render(model, 108, 60, now=2.0))
+    assert "B U I L D" not in shown  # the letters alone mean build
+    model.search.actions[1] = {**model.search.actions[1], "kind": "discard"}
+    shown = text(render(model, 108, 60, now=2.0))
+    large = lambda word: "".join(t for t, _ in big_title(word, 108)[2]).strip()  # noqa: E731
+    assert large("Discard") in shown and large("Altar") not in shown
+    band = " ".join(t for line in render(model, 108, 60, now=2.0) for t, style in line if style == "band")
+    assert band.split() == "Altar 70% to win 50 points for 3 coins".split()
+    assert "DISCARD ALTAR" in text(render(model, 40, 12, now=2.0))
+
+
 def test_what_the_pick_costs_is_on_the_band():
     model = searched_model()
     model.search.actions[1] = {**model.search.actions[1], "left": 2}
