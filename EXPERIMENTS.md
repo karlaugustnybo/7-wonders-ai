@@ -3602,3 +3602,29 @@ waits; (2) sampling the hidden cards per world, bounded by Ceilings I
 (about +4 strength even with the real hands seen), so low; (3) searching
 whole plans for an age in place of single moves, new, 400-700 lines,
 next if the estimator settles. It sees no convincing path to 1759 by tuning.
+
+**Why it may read low (local, written before the direct result).** A
+seat's regret is G - A. A is what the seat did (the value of its move
+minus its policy's average move), G what the position allowed (the
+advice's value minus that average). Only A can move the seat's points;
+G only says how much there was to win. The transfer regresses points on
+the sum, so G's spread, as large as A's, pulls it down. sv-true-0/1, 220
+games, 918 seats, noise-corrected, the seats' own move odds recovered by
+replaying each game from its seed (all 16625 decisions match):
+
+| | main ruler | held ruler |
+|---|---|---|
+| slope of real points on regret (`val_rating` today) | 0.52 [0.46, 0.59] | 0.48 [0.42, 0.55] |
+| slope on A | 0.84 [0.74, 0.94] | 0.81 [0.70, 0.91] |
+| advice, today's transfer | 1710 [1684, 1737] | 1691 [1666, 1719] |
+| advice at the slope on A | 1837 [1801, 1870] | 1821 [1786, 1858] |
+| advice at full credit | 1898 [1869, 1925] | 1888 [1861, 1911] |
+
+- A first try with B-ref's odds as the baseline showed nothing (slope on
+  A 0.56). The baseline has to be the policy the seats actually play.
+- **Prediction:** the direct test reads near the A-slope row or above it,
+  and well above today's row.
+- On val the policy is a person's, known only through a people network,
+  and strong people both play better moves and differ in other ways, so
+  this correction does not carry over by itself. Val is not read with it
+  until the direct test has been, and its rule is written.
