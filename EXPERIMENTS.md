@@ -4169,3 +4169,24 @@ The first of the roadmap's Leaders steps, base models being done.
   place of 6. Fixed.
 - More Leaders tables wait in the variants with additional boards (about
   2,150 complete), once those boards are in.
+
+## 2026-12-22: Leaders, groundwork 3 and 4: the network's inputs and the GPU engine (local)
+
+- **The network sees leaders.** `VecEnv(leaders=...)` makes the four draft
+  rounds, each recruitment and a board's leader power ordinary steps, and
+  appends 528 observation and 6 action columns (`engine::schema_leaders`):
+  who has which leader face up, the seat's own two hands, a leader's price
+  and the points it is worth now. `fit_to_tables` grows a base-game
+  checkpoint with zero weights, so it plays cards exactly as before
+  (`test_leaders_model.py`).
+- **Imagined worlds** redraw the leaders in other hands and the box. The ones
+  the seat saw pass by in the draft stay in other hands: at three seats that
+  is 9 of the 12 dealt. A leader another seat sold or buried is not redrawn,
+  a small leak.
+- **The GPU engine plays Leaders** (`gpu_leaders.py`): 12,459 random games at
+  3 to 7 players, both decks, match Rust in every input, score and random
+  number, and search rollouts give the same values on both.
+- **People's Leaders moves.** Dataset leaders-v1: 1,400 / 180 / 160 tables,
+  both decks together (94.6% of val and 92.0% of test tables replay). 125,194
+  train decisions, none unmatched. The draft is hidden, so no model learns
+  people's picks there.
