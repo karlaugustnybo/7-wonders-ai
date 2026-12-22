@@ -43,14 +43,18 @@ def snapshot(page: dict, ring: list[str], viewer: int, dealt: list[list[int]], t
             if str(card["location"]) == "tableau":
                 cards[str(card["locationArg"])].append(bga_games.BGA_CARD_TYPES[int(card["type"])])
         players = {str(key): value for key, value in page["players"].items()}
+        # The effect each stage was, or would be, built for: 1 or 2 by board and stage.
+        effects = page.get("chosenEffectsSides") or {}
         seats = []
         for player in ring:
             about = players[player]
+            sides = effects.get(str(about["wonder"])) or {}
             wins = int(about["victory"])  # a digit per age, the first age last
             seats.append(
                 {
                     "cards": sorted(cards[player]),
                     "stages": int(about["wonderStep"]),
+                    "secondEffects": sum(1 << stage for stage in range(int(about["wonderStep"])) if str(sides.get(str(stage + 1))) == "2"),
                     "coins": int(about["coin"]),
                     "victories": [wins % 10, wins // 10 % 10, wins // 100 % 10],
                     "defeats": int(about["defeat"]),
@@ -163,6 +167,8 @@ def differences(view: dict, shown: dict, hand: list[int] | None, viewer: int) ->
             found.append(f"seat {index}'s cards")
         if seat["stages_built"] != real["stages"]:
             found.append(f"seat {index}'s stages: {seat['stages_built']}, not {real['stages']}")
+        if seat["second_effects"] != real["secondEffects"]:
+            found.append(f"seat {index}'s choice of a stage's effect")
         if seat["coins"] != real["coins"]:
             found.append(f"seat {index}'s coins: {seat['coins']}, not {real['coins']}")
         if leaders is not None and sorted(seat["leaders"]) != sorted(real["leaders"]):

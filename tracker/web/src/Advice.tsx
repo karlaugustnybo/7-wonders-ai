@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Advice as AdviceReply, type Catalog, type CardMove, type CatalogCard, type Game, type Move, type PaymentEvent, type Play, type SearchResult } from "./api";
-import { cardById, leaderById, paymentText } from "./game";
+import { buildsStage, cardById, leaderById, paymentText } from "./game";
 import { CardSymbols } from "./Symbols";
 
 const ROWS_SHOWN = 6;
@@ -380,7 +380,8 @@ export function moveText(catalog: Catalog, move: Move, seat: number, names: stri
   if (move.free === "discard") return `Build ${card} from the discard pile`;
   const paid = paymentText({ kind: move.kind, left: move.left, right: move.right, free: move.free }, seat, names);
   const tail = paid === "no trade" ? "" : ` · ${paid}`;
-  return move.kind === "wonder" ? `Wonder stage ${(move.stage ?? 0) + 1} with ${card}${tail}` : `Play ${card}${tail}`;
+  const effect = move.effect === undefined ? "" : ` for ${move.effect}`;
+  return buildsStage(move.kind) ? `Wonder stage ${(move.stage ?? 0) + 1}${effect} with ${card}${tail}` : `Play ${card}${tail}`;
 }
 
 const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));

@@ -1,7 +1,9 @@
 // The local engine API (python/py7wonders_ml/tracker_api.py). Every request
 // carries the whole game log; the server replays it from scratch.
 
-export type Kind = "build" | "wonder" | "discard";
+/** "wonder_second" builds a stage for the second of the two effects it offers (Carthage). */
+export type StageKind = "wonder" | "wonder_second";
+export type Kind = "build" | StageKind | "discard";
 export type Free = "paid" | "chain" | "wonder";
 
 /** One seat's play on a turn. Others' wonder stages and discards are face down: card null. */
@@ -14,7 +16,7 @@ export interface Play {
   olympia: boolean;
 }
 
-export type LeaderKind = "recruit" | "wonder" | "discard" | "entomb";
+export type LeaderKind = "recruit" | StageKind | "discard" | "entomb";
 
 /** One seat's leader play. Others' wonder stages and sales are face down: leader null. */
 export interface LeaderPlay {
@@ -127,6 +129,8 @@ export interface TrackError {
 
 export interface PlayOption {
   kind: Kind;
+  /** What the stage is built for, where it offers two effects. */
+  effect?: string;
   left: number;
   right: number;
   free: Free;
@@ -134,6 +138,7 @@ export interface PlayOption {
 
 export interface LeaderOption {
   kind: LeaderKind;
+  effect?: string;
   left: number;
   right: number;
 }
@@ -158,6 +163,8 @@ interface MoveBase {
   right: number;
   free: Free | "discard";
   stage?: number;
+  /** What the stage is built for, where it offers two effects. */
+  effect?: string;
   probability: number;
 }
 

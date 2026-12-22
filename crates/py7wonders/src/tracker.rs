@@ -824,6 +824,8 @@ fn seat_view<'py>(py: Python<'py>, state: &GameState, seat: usize) -> PyResult<B
     dict.set_item("wonder", player.wonder.0)?;
     dict.set_item("stages_built", player.wonder_stages.built())?;
     dict.set_item("stages_total", player.wonder_stages.max)?;
+    // A bit per stage built for the second of the two effects it offers.
+    dict.set_item("second_effects", player.wonder_stages.second_mask)?;
     dict.set_item("coins", player.coins)?;
     dict.set_item("shields", player.shields())?;
     dict.set_item("military_points", player.military_points())?;

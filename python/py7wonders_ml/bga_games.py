@@ -71,6 +71,7 @@ BGA_CARD_TYPES = {
     # either way, mirrored, so this mapping also passes hands the way BGA does.
     19: 19, 20: 18,
 }
+STAGE_KINDS = ("wonder", "wonder_second")  # a stage play's kind, by the effect it is built for
 SECOND_EFFECT = 2  # a wonderBuild note's ``side`` when the builder took a stage's second effect
 BANK = "0"  # the payee of a resource bought from the bank (Bilkis)
 STATE_PLAY = 35  # seats choose their cards
@@ -516,7 +517,7 @@ def turn_step(plays: dict[int, dict], built: list[tuple[int, int]]):
         yield {
             "type": "turn",
             "plays": [
-                {"seat": s, "kind": "wonder_second" if e.get("second") else e["kind"], "card": e.get("card"), "left": e.get("left", 0), "right": e.get("right", 0), "olympia": e.get("olympia", False)}
+                {"seat": s, "kind": STAGE_KINDS[1] if e.get("second") else e["kind"], "card": e.get("card"), "left": e.get("left", 0), "right": e.get("right", 0), "olympia": e.get("olympia", False)}
                 for s, e in sorted(plays.items())
             ],
         }

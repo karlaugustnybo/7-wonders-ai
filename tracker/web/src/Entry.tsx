@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, ApiError, type Catalog, type Game, type Play, type PlayOption, type Step, type View } from "./api";
 import { Choices } from "./Choices";
 import { Combobox, type Item } from "./Combobox";
-import { cardById, paymentText, playText, seatsFrom } from "./game";
+import { buildsStage, cardById, paymentText, playText, seatsFrom, stageText } from "./game";
 import { DrawnQuestion } from "./LeaderEntry";
 
 type Question = { kind: "hand" } | { kind: "play"; seat: number } | { kind: "discard_build"; seat: number } | { kind: "drawn" };
@@ -130,7 +130,7 @@ export function Entry({ catalog, game, view, initial, suggested, autoplay, onHan
       const all = await api.options({ ...game, hand: asksHand ? hand : null }, seat, card);
       if (ticket !== request.current) return;
       const mine = seat === viewer;
-      const options = mine ? all : all.filter((o) => o.kind === (card === null ? "wonder" : "build"));
+      const options = mine ? all : all.filter((o) => card === null ? buildsStage(o.kind) : o.kind === "build");
       if (options.length === 0) {
         setMessage(
           card === null
@@ -346,7 +346,7 @@ function fromOption(seat: number, card: number | null, option: PlayOption): Play
 }
 
 function optionText(option: PlayOption, seat: number, names: string[]): string {
-  const what = option.kind === "build" ? "build" : option.kind === "wonder" ? "wonder stage" : "discard";
+  const what = option.kind === "build" ? "build" : buildsStage(option.kind) ? stageText(option) : "discard";
   return option.kind === "discard" ? "discard for 3 coins" : `${what} · ${paymentText(option, seat, names)}`;
 }
 

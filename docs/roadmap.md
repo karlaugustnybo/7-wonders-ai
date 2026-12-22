@@ -638,6 +638,13 @@ validation targets, and the Leaders model cards and test-ledger line exist.
 
 This comes after Leaders (decided 2026-12-18).
 
+**Status 2026-12-22.** The boards are Carthage alone: Ur needs Edifice, Rome
+and Abu Simbel came with Leaders. The engine, the trainer
+(`--additional-wonders`), the converter, the datasets (`additional-v1`,
+`leaders-all-v1`) and the live tracker play it; 96% of the recorded tables
+replay to BGA's scores. Open: the GPU engine, the fine-tuned agent
+(`aw1-forks` is training) and the people models.
+
 - **Inventory the boards.** List BGA's additional boards from the snapshot
   and check each against `content`.
   - Rome's powers act on leaders, so it is only playable with Leaders.

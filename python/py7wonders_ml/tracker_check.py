@@ -10,7 +10,8 @@ them. At each update BGA waits for the viewer, the hand must be right and the
 table must be ready for advice. With ``--break``, one update of each table is
 also damaged (dropped, or a play turned into something unknown): the table
 must then come from BGA's page and still be the right one. ``--leaders``
-plays tables of the Leaders expansion instead.
+plays tables of the Leaders expansion instead, ``--additional`` base-game
+tables dealt with the additional wonders (Carthage).
 
 It writes nothing and reads no BGA page: the page is made from the finished
 game's state, as BGA would show it.
@@ -36,7 +37,7 @@ from . import bga_games, bga_leaders, bga_leaders_live, bga_own, bga_page, bga_t
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 TABLES = DATA / "bga-live" / "tables"
-LEADERS_TABLES = DATA / "bga-snapshots" / "2026-12-18" / "tables"
+EXPANSION_TABLES = DATA / "bga-snapshots" / "2026-12-18" / "tables"
 BGA_TYPE = {engine: kind for kind, engine in bga_games.BGA_CARD_TYPES.items()}
 LEADER_TYPE = {engine: kind for kind, engine in bga_leaders.LEADERS.items()}
 ROMA_NIGHT = {wonder for wonder, name, side, *_ in py7wonders.leader_catalog(False)[1] if (name, side) == ("Roma", "night")}
@@ -47,14 +48,17 @@ TELLING = ("cardsPlayed", "gameStateChange", "message")  # notes after which a t
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tables", type=Path, help="folder of bga_watch table records")
-    ap.add_argument("--leaders", action="store_true", help="tables of the Leaders expansion")
+    kinds = ap.add_mutually_exclusive_group()
+    kinds.add_argument("--leaders", action="store_true", help="tables of the Leaders expansion")
+    kinds.add_argument("--additional", action="store_true", help="base-game tables dealt with the additional wonders")
     ap.add_argument("--seconds", type=float, default=50.0, help="how long to go on")
     ap.add_argument("--seed", type=int, default=0, help="which tables, seats and damage")
     ap.add_argument("--break", dest="damage", action="store_true", help="damage each log once: the page must take over")
     args = ap.parse_args(argv)
     rng, own = random.Random(args.seed), bga_own.load()
-    paths = bga_watch.record_paths(args.tables or (LEADERS_TABLES if args.leaders else TABLES))
+    paths = bga_watch.record_paths(args.tables or (EXPANSION_TABLES if args.leaders or args.additional else TABLES))
     rng.shuffle(paths)
+    variants = bga_leaders.VARIANTS if args.leaders else split.REPLAYABLE["additional-wonders"] if args.additional else None
     ends = time.monotonic() + args.seconds
     counts: collections.Counter = collections.Counter()
     troubles: collections.Counter = collections.Counter()
@@ -63,7 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         if time.monotonic() > ends:
             break
         record = bga_watch.read_record(path)
-        if own.holds(record) or not (leaders_game(record) if args.leaders else bga_games.finished_base_game(record)):
+        if own.holds(record) or not (bga_games.finished_base_game(record) if variants is None else finished_expansion_game(record, variants)):
             continue
         table = leaders_table(record, rng) if args.leaders else live_table(record, rng)
         if table is None:
@@ -80,9 +84,9 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{count:5d}  {trouble}  e.g. {examples[trouble]}")
 
 
-def leaders_game(record: dict) -> bool:
-    """A finished Leaders table outside the test split, which stays sealed."""
-    return bool(record.get("complete")) and split.variant(record) in bga_leaders.VARIANTS and split.split_of(record["table"]["id"]) != "test"
+def finished_expansion_game(record: dict, variants) -> bool:
+    """A finished table of one of ``variants`` outside the test split, which stays sealed."""
+    return bool(record.get("complete")) and split.variant(record) in variants and split.split_of(record["table"]["id"]) != "test"
 
 
 class LiveTable:
@@ -327,7 +331,7 @@ def wrong(reading: bga_table.Reading, truth: dict, page_due: bool) -> str | None
     for seat, (mine, real) in enumerate(zip(view["seats"], truth["seats"], strict=True)):
         # The page does not say how many leaders the others hold: Roma may have passed up a recruitment.
         unsure = "snapshot" in game and seat != viewer and wonders[seat] in ROMA_NIGHT
-        for key in ("coins", "stages_built", "shields", "military_points", "leader_hand_size"):
+        for key in ("coins", "stages_built", "second_effects", "shields", "military_points", "leader_hand_size"):
             if mine[key] != real[key] and not (unsure and key == "leader_hand_size"):
                 return f"a seat's {key} are wrong"
         for key in ("cards", "leaders"):
@@ -339,10 +343,11 @@ def wrong(reading: bga_table.Reading, truth: dict, page_due: bool) -> str | None
 def page_of(table: LiveTable, truth: dict, packets: list[dict]) -> dict:
     """BGA's page for the table as it really stands."""
     ring = table.setup["playerorder"]
-    tableau, players = [], {}
+    tableau, players, effects = [], {}, {}
     for player, seat in zip(ring, truth["seats"], strict=True):
         tableau += [{"type": str(BGA_TYPE[card]), "location": "tableau", "locationArg": player} for card in seat["cards"]]
         won, lost = seat["victories"], seat["defeats"]
+        effects[str(table.setup["players"][player]["wonder"])] = {str(stage + 1): 1 + (seat["second_effects"] >> stage & 1) for stage in range(seat["stages_total"])}
         players[player] = {"wonder": table.setup["players"][player]["wonder"], "coin": seat["coins"], "wonderStep": seat["stages_built"], "victory": won[0] + 10 * won[1] + 100 * won[2], "defeat": lost}
     hand = [{"id": str(place), "type": str(BGA_TYPE[card])} for place, card in enumerate(truth["hand"])]
     leaders = None
@@ -363,6 +368,7 @@ def page_of(table: LiveTable, truth: dict, packets: list[dict]) -> dict:
         "discardCount": truth["discarded"],
         "gamestate": {"id": truth["state"], "active_player": table.me},
         "leaders": leaders,
+        "chosenEffectsSides": effects,
         "cardChosen": {"card_id": None},
         "packet": bga_table.last_packet(packets),
     }

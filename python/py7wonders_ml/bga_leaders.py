@@ -230,7 +230,7 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
     for s in second:
         if plays.get(s, {}).get("kind") != "wonder":
             raise Skip("a stage's effect without its stage")
-        plays[s]["kind"] = "wonder_second"
+        plays[s]["kind"] = bga_games.STAGE_KINDS[1]
     return {
         "type": "leader_power" if STATE_ROMA_RECRUITS in states else "recruit",
         "plays": [{"seat": s, "left": 0, "right": 0, **play} for s, play in sorted(plays.items())],

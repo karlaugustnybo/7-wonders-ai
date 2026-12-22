@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, ApiError, type Catalog, type Game, type LeaderOption, type LeaderPlay, type Step, type View } from "./api";
 import { Choices } from "./Choices";
 import { Combobox, type Item } from "./Combobox";
-import { leaderById, leaderCostText, leaderPlayText, paymentText, seatsFrom } from "./game";
+import { buildsStage, leaderById, leaderCostText, leaderPlayText, paymentText, seatsFrom, stageText } from "./game";
 
 type Question = { kind: "draft_hand" } | { kind: "keep" } | { kind: "play"; seat: number } | { kind: "drawn" };
 
@@ -123,11 +123,11 @@ export function LeaderEntry({ catalog, game, view, initial, onCommit, onCancel, 
       if (ticket !== request.current) return;
       const mine = seat === viewer;
       // Others play face up only to recruit or entomb; a face-down leader can only go to a stage here.
-      const options = mine ? all : all.filter((o) => (leader === null ? o.kind === "wonder" : o.kind === "recruit" || o.kind === "entomb"));
+      const options = mine ? all : all.filter((o) => (leader === null ? buildsStage(o.kind) : o.kind === "recruit" || o.kind === "entomb"));
       if (options.length === 0) {
         setMessage(noOptionText(seat, leader));
       } else if (options.length === 1 && (!mine || view.next === "leader_power")) {
-        answer(seat, { seat, leader, ...options[0]! });
+        answer(seat, fromOption(seat, leader, options[0]!));
       } else {
         setChoosing({ seat, leader, options });
       }
@@ -268,7 +268,7 @@ export function LeaderEntry({ catalog, game, view, initial, onCommit, onCancel, 
                 initial={choosing.options.findIndex((o) => o.kind === "recruit")}
                 label="How the leader was played"
                 text={(option) => optionText(option, choosing.seat, names)}
-                onPick={(option) => answer(choosing.seat, { seat: choosing.seat, leader: choosing.leader, ...option })}
+                onPick={(option) => answer(choosing.seat, fromOption(choosing.seat, choosing.leader, option))}
                 onBack={() => setChoosing(null)}
               />
             </>
@@ -396,6 +396,10 @@ function questionsFor(view: View, viewer: number, players: number): Question[] {
   return drawing ? [...plays, { kind: "drawn" }] : plays;
 }
 
+function fromOption(seat: number, leader: number | null, { kind, left, right }: LeaderOption): LeaderPlay {
+  return { seat, leader, kind, left, right };
+}
+
 function optionText(option: LeaderOption, seat: number, names: string[]): string {
   switch (option.kind) {
     case "recruit":
@@ -405,6 +409,7 @@ function optionText(option: LeaderOption, seat: number, names: string[]): string
     case "discard":
       return "discard for 3 coins";
     case "wonder":
-      return `wonder stage · ${paymentText({ kind: "wonder", left: option.left, right: option.right, free: "paid" }, seat, names)}`;
+    case "wonder_second":
+      return `${stageText(option)} · ${paymentText({ kind: "wonder", left: option.left, right: option.right, free: "paid" }, seat, names)}`;
   }
 }

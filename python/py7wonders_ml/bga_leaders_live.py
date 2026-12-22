@@ -221,7 +221,7 @@ def whole_log(found: LeaderNotes, steps: list[dict], wonders: list[int], viewer:
 def attach_draw(steps: list[dict], drawn: list[int], viewer: int) -> None:
     """Roma (Night) draws with its first stage, whatever was used for it."""
     for step in steps:
-        if any(play["seat"] == viewer and play["kind"] == "wonder" for play in step.get("plays", [])):
+        if any(play["seat"] == viewer and play["kind"] in bga_games.STAGE_KINDS for play in step.get("plays", [])):
             step["drawn"] = drawn
             if step["type"] == "recruit":  # the hand from before the draw
                 step["hand"] = [leader for leader in step["hand"] if leader not in drawn]

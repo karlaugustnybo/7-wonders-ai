@@ -1,4 +1,4 @@
-import type { Catalog, CatalogCard, CatalogLeader, CatalogWonder, Game, LeaderPlay, Play, PlayOption, Step } from "./api";
+import type { Catalog, CatalogCard, CatalogLeader, CatalogWonder, Game, LeaderPlay, Play, PlayOption, StageKind, Step } from "./api";
 
 export const TURNS_PER_AGE = 6;
 const STORAGE_KEY = "seven-wonders-tracker:v1";
@@ -103,6 +103,16 @@ export function paymentText(option: Pick<PlayOption, "kind" | "left" | "right" |
   return parts.length === 0 ? "no trade" : parts.join(" · ");
 }
 
+/** Whether a play of this kind builds a wonder stage. */
+export function buildsStage(kind: string): kind is StageKind {
+  return kind === "wonder" || kind === "wonder_second";
+}
+
+/** "wonder stage", with what it is built for where it offers two effects. */
+export function stageText(option: { effect?: string }): string {
+  return option.effect === undefined ? "wonder stage" : `wonder stage for ${option.effect}`;
+}
+
 export function playOption(play: Play): PlayOption {
   return { kind: play.kind, left: play.left, right: play.right, free: play.olympia ? "wonder" : "paid" };
 }
@@ -114,8 +124,8 @@ export function playText(catalog: Catalog, play: Play, names: string[]): string 
     const paid = paymentText(playOption(play), play.seat, names);
     return paid === "no trade" ? `${card}` : `${card} · ${paid}`;
   }
-  const what = play.kind === "wonder" ? "wonder stage" : "discard";
-  const trade = play.kind === "wonder" ? paymentText(playOption(play), play.seat, names) : "no trade";
+  const what = buildsStage(play.kind) ? "wonder stage" : "discard";
+  const trade = buildsStage(play.kind) ? paymentText(playOption(play), play.seat, names) : "no trade";
   const tail = trade === "no trade" || play.kind === "discard" ? "" : ` · ${trade}`;
   return card === null ? `${what}${tail}` : `${what} with ${card}${tail}`;
 }

@@ -98,7 +98,7 @@ import torch  # noqa: E402
 
 import py7wonders  # noqa: E402
 
-from . import action_net, bga_page, bga_table, trainer  # noqa: E402
+from . import action_net, bga_games, bga_page, bga_table, trainer  # noqa: E402
 from .personas import Persona  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -179,7 +179,17 @@ NIGHT_SHARE_PLAYERS = {3: 0.674, 4: 0.632, 5: 0.763, 6: 0.719, 7: 0.771}
 LEADERS_NIGHT_SHARE_MEAN = 0.711
 LEADERS_NIGHT_SHARE_BOARD = {"Abu Simbel": 0.366, "Alexandria": 0.683, "Babylon": 0.766, "Ephesos": 0.824, "Gizah": 0.782, "Halikarnassos": 0.758, "Olympia": 0.689, "Rhodos": 0.808, "Roma": 0.706}
 LEADERS_NIGHT_SHARE_PLAYERS = {3: 0.688, 4: 0.698, 5: 0.730, 6: 0.745, 7: 0.762}
+# Carthage, one of BGA's additional wonders, at any table: 713 seats of
+# additional-v1's train split.
+ADDITIONAL_NIGHT_SHARE_BOARD = {"Carthage": 0.562}
 SIDES = ("day", "night")
+# The two effects a stage offers, by board and stage index: the builder takes
+# the first with a "wonder" play, the second with "wonder_second". What the
+# stage gives either way is left out.
+STAGE_CHOICES = {
+    ("Carthage", "day"): {1: ("7 coins", "1 shield")},
+    ("Carthage", "night"): {0: ("7 coins", "2 shields"), 1: ("a build from the discard", "any science symbol")},
+}
 # Worlds per side: a side is picked once a game, and 2048 worlds take 2 s at
 # four seats, 4 s at seven; there a gap of 0.01 in rank score (0 to 1) is
 # about z = 1.
@@ -252,12 +262,13 @@ def catalog() -> dict:
     cards, wonders = py7wonders.catalog()
     leaders, leader_wonders = py7wonders.leader_catalog(expert=True)
     basic = {leader[0] for leader in py7wonders.leader_catalog()[0]}
+    boards = [*wonders, *py7wonders.additional_boards()]
     return {
         "cards": [
             {"id": i, "name": n, "age": a, "colour": c, "effects": [{"kind": k, "n": m, "names": ns} for k, m, ns in e]}
             for i, n, a, c, e in cards
         ],
-        "wonders": [{"id": i, "name": n, "side": s} for i, n, s in wonders],
+        "wonders": [{"id": i, "name": n, "side": s} for i, n, s in boards],
         "leaders": [
             {"id": i, "name": n, "cost": c, "expert": i not in basic, "effects": [{"kind": k, "n": m, "names": ns} for k, m, ns in e]}
             for i, n, c, e in leaders
@@ -294,7 +305,8 @@ def play_options(body: dict) -> dict:
         options = py7wonders.play_options(state, seat, card)
     except ValueError as error:
         raise BadGame(None, str(error)) from None
-    return {"options": [{"kind": k, "left": left, "right": right, "free": f} for k, left, right, f in options]}
+    effects = stage_effects(state, seat)
+    return {"options": [{"kind": k, "left": left, "right": right, "free": f, **effects.get(k, {})} for k, left, right, f in options]}
 
 
 def leader_options(body: dict) -> dict:
@@ -307,7 +319,18 @@ def leader_options(body: dict) -> dict:
         options = py7wonders.leader_play_options(state, seat, leader)
     except ValueError as error:
         raise BadGame(None, str(error)) from None
-    return {"options": [{"kind": k, "left": left, "right": right} for k, left, right in options]}
+    effects = stage_effects(state, seat)
+    return {"options": [{"kind": k, "left": left, "right": right, **effects.get(k, {})} for k, left, right in options]}
+
+
+def stage_effects(state, seat: int) -> dict[str, dict]:
+    """What to add to a stage play of ``seat``'s now, by its kind: the
+    ``effect`` it is built for, if its next stage offers two."""
+    city = py7wonders.table_view(state, seat)["seats"][seat]
+    boards = [*py7wonders.catalog()[1], *py7wonders.leader_catalog()[1], *py7wonders.additional_boards()]
+    board = next((name, side) for index, name, side in boards if index == city["wonder"])
+    choice = STAGE_CHOICES.get(board, {}).get(city["stages_built"])
+    return {} if choice is None else {kind: {"effect": effect} for kind, effect in zip(bga_games.STAGE_KINDS, choice, strict=True)}
 
 
 def track(game, before: int | None = None) -> py7wonders.GameState:
@@ -741,7 +764,7 @@ class Advisor:
         rollouts, opponents = self.rollout_opponents(body, model)
         worlds = checked_int(body.get("worlds", SIDES_WORLDS_DEFAULT), "worlds", 1, WORLDS_MAX)
         # The Leaders boards; a base game that names one failed to replay above.
-        boards = [*py7wonders.catalog()[1], *py7wonders.leader_catalog()[1]]
+        boards = [*py7wonders.catalog()[1], *py7wonders.leader_catalog()[1], *py7wonders.additional_boards()]
         name_of = {index: name for index, name, _ in boards}
         wonder_id = {(name, side): index for index, name, side in boards}
         viewer = game["viewer"]
@@ -887,7 +910,7 @@ def night_share(board: str, players: int, leaders: bool) -> float:
     if leaders:
         of_board, of_players, mean = LEADERS_NIGHT_SHARE_BOARD, LEADERS_NIGHT_SHARE_PLAYERS, LEADERS_NIGHT_SHARE_MEAN
     logit = lambda share: np.log(share / (1 - share))  # noqa: E731
-    odds = logit(of_board[board]) + logit(of_players[players]) - logit(mean)
+    odds = logit({**of_board, **ADDITIONAL_NIGHT_SHARE_BOARD}[board]) + logit(of_players[players]) - logit(mean)
     return float(1 / (1 + np.exp(-odds)))
 
 
@@ -1028,9 +1051,10 @@ def other_split(state, players: int, viewer: int, move: dict) -> tuple[int, int]
     env.reset()
     env.restore(state)
     plans = []
-    kind, item = ("wonder_leader", move["leader"]) if "leader" in move else (move["kind"], move["card"])
+    stage = move["kind"] in bga_games.STAGE_KINDS
+    kind, item = ("wonder_leader", move["leader"]) if "leader" in move else ("wonder" if stage else move["kind"], move["card"])
     for action in env.legal_actions(viewer):
-        if action[0] == kind and action[1] == item and (kind == "build" or action[2] == move["stage"]):
+        if action[0] == kind and action[1] == item and (not stage or bga_games.STAGE_KINDS[action[6]] == move["kind"]):
             plans.append(action[2] if kind == "build" else action[3])
     listed = next(plan for plan in plans if (plan[3], plan[4], plan[5]) == (move["left"], move["right"], move["free"]))
     # A plan is (.., .., coins in all, coins left, coins right, how it is free).
@@ -1218,10 +1242,13 @@ LEADER_PLAY_KINDS = {"discard_leader": "discard", "wonder_leader": "wonder"}
 def describe_actions(state, players: int, viewer: int, canonical: bool) -> list[dict]:
     """The viewer's legal moves in the order the network scores them. A
     move on a leader step has the ``leader`` it plays and no card; its kind
-    is the log's ("keep", "recruit", "discard", "wonder" or "entomb")."""
+    is the log's ("keep", "recruit", "discard", "wonder" or "entomb"). A
+    stage's second effect is a move of its own, "wonder_second"; where a
+    stage offers two, ``effect`` says which."""
     env = py7wonders.SevenWondersEnv(players=players, seed=0)
     env.reset()
     env.restore(state)
+    effects = stage_effects(state, viewer)
     actions = []
     for action in env.legal_actions(viewer, canonical=canonical):
         kind, card = action[0], action[1]
@@ -1233,7 +1260,8 @@ def describe_actions(state, players: int, viewer: int, canonical: bool) -> list[
             payment = action[2] if kind == "build" else action[3]
             described.update(left=payment[3], right=payment[4], free=payment[5])
         if kind == "wonder":
-            described["stage"] = action[2]
+            described.update(stage=action[2], kind=bga_games.STAGE_KINDS[action[6]])
+            described.update(effects.get(described["kind"], {}))
         actions.append(described)
     return actions
 

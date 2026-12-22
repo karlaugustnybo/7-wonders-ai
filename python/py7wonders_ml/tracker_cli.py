@@ -57,7 +57,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bga_own, bga_table, bga_watch, figlet_letters, narrow_letters, scene_motion, wonder_scenes
+from . import bga_games, bga_own, bga_table, bga_watch, figlet_letters, narrow_letters, scene_motion, wonder_scenes
 
 SERVER_DEFAULT = "http://127.0.0.1:8765"
 SERVER_LOG = Path(tempfile.gettempdir()) / "7wonders-tracker-server.log"  # of a server started here
@@ -1058,8 +1058,9 @@ def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
     if move["free"] == "discard":
         return "build from the pile", card, discard_look(catalog, move["card"], game.get("pile"))
     paid = payment_text(move, game, pay=True) or "no trade needed"
-    if move["kind"] == "wonder":
-        return "build", f"Wonder {move.get('stage', 0) + 1}", f"bury {card}{BAND_SEP}{paid}"
+    if move["kind"] in bga_games.STAGE_KINDS:
+        effect = f"for {move['effect']}{BAND_SEP}" if "effect" in move else ""
+        return "build", f"Wonder {move.get('stage', 0) + 1}", f"{effect}bury {card}{BAND_SEP}{paid}"
     return "build", card, paid
 
 
@@ -1073,8 +1074,9 @@ def row_name(catalog: Catalog, move: dict, game: dict) -> tuple[str, str]:
         place = pile_place(move["card"], game.get("pile"))
         return card, f"{place} in the pile" if place else "from the pile"
     paid = payment_text(move, game, pay=False)
-    if move["kind"] == "wonder":
-        return f"Wonder {move.get('stage', 0) + 1}", f"bury {card}" + (f", {paid}" if paid else "")
+    if move["kind"] in bga_games.STAGE_KINDS:
+        effect = f"{move['effect']}, " if "effect" in move else ""
+        return f"Wonder {move.get('stage', 0) + 1}", f"{effect}bury {card}" + (f", {paid}" if paid else "")
     return card, paid or "no trade"
 
 
@@ -1597,15 +1599,15 @@ def ranked_moves(search: Search, lead: int) -> list[int]:
 
 
 def move_lines(model: Model, search: Search, lead: int, width: int, now: float) -> list[Line]:
-    """The best few different moves. A wonder stage shows once, under the
-    best card to bury."""
+    """The best few different moves. A wonder stage shows once for each effect
+    it offers, under the best card to bury."""
     game = model.game
     assert game is not None
     shown: list[int] = []
     seen = set()
     for i in ranked_moves(search, lead):
         move = search.actions[i]
-        kind = "wonder" if move["kind"] == "wonder" else (move["kind"], move["card"], move.get("leader"))
+        kind = move["kind"] if move["kind"] in bga_games.STAGE_KINDS else (move["kind"], move["card"], move.get("leader"))
         if kind not in seen and len(shown) < MOVES_SHOWN and (not search.results or search.results[i] is not None):
             seen.add(kind)
             shown.append(i)
@@ -1916,9 +1918,9 @@ def prediction(model: Model, seat: int) -> tuple[int, int, float] | None:
 
 def play_name(catalog: Catalog, kind: str, card: int | None, bga: bool) -> str:
     if card is None:  # face down
-        return "wonder stage" if kind == "wonder" else "discard"
+        return "wonder stage" if kind in bga_games.STAGE_KINDS else "discard"
     name = catalog.card_name(card, bga)
-    return name if kind == "build" else f"wonder with {name}" if kind == "wonder" else f"discard {name}"
+    return name if kind == "build" else f"wonder with {name}" if kind in bga_games.STAGE_KINDS else f"discard {name}"
 
 
 # ---- The app: threads post events, the screen loop applies them ----------------------------

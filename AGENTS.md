@@ -210,6 +210,13 @@ checks it against Rust; run it after any change to a leader's rule).
 People models for it are fitted on `split build --variant leaders`'s tables,
 labelled by `people_label` like the base game's.
 
+`--additional-wonders` (trainer and `search-arena`) adds BGA's additional
+wonders, which is Carthage, to the boards dealt, at base and Leaders tables
+alike. Some of its stages offer two effects: the second is a move of its own
+(option 1 in the engine, play kind `wonder_second` in logs and labels). The GPU
+engine does not play it yet. `split build --variant additional-wonders` and
+`leaders-all` freeze datasets of those tables.
+
 `VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
 GIL while stepping, and re-deals finished tables. `observe` returns actions
 back to back (no padding) and encodes only the seats a mask selects:
@@ -292,7 +299,8 @@ cd python && uv run python -m py7wonders_ml.tracker_check            # real tabl
 cd python && uv run python -m py7wonders_ml.tracker_check --break    # with damaged logs
 ```
 
-and both again with `--leaders`, which plays recorded Leaders tables. It plays
+and both again with `--leaders`, which plays recorded Leaders tables, and with
+`--additional`, tables dealt with BGA's additional wonders. It plays
 recorded tables update by update from a random seat; a handful in a thousand,
 whose log no game explains, may need the page. Never fix the reader against one
 live game alone.

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type Catalog, type Game, type Kind, type PlayRating, type Review as ReviewReply } from "./api";
-import { cardById } from "./game";
+import { buildsStage, cardById } from "./game";
 import { percent } from "./Advice";
 
 /** Below this share of the network's favourite, a play reads as a slip. */
@@ -58,9 +58,9 @@ export function Review({ catalog, game }: Props) {
 }
 
 function PlayChip({ catalog, kind, card }: { catalog: Catalog; kind: Kind; card: number | null }) {
-  if (card === null) return <span className="chip face">{kind === "wonder" ? "wonder stage" : "discard"}</span>;
+  if (card === null) return <span className="chip face">{buildsStage(kind) ? "wonder stage" : "discard"}</span>;
   const found = cardById(catalog, card);
-  const verb = kind === "build" ? "" : kind === "wonder" ? "stage with " : "discard ";
+  const verb = kind === "build" ? "" : buildsStage(kind) ? "stage with " : "discard ";
   return (
     <span className={`chip ${found.colour}`}>
       {verb}
@@ -72,7 +72,7 @@ function PlayChip({ catalog, kind, card }: { catalog: Catalog; kind: Kind; card:
 function bestText(catalog: Catalog, best: PlayRating["best"]): string {
   const name = cardById(catalog, best.card).name;
   if (best.kind === "discard") return `discard ${name}`;
-  return best.kind === "wonder" ? `wonder stage with ${name}` : name;
+  return buildsStage(best.kind) ? `wonder stage with ${name}` : name;
 }
 
 function ordinal(n: number): string {

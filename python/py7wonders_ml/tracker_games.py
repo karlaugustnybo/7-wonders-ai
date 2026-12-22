@@ -25,6 +25,7 @@ from pathlib import Path  # noqa: E402
 
 import py7wonders  # noqa: E402
 
+from . import bga_games  # noqa: E402
 from .tracker_api import GAMES_DIR, BadGame, track  # noqa: E402
 
 TURNS_PER_AGE = 6
@@ -51,6 +52,7 @@ def dump(record: dict) -> dict:
     """The saved ``record`` with card, board and seat names filled in."""
     game = record["game"]
     cards_raw, wonders_raw = py7wonders.catalog()
+    wonders_raw = [*wonders_raw, *py7wonders.leader_catalog()[1], *py7wonders.additional_boards()]
     cards = {i: name for i, name, *_ in cards_raw}
     wonders = {i: f"{name} ({side})" for i, name, side in wonders_raw}
     names = [p["name"] for p in game["players"]]
@@ -108,8 +110,9 @@ def same_move(action: dict, play: dict) -> bool:
 
 def action_text(action: dict, cards: dict[int, str], names: list[str], viewer: int) -> str:
     text = play_text({**action, "seat": viewer}, cards, names)
-    if action["kind"] == "wonder":
-        text = text.replace("wonder ", f"wonder stage {action.get('stage', 0) + 1} with ", 1)
+    if action["kind"] in bga_games.STAGE_KINDS:
+        effect = f" for {action['effect']}" if "effect" in action else ""
+        text = text.replace(f"{action['kind']} ", f"wonder stage {action.get('stage', 0) + 1}{effect} with ", 1)
     return text + (f" [free: {action['free']}]" if action.get("free") not in (None, "paid") else "")
 
 

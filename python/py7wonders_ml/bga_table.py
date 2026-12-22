@@ -83,7 +83,7 @@ const call = (url, kind) => page.evaluate(async ([url, kind]) => {
         const players = Object.fromEntries(Object.entries(data.players).map(([id, p]) => [id, {name: p.name, wonder: p.wonder}]));
         return {body: {players, playerorder: data.playerorder, neighbours: data.neighbours, leaders: data.is_leaders, edifice: data.is_edifice, page: {
           players: data.players, tableau: data.tableau, hand: data.hand, age: data.age, discardCount: data.discardCount,
-          gamestate: data.gamestate, cardChosen: data.cardChosen, leaders: data.leaders, packet: (data.notifications || {}).last_packet_id}}};
+          gamestate: data.gamestate, cardChosen: data.cardChosen, chosenEffectsSides: data.chosenEffectsSides, leaders: data.leaders, packet: (data.notifications || {}).last_packet_id}}};
       }
     }
     return {error: 'could not read the game page'};
