@@ -33,6 +33,9 @@ use crate::tracker::leaders::deck as leader_deck;
 pub struct Seat {
     pub cards: Vec<CardId>,
     pub stages: u8,
+    /// The built stages whose second effect was taken (Carthage), one bit
+    /// per stage index.
+    pub second_effects: u8,
     pub coins: u16,
     /// Military victories won in each age.
     pub victories: [u8; 3],
@@ -204,6 +207,14 @@ fn place_city(state: &mut GameState, seat: PlayerId, city: &Seat) -> Result<(), 
     if city.stages > stages {
         return Err(format!("a board of {stages} stages has {}", city.stages));
     }
+    let wonder = state.wonder_def(state.player(seat).wonder);
+    let no_choice = (0..8u8).find(|&stage| {
+        let offers = stage < city.stages && wonder.stage_options(usize::from(stage)) > 1;
+        city.second_effects >> stage & 1 == 1 && !offers
+    });
+    if let Some(stage) = no_choice {
+        return Err(format!("stage {} gave no second effect", stage + 1));
+    }
     let registry = Arc::clone(&state.leaders);
     for &leader in &city.leaders {
         apply_leader_effect(state, seat, &registry.get(leader).effect, leader);
@@ -214,7 +225,7 @@ fn place_city(state: &mut GameState, seat: PlayerId, city: &Seat) -> Result<(), 
         .player_mut(seat)
         .entombed_leaders
         .clone_from(&city.entombed);
-    place_without_cost(state, seat, &city.cards, city.stages);
+    place_without_cost(state, seat, &city.cards, city.stages, city.second_effects);
     Ok(())
 }
 

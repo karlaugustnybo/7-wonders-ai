@@ -68,7 +68,7 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
     let mut wonder_vp = 0i16;
     let wonder = state.wonder_def(p.wonder);
     for stage in p.wonder_stages.built_stages() {
-        for eff in &wonder.stage(stage as usize).unwrap().effects {
+        for eff in wonder.stage_effects(stage as usize, p.wonder_stages.option(stage)) {
             if let crate::effects::Effect::VictoryPoints(n) = eff {
                 wonder_vp += n;
             }

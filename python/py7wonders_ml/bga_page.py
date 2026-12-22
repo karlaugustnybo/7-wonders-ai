@@ -137,7 +137,7 @@ def table(wonders: list[int], viewer: int, shown: dict, hand: list[int] | None =
     hands = [list(cards) for cards in shown["hands"]]
     if hand is not None:
         hands[viewer] = hand
-    seats = [(seat["cards"], seat["stages"], seat["coins"], seat["victories"], seat["defeats"]) for seat in shown["seats"]]
+    seats = [(seat["cards"], seat["stages"], seat["coins"], seat["victories"], seat["defeats"], seat.get("secondEffects", 0)) for seat in shown["seats"]]
     leaders = shown.get("leaders")  # a base game saved before there were any has none
     if leaders is not None:
         each = [(seat["leaders"], seat["entombed"]) for seat in shown["seats"]]

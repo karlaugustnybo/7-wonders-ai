@@ -51,6 +51,27 @@ impl WonderDefinition {
     pub fn stage(&self, index: usize) -> Option<&WonderStage> {
         self.stages.get(index)
     }
+
+    /// How many ways stage `index` can be built: 2 where its builder picks
+    /// one of two effects (Carthage), otherwise 1.
+    pub fn stage_options(&self, index: usize) -> u8 {
+        match self.stages[index].effects.as_slice() {
+            [Effect::OneOf(options)] => options.len() as u8,
+            _ => 1,
+        }
+    }
+
+    /// What building stage `index` gives with its `option`-th choice; an
+    /// ordinary stage has only option 0.
+    pub fn stage_effects(&self, index: usize, option: u8) -> &[Effect] {
+        match self.stages[index].effects.as_slice() {
+            [Effect::OneOf(options)] => options[option as usize],
+            effects => {
+                assert_eq!(option, 0, "an ordinary stage offers no choice");
+                effects
+            }
+        }
+    }
 }
 
 /// Registry of wonder definitions.
@@ -114,6 +135,9 @@ impl WonderRegistry {
 pub struct StageState {
     /// Built stages, one bit per stage index.
     pub built_mask: u8,
+    /// Built stages whose builder took the second of two effects
+    /// ([`WonderDefinition::stage_options`]), one bit per stage index.
+    pub second_mask: u8,
     /// Stages on the board.
     pub max: u8,
     /// Stages may be built in any order (Siracusa); otherwise left to right.
@@ -125,14 +149,22 @@ impl StageState {
         assert!(max <= 8, "a board has at most 8 stages");
         StageState {
             built_mask: 0,
+            second_mask: 0,
             max,
             any_order: false,
         }
     }
 
-    pub fn build(&mut self, stage: u8) {
+    pub fn build(&mut self, stage: u8, option: u8) {
         assert!(self.can_build(stage), "stage {stage} is not buildable");
+        assert!(option < 2, "a stage offers at most two effects");
         self.built_mask |= 1 << stage;
+        self.second_mask |= option << stage;
+    }
+
+    /// The effect taken when `stage` was built.
+    pub fn option(&self, stage: u8) -> u8 {
+        self.second_mask >> stage & 1
     }
 
     pub fn is_built(&self, stage: u8) -> bool {

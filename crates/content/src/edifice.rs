@@ -150,8 +150,8 @@ static UR_NIGHT: &[(Cost, &[Effect])] = &[
     ),
 ];
 
-// Carthage (start Ore): a choice is made when the stage is built and the
-// other effect is lost.
+// Carthage (start Ore): whoever builds the stage picks one effect with the
+// card they bury, and the other is lost. Playable without the expansion.
 static CARTHAGE_DAY: &[(Cost, &[Effect])] = &[
     (c(0, 2, 0, 0, 0, 0, 0), &[Effect::VictoryPoints(3)]),
     (
@@ -182,19 +182,31 @@ static CARTHAGE_NIGHT: &[(Cost, &[Effect])] = &[
 ];
 
 pub fn edifice_wonders() -> Vec<RawWonder> {
-    let board = |name, side, stages, resource| RawWonder {
+    let board = |name, expansion, side, stages, resource| RawWonder {
         name,
         side,
-        expansion: "edifice",
+        expansion,
         stages,
         base_resource: Some(resource),
         power: &[],
     };
     vec![
-        board("Ur", WonderSide::Day, UR_DAY, Resource::Wood),
-        board("Ur", WonderSide::Night, UR_NIGHT, Resource::Wood),
-        board("Carthage", WonderSide::Day, CARTHAGE_DAY, Resource::Ore),
-        board("Carthage", WonderSide::Night, CARTHAGE_NIGHT, Resource::Ore),
+        board("Ur", "edifice", WonderSide::Day, UR_DAY, Resource::Wood),
+        board("Ur", "edifice", WonderSide::Night, UR_NIGHT, Resource::Wood),
+        board(
+            "Carthage",
+            "additional",
+            WonderSide::Day,
+            CARTHAGE_DAY,
+            Resource::Ore,
+        ),
+        board(
+            "Carthage",
+            "additional",
+            WonderSide::Night,
+            CARTHAGE_NIGHT,
+            Resource::Ore,
+        ),
     ]
 }
 

@@ -342,6 +342,9 @@ pub struct ExpansionSet {
     /// Promo guilds (Architects; Mourners with Cities). Off by default, so
     /// standard games keep the boxed guild pool.
     pub promos: bool,
+    /// Deal Carthage without the Edifice expansion it ships in (BGA's
+    /// "additional wonders"; the rulebook allows it with any expansion).
+    pub additional_wonders: bool,
 }
 
 impl ExpansionSet {
@@ -354,6 +357,7 @@ impl ExpansionSet {
         great_projects: false,
         expert_leaders: false,
         promos: false,
+        additional_wonders: false,
     };
     pub const LEADERS: ExpansionSet = ExpansionSet {
         leaders: true,
@@ -364,6 +368,7 @@ impl ExpansionSet {
         great_projects: false,
         expert_leaders: false,
         promos: false,
+        additional_wonders: false,
     };
     pub fn is_base_only(self) -> bool {
         self == ExpansionSet::BASE

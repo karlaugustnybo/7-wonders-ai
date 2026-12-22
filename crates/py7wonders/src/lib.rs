@@ -66,6 +66,7 @@ fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
         Action::BuildWonder {
             card,
             stage,
+            option,
             payment,
             naval,
             edifice,
@@ -76,6 +77,7 @@ fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
             payment_to_py(py, payment),
             *naval,
             *edifice,
+            *option,
         )
             .into_pyobject(py)
             .unwrap()
@@ -114,7 +116,6 @@ fn pick_to_py(py: Python, pick: &Pick) -> Py<PyAny> {
     match *pick {
         Pick::Fleets(mask) => tuple(py, "fleets", mask),
         Pick::Island(island) => tuple(py, "island", island),
-        Pick::Option(index) => tuple(py, "option", index),
         Pick::Age(age) => tuple(py, "age", age.index() as u8),
         Pick::Card(card) => tuple(py, "card", card.0),
         Pick::Tokens(tokens) => tuple(py, "tokens", tokens.to_vec()),
@@ -128,7 +129,6 @@ fn py_to_pick(tuple: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<Pick> {
     Ok(match kind.as_str() {
         "fleets" => Pick::Fleets(value.extract()?),
         "island" => Pick::Island(value.extract()?),
-        "option" => Pick::Option(value.extract()?),
         "age" => {
             let index: u8 = value.extract()?;
             if index > 2 {
@@ -181,6 +181,7 @@ fn leader_action_to_py(py: Python, action: &LeaderRecruitAction) -> Py<PyAny> {
         LeaderRecruitAction::BuildWonderWithLeader {
             leader,
             stage,
+            option,
             payment,
             naval,
             edifice,
@@ -191,6 +192,7 @@ fn leader_action_to_py(py: Python, action: &LeaderRecruitAction) -> Py<PyAny> {
             payment_to_py(py, payment),
             *naval,
             *edifice,
+            *option,
         )
             .into_pyobject(py)
             .unwrap()
@@ -266,6 +268,7 @@ fn py_to_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
             Ok(Action::BuildWonder {
                 card: CardId(card_id),
                 stage,
+                option: stage_option(tuple)?,
                 payment,
                 naval: flag(tuple, 4)?,
                 edifice: flag(tuple, 5)?,
@@ -295,6 +298,14 @@ fn py_to_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
         _ => Err(PyRuntimeError::new_err(format!(
             "unknown action type: {kind}"
         ))),
+    }
+}
+
+/// The effect a stage build takes, the tuple's last item; 0 if left out.
+fn stage_option(tuple: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<u8> {
+    match tuple.len() {
+        0..=6 => Ok(0),
+        _ => tuple.get_item(6)?.extract(),
     }
 }
 
@@ -341,6 +352,7 @@ fn py_to_leader_action(obj: &Bound<'_, PyAny>) -> PyResult<LeaderRecruitAction> 
             Ok(LeaderRecruitAction::BuildWonderWithLeader {
                 leader: LeaderId(leader_id),
                 stage,
+                option: stage_option(tuple)?,
                 payment,
                 naval: flag(tuple, 4)?,
                 edifice: flag(tuple, 5)?,
@@ -512,7 +524,7 @@ impl PyEnv {
     ///         cities, also the Shadow Guild).
     ///     wonder_sides: "day", "night" or "random" (one draw per board).
     #[new]
-    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day", expert_leaders=false))]
+    #[pyo3(signature = (players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day", expert_leaders=false, additional_wonders=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         players: u8,
@@ -526,6 +538,7 @@ impl PyEnv {
         promos: bool,
         wonder_sides: &str,
         expert_leaders: bool,
+        additional_wonders: bool,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
         let expansions = ExpansionSet {
@@ -537,6 +550,7 @@ impl PyEnv {
             great_projects: babel, // great_projects comes with babel
             expert_leaders,
             promos,
+            additional_wonders,
         };
         let mut config = GameConfig::standard(players);
         config.expansions = expansions;
@@ -1329,7 +1343,7 @@ struct PyBatch {
 impl PyBatch {
     /// Create `num_envs` independent environments.
     #[new]
-    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day", expert_leaders=false))]
+    #[pyo3(signature = (num_envs=1, players=3, seed=0, agents=None, leaders=false, cities=false, armada=false, edifice=false, babel=false, promos=false, wonder_sides="day", expert_leaders=false, additional_wonders=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
@@ -1344,6 +1358,7 @@ impl PyBatch {
         promos: bool,
         wonder_sides: &str,
         expert_leaders: bool,
+        additional_wonders: bool,
     ) -> PyResult<Self> {
         let content = BaseContent::build();
         let cards = content.cards;
@@ -1361,6 +1376,7 @@ impl PyBatch {
             great_projects: babel,
             expert_leaders,
             promos,
+            additional_wonders,
         };
         let mut config = GameConfig::standard(players);
         config.expansions = expansions;

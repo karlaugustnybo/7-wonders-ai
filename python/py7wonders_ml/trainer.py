@@ -340,7 +340,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="wonder sides of the training tables (random: a coin flip per board)",
     )
     ap.add_argument("--leaders", choices=LEADER_DECKS, default="off", help="play the Leaders expansion; random shuffles the Expert leaders into half the deals")
-    ap.add_argument("--eval-opponent", default=str(Path(__file__).resolve().parents[2] / "bench" / "champion.pt"), help="with --leaders: the network the strength check plays against (hf:PATH fetches it)")
+    ap.add_argument("--additional-wonders", action="store_true", help="deal Carthage among the boards, as BGA's additional wonders do")
+    ap.add_argument("--eval-opponent", default=str(Path(__file__).resolve().parents[2] / "bench" / "champion.pt"), help="with --leaders or --additional-wonders: the network the strength check plays against (hf:PATH fetches it)")
     ap.add_argument(
         "--patience",
         type=int,
@@ -588,6 +589,7 @@ def make_venvs(args) -> list[py7wonders.VecEnv]:
                 pass_gain=args.pass_gain,
                 threads=observe_threads(),
                 leaders=args.leaders,
+                additional_wonders=args.additional_wonders,
             )
         )
     return venvs
@@ -2984,24 +2986,25 @@ def acting_hand_slots(model) -> int:
 
 def run_strength(args, model: ActionScoringNet) -> float:
     """The quick arena strength that picks a run's ``best.pt``."""
-    if args.leaders != "off":
-        return leaders_strength(model, args.eval_opponent, args.leaders)
+    if args.leaders != "off" or args.additional_wonders:
+        return expansion_strength(model, args.eval_opponent, args.leaders, args.additional_wonders)
     return arena_strength(model, "quick" if args.wonder_sides == "day" else "quick-random")
 
 
-# Tables per player count of the Leaders check: 3p and 7p, as the quick suites.
-LEADERS_EVAL_TABLES = 1024
+# Tables per player count of the check below: 3p and 7p, as the quick suites.
+EXPANSION_EVAL_TABLES = 1024
 
 
-def leaders_strength(model: ActionScoringNet, opponent: str, leaders: str) -> float:
-    """Greedy strength at Leaders tables on the arena's held-out deals, with
-    the network ``opponent`` in every other seat (50 = parity)."""
+def expansion_strength(model: ActionScoringNet, opponent: str, leaders: str, additional_wonders: bool) -> float:
+    """Greedy strength at tables dealt with Leaders or the additional
+    wonders, where the suites have none: the arena's held-out deals, with the
+    network ``opponent`` in every other seat (50 = parity)."""
     from . import personas, search_arena  # they import this module
 
     candidate = copy.deepcopy(model).eval()
     other = copy.deepcopy(champion(opponent)).to(device_of(model))
     field = search_arena.Field([personas.Persona(other)], [0], [opponent])
-    greedy = argparse.Namespace(candidates=1, wonder_sides="random", leaders=leaders, tables=LEADERS_EVAL_TABLES, quiet=True)
+    greedy = argparse.Namespace(candidates=1, wonder_sides="random", leaders=leaders, additional_wonders=additional_wonders, tables=EXPANSION_EVAL_TABLES, quiet=True)
     rng = np.random.default_rng(0)
     ranks = [search_arena.play(greedy, candidate, field, players, rng).rank.mean() for players in (3, 7)]
     return 100 * float(np.mean(ranks))

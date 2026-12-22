@@ -283,13 +283,15 @@ pub fn encode_action_v3(state: &GameState, player: PlayerId, action: &Action, ou
             encode_gain(&mut w, state, player, &def.effects);
             encode_payment(&mut w, payment);
         }
-        Action::BuildWonder { stage, payment, .. } => {
+        Action::BuildWonder {
+            stage,
+            option,
+            payment,
+            ..
+        } => {
             w.push((*stage as f32 + 1.0) / 4.0);
             let wonder = state.wonder_def(state.player(player).wonder);
-            let effects = wonder
-                .stage(*stage as usize)
-                .map(|s| s.effects.as_slice())
-                .unwrap_or(&[]);
+            let effects = wonder.stage_effects(*stage as usize, *option);
             encode_gain(&mut w, state, player, effects);
             encode_payment(&mut w, payment);
         }

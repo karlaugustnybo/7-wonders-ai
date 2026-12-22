@@ -416,6 +416,7 @@ fn is_expansion_enabled(exp: &str, set: &crate::types::ExpansionSet) -> bool {
         "cities" => set.cities,
         "armada" => set.armada,
         "edifice" => set.edifice,
+        "additional" => set.additional_wonders || set.edifice,
         "babel" => set.babel,
         "great_projects" => set.great_projects,
         "promo" => set.promos,

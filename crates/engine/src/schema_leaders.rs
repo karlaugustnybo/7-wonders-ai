@@ -121,13 +121,18 @@ pub fn encode_action(
             encode_gain(&mut w, state, player, &gains(&def.effect));
         }
         LeaderRecruitAction::Discard { .. } => w.one_hot(2, 4),
-        LeaderRecruitAction::BuildWonderWithLeader { stage, payment, .. } => {
+        LeaderRecruitAction::BuildWonderWithLeader {
+            stage,
+            option,
+            payment,
+            ..
+        } => {
             w.one_hot(1, 4);
             w.at = STAGE;
             w.push((f32::from(*stage) + 1.0) / 4.0);
             let wonder = state.wonder_def(state.player(player).wonder);
-            let effects = wonder.stage(*stage as usize).map(|s| s.effects.as_slice());
-            encode_gain(&mut w, state, player, effects.unwrap_or(&[]));
+            let effects = wonder.stage_effects(*stage as usize, *option);
+            encode_gain(&mut w, state, player, effects);
             encode_payment(&mut w, payment);
         }
         LeaderRecruitAction::Entomb { .. } => {

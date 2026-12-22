@@ -64,7 +64,11 @@ pub const STEPS_MAX: usize = 3 * (TURNS_MAX + 7) + leaders::DRAFT_ROUNDS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayKind {
     Build,
-    Wonder,
+    /// Build the next stage, taking its `option`-th effect where it offers
+    /// two (Carthage), else 0.
+    Wonder {
+        option: u8,
+    },
     Discard,
 }
 
@@ -124,8 +128,10 @@ pub enum Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaderPlayKind {
     Recruit,
-    /// Bury the leader to build the next wonder stage.
-    Wonder,
+    /// Bury the leader to build the next wonder stage (see [`PlayKind::Wonder`]).
+    Wonder {
+        option: u8,
+    },
     /// Sell the leader for 3 coins.
     Discard,
     Entomb,
@@ -1144,11 +1150,14 @@ fn find_action(legal: &[Action], play: &Play, card: CardId) -> Option<Action> {
                 && (payment.free == FreeReason::Wonder) == play.wonder_free
         }
         (
-            PlayKind::Wonder,
+            PlayKind::Wonder { option },
             Action::BuildWonder {
-                card: c, payment, ..
+                card: c,
+                option: o,
+                payment,
+                ..
             },
-        ) => *c == card && coins(payment.coins_left, payment.coins_right),
+        ) => *c == card && *o == option && coins(payment.coins_left, payment.coins_right),
         (PlayKind::Discard, Action::Discard { card: c }) => *c == card,
         _ => false,
     });
@@ -1167,7 +1176,7 @@ fn no_action(state: &GameState, play: &Play, card: CardId) -> String {
             format!("seat {seat} cannot build {name} free with Olympia")
         }
         PlayKind::Build => format!("seat {seat} cannot build {name} {paying}"),
-        PlayKind::Wonder => format!("seat {seat} cannot build a wonder stage {paying}"),
+        PlayKind::Wonder { .. } => format!("seat {seat} cannot build a wonder stage {paying}"),
         PlayKind::Discard => format!("seat {seat} cannot discard {name}"),
     }
 }

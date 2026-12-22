@@ -127,30 +127,30 @@ fn card_value(state: &GameState, player: PlayerId, card: CardId, w: &HeuristicWe
     v
 }
 
-/// Estimated value of building wonder stage `stage` for `player`.
+/// Estimated value of building wonder stage `stage` for `player`, taking the
+/// `option`-th of the effects it offers.
 fn wonder_stage_value(
     state: &GameState,
     player: PlayerId,
     stage: StageIndex,
+    option: u8,
     w: &HeuristicWeights,
 ) -> f32 {
     let wonder = state.wonder_def(state.player(player).wonder);
     let mut v = 0.0f32;
-    if let Some(s) = wonder.stage(stage as usize) {
-        for eff in &s.effects {
-            match eff {
-                Effect::VictoryPoints(n) => v += *n as f32,
-                Effect::Coins(n) => v += *n as f32 / w.coins_per_point,
-                Effect::Military(n) => v += *n as f32 * w.shield_points,
-                Effect::BuildFromDiscard
-                | Effect::PlayLastCard
-                | Effect::FreeFirstCardOfEachColor
-                | Effect::FreeFirstCardOfEachAge
-                | Effect::FreeLastCardOfEachAge => v += w.stage_ability,
-                Effect::Produce(_) | Effect::ProduceChoice(_) => v += w.stage_production,
-                Effect::WildcardScience => v += w.stage_science_wildcard,
-                _ => {}
-            }
+    for eff in wonder.stage_effects(stage as usize, option) {
+        match eff {
+            Effect::VictoryPoints(n) => v += *n as f32,
+            Effect::Coins(n) => v += *n as f32 / w.coins_per_point,
+            Effect::Military(n) => v += *n as f32 * w.shield_points,
+            Effect::BuildFromDiscard
+            | Effect::PlayLastCard
+            | Effect::FreeFirstCardOfEachColor
+            | Effect::FreeFirstCardOfEachAge
+            | Effect::FreeLastCardOfEachAge => v += w.stage_ability,
+            Effect::Produce(_) | Effect::ProduceChoice(_) => v += w.stage_production,
+            Effect::WildcardScience => v += w.stage_science_wildcard,
+            _ => {}
         }
     }
     v
@@ -163,8 +163,14 @@ fn action_value(state: &GameState, player: PlayerId, action: &Action, w: &Heuris
             // Discount the value by coins spent (opportunity cost).
             net_of_payment(card_value(state, player, *card, w), payment, w)
         }
-        Action::BuildWonder { stage, payment, .. } => {
-            net_of_payment(wonder_stage_value(state, player, *stage, w), payment, w)
+        Action::BuildWonder {
+            stage,
+            option,
+            payment,
+            ..
+        } => {
+            let value = wonder_stage_value(state, player, *stage, *option, w);
+            net_of_payment(value, payment, w)
         }
         Action::Discard { .. } => 1.0, // 3 coins ~ 1 VP
         // A free Yellow advance: coins, commercial level or a Tax.
@@ -200,9 +206,9 @@ fn leader_action_value(state: &GameState, player: PlayerId, action: &LeaderRecru
             def.cost.entomb_points() as f32 - leader_value(state, player, &def.effect)
         }
         LeaderRecruitAction::Discard { .. } => 1.0, // 3 coins ≈ 1 VP
-        LeaderRecruitAction::BuildWonderWithLeader { stage, .. } => {
+        LeaderRecruitAction::BuildWonderWithLeader { stage, option, .. } => {
             // Use the same wonder stage value as card actions.
-            wonder_stage_value(state, player, *stage, &HeuristicWeights::BASELINE)
+            wonder_stage_value(state, player, *stage, *option, &HeuristicWeights::BASELINE)
         }
     }
 }
@@ -538,12 +544,17 @@ impl Agent for HeuristicAgent {
                     };
                     net_of_payment(value, payment, w) + bonus
                 }
-                Action::BuildWonder { stage, payment, .. } => {
+                Action::BuildWonder {
+                    stage,
+                    option,
+                    payment,
+                    ..
+                } => {
                     let value = match stage_value {
-                        Some((s, value)) if s == *stage => value,
+                        Some((s, o, value)) if (s, o) == (*stage, *option) => value,
                         _ => {
-                            let value = wonder_stage_value(state, player, *stage, w);
-                            stage_value = Some((*stage, value));
+                            let value = wonder_stage_value(state, player, *stage, *option, w);
+                            stage_value = Some((*stage, *option, value));
                             value
                         }
                     };

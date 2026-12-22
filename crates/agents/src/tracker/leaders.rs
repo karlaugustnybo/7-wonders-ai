@@ -418,13 +418,13 @@ fn draw_step(state: &GameState, log: &Log, seat: PlayerId) -> Option<usize> {
         let card_plays = match step {
             Step::Turn { plays, .. } => plays
                 .iter()
-                .filter(|play| play.seat == seat && play.kind == PlayKind::Wonder)
+                .filter(|play| play.seat == seat && matches!(play.kind, PlayKind::Wonder { .. }))
                 .count(),
             _ => 0,
         };
         let leader_plays = leader_plays(step)
             .iter()
-            .filter(|play| play.seat == seat && play.kind == LeaderPlayKind::Wonder)
+            .filter(|play| play.seat == seat && matches!(play.kind, LeaderPlayKind::Wonder { .. }))
             .count();
         std::iter::repeat_n(index, card_plays + leader_plays)
     });
@@ -844,7 +844,7 @@ fn played_leader(
             Err(format!("seat {seat} recruited a leader: which one?"))
         }
         (None, LeaderPlayKind::Entomb) => Err(format!("seat {seat} entombed a leader: which one?")),
-        (None, LeaderPlayKind::Wonder | LeaderPlayKind::Discard) => {
+        (None, LeaderPlayKind::Wonder { .. } | LeaderPlayKind::Discard) => {
             // Prefer a leader the seat does not recruit later.
             let later = recruited_after(log, seat, index);
             state
@@ -880,15 +880,16 @@ fn find_leader_action(
             | (LeaderPlayKind::Discard, LeaderRecruitAction::Discard { leader: l })
             | (LeaderPlayKind::Entomb, LeaderRecruitAction::Entomb { leader: l }) => *l == leader,
             (
-                LeaderPlayKind::Wonder,
+                LeaderPlayKind::Wonder { option },
                 LeaderRecruitAction::BuildWonderWithLeader {
                     leader: l,
+                    option: o,
                     payment,
                     naval: false,
                     edifice: false,
                     ..
                 },
-            ) => *l == leader && coins(payment.coins_left, payment.coins_right),
+            ) => *l == leader && *o == option && coins(payment.coins_left, payment.coins_right),
             _ => false,
         })
         .cloned()
@@ -909,7 +910,7 @@ fn no_leader_action(state: &GameState, play: &LeaderPlay, leader: LeaderId) -> S
             "seat {seat} cannot afford {name}: it costs {}",
             leader_cost(state, seat, leader)
         ),
-        LeaderPlayKind::Wonder => format!(
+        LeaderPlayKind::Wonder { .. } => format!(
             "seat {seat} cannot build a wonder stage paying {} left and {} right",
             play.coins_left, play.coins_right
         ),

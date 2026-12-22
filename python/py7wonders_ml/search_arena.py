@@ -207,6 +207,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--tables", type=int, default=120, help="games per player count")
     ap.add_argument("--wonder-sides", choices=("day", "night", "random"), default="day", help="boards dealt; random flips a coin per board")
     ap.add_argument("--leaders", choices=LEADER_DECKS, default="off", help="play the Leaders expansion; random shuffles the Expert leaders into half the deals")
+    ap.add_argument("--additional-wonders", action="store_true", help="deal Carthage among the boards, as BGA's additional wonders do")
     ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
     ap.add_argument("--worlds", type=int, default=256, help="worlds per candidate")
     # The tie probe (x6a): the policy's pick between close moves was right
@@ -568,6 +569,7 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
         pass_gain=pass_gain,
         threads=observe_threads(),
         leaders=args.leaders,
+        additional_wonders=args.additional_wonders,
     )
     for network in networks:
         action_net.fit_to_tables(network, venv)

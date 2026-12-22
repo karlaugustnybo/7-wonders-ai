@@ -7,7 +7,7 @@ import py7wonders
 import torch
 
 from py7wonders_ml import action_net
-from py7wonders_ml.trainer import leaders_strength, observe_rows
+from py7wonders_ml.trainer import expansion_strength, observe_rows
 
 
 def venv(leaders="random"):
@@ -61,12 +61,12 @@ def test_growing_keeps_the_rating_column_last():
 def test_a_network_at_parity_with_itself(tmp_path, monkeypatch):
     from py7wonders_ml import trainer
 
-    monkeypatch.setattr(trainer, "LEADERS_EVAL_TABLES", 128)
+    monkeypatch.setattr(trainer, "EXPANSION_EVAL_TABLES", 128)
     path = tmp_path / "base.pt"
     action_net.save(base_model(), path)
     model = action_net.load(path)
     action_net.fit_to_tables(model, venv())
-    strength = leaders_strength(model, str(path), "random")
+    strength = expansion_strength(model, str(path), "random", additional_wonders=False)
     assert abs(strength - 50) < 12
     assert np.isfinite(strength)
 

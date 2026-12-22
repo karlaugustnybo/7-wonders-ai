@@ -34,10 +34,13 @@ pub enum Action {
     },
     /// Bury `card` to build the next wonder `stage`, paying `payment`. With
     /// `naval`, also advance the Wonder's fleet (Armada); with `edifice`,
-    /// also pay to take a Participation pawn (Edifice).
+    /// also pay to take a Participation pawn (Edifice). `option` is the
+    /// effect taken where the stage offers two (Carthage), else 0: the
+    /// builder commits to it with the card, before seeing the other plays.
     BuildWonder {
         card: CardId,
         stage: StageIndex,
+        option: u8,
         payment: PaymentPlan,
         naval: bool,
         edifice: bool,
@@ -65,8 +68,6 @@ pub enum Pick {
     Fleets(u8),
     /// The Island card to keep.
     Island(u8),
-    /// The index of the effect list to take.
-    Option(u8),
     /// The Age of the pawn to take.
     Age(Age),
     /// The built card to return.
@@ -275,6 +276,7 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
             Action::BuildWonder {
                 card,
                 stage,
+                option,
                 naval,
                 edifice,
                 ..
@@ -282,6 +284,7 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
             Action::BuildWonder {
                 card: other_card,
                 stage: other_stage,
+                option: other_option,
                 naval: other_naval,
                 edifice: other_edifice,
                 ..
@@ -289,6 +292,7 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
         ) => {
             card == other_card
                 && stage == other_stage
+                && option == other_option
                 && naval == other_naval
                 && edifice == other_edifice
         }
@@ -296,6 +300,7 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
             Action::Leader(LeaderRecruitAction::BuildWonderWithLeader {
                 leader,
                 stage,
+                option,
                 naval,
                 edifice,
                 ..
@@ -303,6 +308,7 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
             Action::Leader(LeaderRecruitAction::BuildWonderWithLeader {
                 leader: other_leader,
                 stage: other_stage,
+                option: other_option,
                 naval: other_naval,
                 edifice: other_edifice,
                 ..
@@ -310,6 +316,7 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
         ) => {
             leader == other_leader
                 && stage == other_stage
+                && option == other_option
                 && naval == other_naval
                 && edifice == other_edifice
         }
@@ -321,6 +328,7 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
 #[derive(Clone, Copy)]
 struct StageOption {
     stage: StageIndex,
+    option: u8,
     payment: PaymentPlan,
     naval: bool,
     edifice: bool,
@@ -359,6 +367,7 @@ fn hand_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
         out.extend(stages.iter().map(|s| Action::BuildWonder {
             card,
             stage: s.stage,
+            option: s.option,
             payment: s.payment,
             naval: s.naval,
             edifice: s.edifice,
@@ -429,6 +438,7 @@ fn is_legal_hand_action(
         }
         Action::BuildWonder {
             stage,
+            option,
             payment,
             naval,
             edifice,
@@ -441,6 +451,7 @@ fn is_legal_hand_action(
             stage_options(state, player, &payments, &mut pool, &mut stages);
             let legal = stages.iter().any(|s| {
                 s.stage == *stage
+                    && s.option == *option
                     && s.payment == *payment
                     && s.naval == *naval
                     && s.edifice == *edifice
@@ -544,7 +555,7 @@ fn card_purchase<'s>(state: &'s GameState, player: PlayerId, card: CardId) -> Pu
 
 /// Every way `player` can pay for each buildable Wonder stage (the next one,
 /// or any unbuilt one on Siracusa), with and without a naval construction
-/// and an Edifice participation.
+/// and an Edifice participation, once per effect it offers (Carthage).
 fn stage_options(
     state: &GameState,
     player: PlayerId,
@@ -578,12 +589,15 @@ fn stage_options(
                 };
                 pool.clear();
                 payments.plans_into(&purchase, pool);
-                out.extend(pool.iter().map(|&payment| StageOption {
-                    stage,
-                    payment,
-                    naval: with_naval,
-                    edifice: with_edifice,
-                }));
+                for option in 0..wonder.stage_options(stage as usize) {
+                    out.extend(pool.iter().map(|&payment| StageOption {
+                        stage,
+                        option,
+                        payment,
+                        naval: with_naval,
+                        edifice: with_edifice,
+                    }));
+                }
             }
         }
     }
@@ -670,9 +684,6 @@ fn pick_actions(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
         }
         Decision::Island(offer) => {
             out.extend(offer.iter().map(|&id| Action::Choose(Pick::Island(id))));
-        }
-        Decision::OneOf(options) => {
-            out.extend((0..options.len() as u8).map(|i| Action::Choose(Pick::Option(i))));
         }
         Decision::PawnAge => {
             out.extend(Age::ALL.map(|age| Action::Choose(Pick::Age(age))));
@@ -883,8 +894,13 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
                 }
                 deferred_coins.push((pa.player, deferred));
             }
-            Action::BuildWonder { stage, edifice, .. } => {
-                let deferred = build_wonder_stage(state, pa.player, *stage);
+            Action::BuildWonder {
+                stage,
+                option,
+                edifice,
+                ..
+            } => {
+                let deferred = build_wonder_stage(state, pa.player, *stage, *option);
                 deferred_coins.push((pa.player, deferred));
                 if *edifice {
                     participants.push(pa.player);
@@ -983,28 +999,18 @@ pub fn resolve_choices(state: &mut GameState, joint: &JointAction) -> Result<(),
             return Err(GameError::IllegalAction { player: pa.player });
         }
     }
-    let mut deferred_coins = Vec::new();
     for pa in joint {
         let Action::Choose(pick) = pa.action else {
             unreachable!("validated: a pick");
         };
         let decision = state.player_mut(pa.player).decisions.remove(0);
-        let deferred = apply_pick(state, pa.player, decision, pick);
-        deferred_coins.push((pa.player, deferred));
+        apply_pick(state, pa.player, decision, pick);
     }
-    resolve_deferred(state, &deferred_coins);
     Ok(())
 }
 
-/// Carry out `pick`, a validated answer to `decision`. Returns the effects
-/// deferred to the coin phase.
-fn apply_pick(
-    state: &mut GameState,
-    player: PlayerId,
-    decision: Decision,
-    pick: Pick,
-) -> Vec<Effect> {
-    let mut deferred = Vec::new();
+/// Carry out `pick`, a validated answer to `decision`.
+fn apply_pick(state: &mut GameState, player: PlayerId, decision: Decision, pick: Pick) {
     match (decision, pick) {
         (Decision::Fleets(_), Pick::Fleets(mask)) => {
             for fleet in FleetColor::ALL {
@@ -1015,11 +1021,6 @@ fn apply_pick(
         }
         (Decision::Island(offer), Pick::Island(island)) => {
             crate::armada::keep_island(state, player, &offer, island);
-        }
-        (Decision::OneOf(options), Pick::Option(index)) => {
-            for effect in options[index as usize] {
-                deferred.extend(apply_immediate(state, player, effect));
-            }
         }
         (Decision::PawnAge, Pick::Age(age)) => crate::edifice::gain_pawn(state, player, age),
         (Decision::RemoveCard(_), Pick::Card(card)) => {
@@ -1033,7 +1034,6 @@ fn apply_pick(
         }
         (decision, pick) => unreachable!("validated: {pick:?} answers {decision:?}"),
     }
-    deferred
 }
 
 /// Check that `joint` holds one action for every seat where `must_act` holds
@@ -1062,15 +1062,19 @@ fn check_seats(
     Ok(())
 }
 
-/// Build `player`'s wonder stage `stage` (already paid for) and apply its
-/// immediate effects. Returns the effects deferred to the coin phase.
-fn build_wonder_stage(state: &mut GameState, player: PlayerId, stage: StageIndex) -> Vec<Effect> {
+/// Build `player`'s wonder stage `stage` (already paid for) and apply the
+/// immediate effects of its `option`. Returns the effects deferred to the
+/// coin phase.
+fn build_wonder_stage(
+    state: &mut GameState,
+    player: PlayerId,
+    stage: StageIndex,
+    option: u8,
+) -> Vec<Effect> {
     let wonders = std::sync::Arc::clone(&state.wonders);
-    let stage_effects = &wonders
+    let stage_effects = wonders
         .get(state.player(player).wonder)
-        .stage(stage as usize)
-        .expect("validated: the stage exists")
-        .effects;
+        .stage_effects(stage as usize, option);
     let mut deferred = Vec::new();
     for eff in stage_effects {
         if let Some(deferred_eff) = apply_immediate(state, player, eff) {
@@ -1078,7 +1082,7 @@ fn build_wonder_stage(state: &mut GameState, player: PlayerId, stage: StageIndex
         }
     }
     let p = state.player_mut(player);
-    p.wonder_stages.build(stage);
+    p.wonder_stages.build(stage, option);
     // Octavia: 2 coins, and every other player loses 1.
     if p.wonder_stage_coins {
         p.gain_from_bank(2);
@@ -1092,14 +1096,21 @@ fn build_wonder_stage(state: &mut GameState, player: PlayerId, stage: StageIndex
 }
 
 /// Give `player` a city of `cards` and the first `stages` of its wonder, as if
-/// built but unpaid. Coins and anything owed are the caller's to set: this
+/// built but unpaid; `second_mask` marks the stages whose second effect was
+/// taken ([`crate::wonders::StageState::second_mask`]). Coins and anything owed are the caller's to set: this
 /// rebuilds a table seen as it stands, it is not a move.
-pub fn place_without_cost(state: &mut GameState, player: PlayerId, cards: &[CardId], stages: u8) {
+pub fn place_without_cost(
+    state: &mut GameState,
+    player: PlayerId,
+    cards: &[CardId],
+    stages: u8,
+    second_mask: u8,
+) {
     for &card in cards {
         build_card(state, player, card);
     }
     for stage in 0..stages {
-        build_wonder_stage(state, player, stage);
+        build_wonder_stage(state, player, stage, second_mask >> stage & 1);
     }
 }
 
@@ -1270,6 +1281,7 @@ pub enum LeaderRecruitAction {
     BuildWonderWithLeader {
         leader: LeaderId,
         stage: StageIndex,
+        option: u8,
         payment: PaymentPlan,
         naval: bool,
         edifice: bool,
@@ -1367,6 +1379,7 @@ fn recruitment_actions(state: &GameState, player: PlayerId, out: &mut Vec<Leader
                 .map(|s| LeaderRecruitAction::BuildWonderWithLeader {
                     leader,
                     stage: s.stage,
+                    option: s.option,
                     payment: s.payment,
                     naval: s.naval,
                     edifice: s.edifice,
@@ -1467,8 +1480,13 @@ pub fn resolve_leader_actions(
                 apply_leader_effect(state, player, &leaders.get(*leader).effect, *leader);
                 state.player_mut(player).recruited_leaders.push(*leader);
             }
-            LeaderRecruitAction::BuildWonderWithLeader { stage, edifice, .. } => {
-                let deferred = build_wonder_stage(state, player, *stage);
+            LeaderRecruitAction::BuildWonderWithLeader {
+                stage,
+                option,
+                edifice,
+                ..
+            } => {
+                let deferred = build_wonder_stage(state, player, *stage, *option);
                 deferred_coins.push((player, deferred));
                 if *edifice {
                     participants.push(player);

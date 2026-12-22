@@ -38,10 +38,12 @@ use pyo3::types::{PyDict, PyList};
 use crate::PyGameState;
 
 /// A play as Python passes it: seat, kind, card or None, coins to the left
-/// and right neighbours, built free with Olympia.
+/// and right neighbours, built free with Olympia. The kinds are "build",
+/// "discard", "wonder" and, for a stage's second effect where it offers two
+/// (Carthage), "wonder_second".
 type PlayTuple = (u8, String, Option<u32>, u16, u16, bool);
-/// A leader play: seat, kind ("recruit", "wonder", "discard", "entomb"),
-/// leader or None, coins to the left and right neighbours.
+/// A leader play: seat, kind ("recruit", "wonder", "wonder_second",
+/// "discard", "entomb"), leader or None, coins to the left and right neighbours.
 type LeaderPlayTuple = (u8, String, Option<u32>, u16, u16);
 
 /// Rebuild the game a seat logged; raises `ValueError(step, message)` when
@@ -106,8 +108,9 @@ pub fn track(
     .map_err(|error| PyValueError::new_err((error.step, error.message)))
 }
 
-/// `(card ids, stages built, coins, victories per age, defeats)`.
-type SeatTuple = (Vec<u32>, u8, u16, [u8; 3], u8);
+/// `(card ids, stages built, coins, victories per age, defeats, bits of the
+/// stages whose second effect was taken)`.
+type SeatTuple = (Vec<u32>, u8, u16, [u8; 3], u8, u8);
 
 /// Of a Leaders table: `(Expert leaders in the deck, the viewer's hand,
 /// leaders seen passing in the draft, step, each seat's leaders)`. The step is
@@ -176,10 +179,11 @@ pub fn table_state(
             .into_iter()
             .zip(seat_leaders)
             .map(|(seat, (leaders, entombed))| {
-                let (built, stages, coins, victories, defeats) = seat;
+                let (built, stages, coins, victories, defeats, second_effects) = seat;
                 Seat {
                     cards: cards(built),
                     stages,
+                    second_effects,
                     coins,
                     victories,
                     defeats,
@@ -304,7 +308,8 @@ fn parse_play(
 ) -> Result<Play, String> {
     let kind = match kind.as_str() {
         "build" => PlayKind::Build,
-        "wonder" => PlayKind::Wonder,
+        "wonder" => PlayKind::Wonder { option: 0 },
+        "wonder_second" => PlayKind::Wonder { option: 1 },
         "discard" => PlayKind::Discard,
         other => return Err(format!("unknown play kind {other:?}")),
     };
@@ -324,7 +329,8 @@ fn parse_leader_plays(plays: Vec<LeaderPlayTuple>) -> Result<Vec<LeaderPlay>, St
         .map(|(seat, kind, leader, coins_left, coins_right)| {
             let kind = match kind.as_str() {
                 "recruit" => LeaderPlayKind::Recruit,
-                "wonder" => LeaderPlayKind::Wonder,
+                "wonder" => LeaderPlayKind::Wonder { option: 0 },
+                "wonder_second" => LeaderPlayKind::Wonder { option: 1 },
                 "discard" => LeaderPlayKind::Discard,
                 "entomb" => LeaderPlayKind::Entomb,
                 other => return Err(format!("unknown leader play kind {other:?}")),
@@ -413,9 +419,12 @@ pub fn play_options(
                 free_name(payment.free),
             ),
             Action::BuildWonder {
-                card: c, payment, ..
+                card: c,
+                option,
+                payment,
+                ..
             } if c == card => (
-                "wonder",
+                wonder_kind(option),
                 payment.coins_left,
                 payment.coins_right,
                 free_name(payment.free),
@@ -432,7 +441,7 @@ pub fn play_options(
 
 /// How `seat` could play `leader` on the leader step now: `(kind,
 /// coins_left, coins_right)` with `kind` one of "recruit", "wonder",
-/// "discard", "entomb", each way once. Like [`play_options`], the leader
+/// "wonder_second", "discard", "entomb", each way once. Like [`play_options`], the leader
 /// need not be in the seat's tracked hand, whose hidden leaders are a
 /// guess; `leader=None` asks how a face-down leader could go (a wonder
 /// stage or a sale).
@@ -474,11 +483,12 @@ pub fn leader_play_options(
             LeaderRecruitAction::Entomb { leader: l } if l == leader => ("entomb", 0, 0),
             LeaderRecruitAction::BuildWonderWithLeader {
                 leader: l,
+                option,
                 payment,
                 naval: false,
                 edifice: false,
                 ..
-            } if l == leader => ("wonder", payment.coins_left, payment.coins_right),
+            } if l == leader => (wonder_kind(option), payment.coins_left, payment.coins_right),
             _ => continue,
         };
         if !options.contains(&option) {
@@ -486,6 +496,15 @@ pub fn leader_play_options(
         }
     }
     Ok(options)
+}
+
+/// The play kind of building a stage for its `option`-th effect.
+fn wonder_kind(option: u8) -> &'static str {
+    match option {
+        0 => "wonder",
+        1 => "wonder_second",
+        _ => unreachable!("a stage offers at most two effects"),
+    }
 }
 
 fn free_name(free: FreeReason) -> &'static str {

@@ -475,8 +475,6 @@ pub enum Decision {
     Fleets(u8),
     /// Keep one Island card of this offer.
     Island(Vec<u8>),
-    /// Take one of these effect lists (Carthage).
-    OneOf(&'static [&'static [Effect]]),
     /// Take a Participation pawn of an Age of choice (Ur).
     PawnAge,
     /// Return a built card of this colour (Edifice penalty).

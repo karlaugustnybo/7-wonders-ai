@@ -21,10 +21,12 @@ use engine::state::{GameConfig, GamePhase, GameState, WonderSidePolicy};
 use engine::types::{Age, CardId, ExpansionSet, LeaderId, PlayerId, Seed};
 use engine::wonders::WonderSide;
 
+/// A base game, with Carthage among the boards dealt.
 fn new_game(players: u8, sides: WonderSidePolicy, seed: u64) -> GameState {
     let content = BaseContent::build();
     let mut config = GameConfig::standard(players);
     config.wonder_sides = sides;
+    config.expansions.additional_wonders = true;
     setup(
         config,
         content.cards.clone(),
@@ -127,9 +129,12 @@ fn log_leader_play(chosen: &LeaderPlayerAction, viewer: PlayerId) -> LeaderPlay 
             (LeaderPlayKind::Discard, seen.then_some(*leader), None)
         }
         LeaderRecruitAction::BuildWonderWithLeader {
-            leader, payment, ..
+            leader,
+            option,
+            payment,
+            ..
         } => (
-            LeaderPlayKind::Wonder,
+            LeaderPlayKind::Wonder { option: *option },
             seen.then_some(*leader),
             Some(payment),
         ),
@@ -172,9 +177,16 @@ fn log_play(chosen: &PlayerAction, viewer: PlayerId) -> Play {
     let seen = chosen.player == viewer;
     let (kind, card, payment) = match &chosen.action {
         Action::BuildCard { card, payment, .. } => (PlayKind::Build, Some(*card), Some(payment)),
-        Action::BuildWonder { card, payment, .. } => {
-            (PlayKind::Wonder, seen.then_some(*card), Some(payment))
-        }
+        Action::BuildWonder {
+            card,
+            option,
+            payment,
+            ..
+        } => (
+            PlayKind::Wonder { option: *option },
+            seen.then_some(*card),
+            Some(payment),
+        ),
         Action::Discard { card } => (PlayKind::Discard, seen.then_some(*card), None),
         other => panic!("not a base-game play: {other:?}"),
     };
@@ -272,6 +284,12 @@ fn assert_same_card_choices(
     viewer: PlayerId,
     context: &str,
 ) {
+    let mut rebuilt = rebuilt.clone();
+    if matches!(real.phase, GamePhase::DiscardBuild { .. }) {
+        // The hand passed on this turn is not seen until the pile is built from.
+        rebuilt.hands[viewer as usize].clone_from(&real.hands[viewer as usize]);
+    }
+    let rebuilt = &rebuilt;
     let names = |state: &GameState| {
         sorted_names(
             state.hands[viewer as usize]
@@ -347,6 +365,9 @@ struct Seen {
     draws: usize,
     leader_powers: usize,
     entombs: usize,
+    /// Stages built for their first and for their second effect, of those
+    /// that offer two (Carthage).
+    effects_taken: [usize; 2],
     /// Steps where hidden cards decided what came next (see `hidden_fork`).
     hidden_forks: usize,
 }
@@ -438,6 +459,14 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
                 score_breakdown(&state, seat),
                 "{context}: seat {seat} as watched"
             );
+        }
+    }
+    for player in &state.players {
+        let (wonder, stages) = (state.wonder_def(player.wonder), &player.wonder_stages);
+        for stage in (0..stages.max).filter(|&stage| stages.is_built(stage)) {
+            if wonder.stage_options(usize::from(stage)) == 2 {
+                seen.effects_taken[usize::from(stages.option(stage))] += 1;
+            }
         }
     }
     let mut turns = 0;
@@ -545,7 +574,7 @@ fn play_step(
         for seat in 0..players {
             let legal = leader_legal_actions(state, seat);
             if !legal.is_empty() {
-                let stage = legal.iter().find(|action| {
+                let stage = legal.iter().rfind(|action| {
                     matches!(action, LeaderRecruitAction::BuildWonderWithLeader { .. })
                 });
                 let action = match stage {
@@ -567,9 +596,14 @@ fn play_step(
     for seat in 0..players {
         let legal = legal_actions(state, seat);
         if !legal.is_empty() {
-            let stage = legal
+            // By turns the first and the last way, so both of Carthage's effects.
+            let mut stages = legal
                 .iter()
-                .find(|action| matches!(action, Action::BuildWonder { .. }));
+                .filter(|action| matches!(action, Action::BuildWonder { .. }));
+            let stage = match state.turn % 2 {
+                0 => stages.next(),
+                _ => stages.next_back(),
+            };
             let action = match stage {
                 Some(stage) if eager(state, seat) => stage.clone(),
                 _ => agent.choose(state, seat, &legal),
@@ -608,6 +642,28 @@ fn rebuilds_games_from_one_seat() {
         let label = format!("{players}p {sides:?} seed {seed}");
         let viewer = (seed % players as u64) as PlayerId;
         check_game(new_game(players, sides, seed), viewer, None, &label);
+    }
+}
+
+/// A log tells which of its two effects Carthage took with each stage, for
+/// cards and leaders alike, and the rebuilt table has that one.
+#[test]
+fn rebuilds_carthages_choices() {
+    for side in [WonderSide::Day, WonderSide::Night] {
+        let mut taken = [0; 2];
+        for seed in 0..12 {
+            let boards = [
+                ("Gizah", WonderSide::Day),
+                ("Carthage", side),
+                ("Rhodos", WonderSide::Night),
+            ];
+            let label = format!("Carthage {side:?} seed {seed}");
+            let state = new_leaders_game(&boards, seed);
+            let seen = check_game(state, (seed % 3) as PlayerId, Some("Carthage"), &label);
+            taken[0] += seen.effects_taken[0];
+            taken[1] += seen.effects_taken[1];
+        }
+        assert!(taken[0] > 0 && taken[1] > 0, "{side:?} took {taken:?}");
     }
 }
 
@@ -759,7 +815,10 @@ fn a_snapshot_is_the_same_table_to_play() {
     for seed in 10..34 {
         let players = 3 + (seed % 5) as u8;
         let state = new_game(players, WonderSidePolicy::Night, seed);
-        let viewer = (seed % u64::from(players)) as PlayerId;
+        // The seat that may build from the pile, where there is one.
+        let viewer = (0..players)
+            .find(|&seat| state.wonder_def(state.player(seat).wonder).name == "Halikarnassos")
+            .unwrap_or((seed % u64::from(players)) as PlayerId);
         check_snapshots(state, viewer, seed, &mut steps);
     }
     assert!(steps.turns > 400, "too few turns were checked");
@@ -776,12 +835,13 @@ fn a_snapshot_is_the_same_leaders_table_to_play() {
         ("Babylon", WonderSide::Night),
         ("Halikarnassos", WonderSide::Night),
         ("Roma", WonderSide::Day),
+        ("Carthage", WonderSide::Night),
     ];
     let mut steps = SnapshotSteps::default();
-    for seed in 0..30 {
-        let players = 3 + (seed % 3) as usize;
+    for seed in 0..32 {
+        let players = 3 + (seed % 4) as usize;
         let state = new_leaders_game(&boards[..players], seed);
-        let viewer = (seed / 3 % players as u64) as PlayerId;
+        let viewer = (seed / 4 % players as u64) as PlayerId;
         check_snapshots(state, viewer, seed, &mut steps);
     }
     assert!(steps.turns > 400, "too few turns were checked");
@@ -869,6 +929,7 @@ fn snapshot_of(state: &GameState, viewer: PlayerId, seed: u64) -> Option<Snapsho
             .map(|p| Seat {
                 cards: p.built_cards.iter().collect(),
                 stages: p.wonder_stages.built(),
+                second_effects: p.wonder_stages.second_mask,
                 coins: p.coins,
                 victories: p.victory_tokens,
                 defeats: p.defeat_tokens,

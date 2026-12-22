@@ -135,6 +135,7 @@ impl Ctx {
                 // Kept off so the perf fingerprint stays comparable.
                 expert_leaders: false,
                 promos: false,
+                additional_wonders: false,
             };
             config.starting_coins = 6;
         }

@@ -134,7 +134,7 @@ pub struct PyVecEnv {
 #[pymethods]
 impl PyVecEnv {
     #[new]
-    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false, restart_share=0.0, pass_gain=false, threads=1, leaders="off"))]
+    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false, restart_share=0.0, pass_gain=false, threads=1, leaders="off", additional_wonders=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
@@ -146,6 +146,7 @@ impl PyVecEnv {
         pass_gain: bool,
         threads: usize,
         leaders: &str,
+        additional_wonders: bool,
     ) -> PyResult<Self> {
         if !(1..=THREADS_MAX).contains(&threads) {
             return Err(PyValueError::new_err(format!(
@@ -186,6 +187,7 @@ impl PyVecEnv {
         let content = BaseContent::build();
         let mut config = GameConfig::standard(players);
         config.wonder_sides = crate::parse_wonder_sides(wonder_sides)?;
+        config.expansions.additional_wonders = additional_wonders;
         if leader_deck.is_some() {
             config.expansions.leaders = true;
             config.starting_coins = LEADERS_STARTING_COINS;
@@ -611,9 +613,11 @@ impl PyVecEnv {
                 self.config.players
             )));
         }
-        // The Expert leaders are a deck, not a rule: either deck fits.
+        // The Expert leaders and the additional wonders change what is
+        // dealt, not the rules: a game dealt either way fits.
         let mut expansions = state.0.config.expansions;
         expansions.expert_leaders = false;
+        expansions.additional_wonders = self.config.expansions.additional_wonders;
         if expansions != self.config.expansions {
             return Err(PyValueError::new_err(
                 "the game and this env play different expansions",

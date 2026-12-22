@@ -132,6 +132,7 @@ fn sample(content: &BaseContent, group: &Group, games: u64) -> Vec<GameState> {
             great_projects: true,
             expert_leaders: false,
             promos: true,
+            additional_wonders: true,
         };
         config.starting_coins = 6;
     }
