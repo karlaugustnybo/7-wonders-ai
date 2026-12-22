@@ -100,8 +100,9 @@ pub enum Step {
         card: Option<CardId>,
     },
     /// A leader draft round: the viewer keeps `keep` from `hand` and passes
-    /// the rest. What the other seats keep is hidden. With
-    /// [`Log::leaders_unseen`] the hand is empty and `keep` None.
+    /// the rest. What the other seats keep is hidden. The hand is empty when
+    /// only the kept leader is known, and with [`Log::leaders_unseen`], where
+    /// `keep` is None too.
     Draft {
         hand: Vec<LeaderId>,
         keep: Option<LeaderId>,

@@ -1211,6 +1211,42 @@ fn rejects_leader_logs_no_game_fits() {
     assert_same_view(&state, &rebuilt, None, "drafted");
 }
 
+/// BGA's log may lack the first draft hand and still name the leader kept
+/// from it: the round is logged with an empty hand, and the leader is held.
+#[test]
+fn a_draft_round_may_know_only_the_kept_leader() {
+    let (state, log) = drafted_log();
+    let mut unseen = log.clone();
+    let Step::Draft { hand, keep } = &mut unseen.steps[0] else {
+        panic!("the draft comes first")
+    };
+    hand.clear();
+    let first_keep = keep.expect("the viewer keeps a leader");
+
+    // The whole draft, and the draft cut off after the unseen round.
+    let rebuilt = rebuild(&state, &unseen, "first hand unseen");
+    assert_same_view(&state, &rebuilt, Some(0), "first hand unseen");
+    let one_round = Log {
+        steps: unseen.steps[..1].to_vec(),
+        ..unseen.clone()
+    };
+    let rebuilt = rebuild(&state, &one_round, "one round, hand unseen");
+    assert_eq!(rebuilt.players[0].leader_hand, vec![first_keep]);
+
+    // The same leader cannot be kept in two rounds.
+    let mut twice = unseen.clone();
+    twice.steps[1] = twice.steps[0].clone();
+    let error = track(
+        &twice,
+        state.cards.clone(),
+        state.wonders.clone(),
+        state.leaders.clone(),
+    )
+    .expect_err("a leader is kept once");
+    assert!(error.message.contains("was kept twice"), "{error:?}");
+    assert_eq!(error.step, 1);
+}
+
 /// A spectator (BGA's replays) sees no hand, and no card behind a wonder
 /// stage or a discard. When Halikarnassos (Night) builds from the pile after
 /// an age's sixth turn and Babylon (Night) then plays its seventh card, the

@@ -72,8 +72,12 @@ fn leaders_of(step: &Step) -> Vec<LeaderId> {
 pub fn solve_draft(state: &GameState, log: &Log) -> Result<Draft, TrackError> {
     let players = state.num_players();
     let sightings = read_draft(state, log)?;
+    let kept = kept_unseen(state, log)?;
     let drawn = viewer_draws(log);
     let mut excluded = vec![false; state.leaders.count()];
+    for &(_, leader) in &kept {
+        excluded[leader.0 as usize] = true;
+    }
     for leader in sightings.iter().flatten().flat_map(|seen| &seen.leaders) {
         excluded[leader.0 as usize] = true;
     }
@@ -88,6 +92,9 @@ pub fn solve_draft(state: &GameState, log: &Log) -> Result<Draft, TrackError> {
     let mut candidates = vec![Vec::new(); players * DRAFT_ROUNDS];
     for (chain, seen) in sightings.iter().enumerate() {
         chain_candidates(state, chain, seen, &pool, &mut candidates)?;
+    }
+    for &(position, leader) in &kept {
+        candidates[position] = vec![leader.0 as usize];
     }
     let mut seen = vec![false; state.leaders.count()];
     for leader in sightings
@@ -161,6 +168,7 @@ fn read_draft(state: &GameState, log: &Log) -> Result<Vec<Vec<Sighting>>, TrackE
         };
         match step {
             Step::Draft { hand, keep } if index < DRAFT_ROUNDS => match keep {
+                Some(_) if hand.is_empty() => {} // see `kept_unseen`
                 Some(keep) => seen.push(Sighting {
                     round: index,
                     leaders: hand.clone(),
@@ -197,6 +205,39 @@ fn read_draft(state: &GameState, log: &Log) -> Result<Vec<Vec<Sighting>>, TrackE
         chains[(log.viewer as usize + sighting.round) % players].push(sighting);
     }
     Ok(chains)
+}
+
+/// Rounds the viewer logged only the kept leader of, with an empty hand: the
+/// draft position each fills, and the leader.
+fn kept_unseen(state: &GameState, log: &Log) -> Result<Vec<(usize, LeaderId)>, TrackError> {
+    let players = state.num_players();
+    let in_deck = deck(state);
+    let mut kept: Vec<(usize, LeaderId)> = Vec::new();
+    for (round, step) in log.steps.iter().enumerate().take(DRAFT_ROUNDS) {
+        let Step::Draft {
+            hand,
+            keep: Some(keep),
+        } = step
+        else {
+            continue;
+        };
+        if !hand.is_empty() {
+            continue;
+        }
+        let fail = |problem: &str| TrackError {
+            step: round,
+            message: format!("{} {problem}", state.leader_def(*keep).name),
+        };
+        if !in_deck.contains(keep) {
+            return Err(fail("is not in the Leaders deck"));
+        }
+        if kept.iter().any(|(_, leader)| leader == keep) {
+            return Err(fail("was kept twice"));
+        }
+        let chain = (log.viewer as usize + round) % players;
+        kept.push((chain * DRAFT_ROUNDS + round, *keep));
+    }
+    Ok(kept)
 }
 
 fn check_sighting(state: &GameState, seen: &Sighting, deck: &[LeaderId]) -> Result<(), String> {
@@ -772,6 +813,10 @@ fn known_leaders(log: &Log, index: usize) -> Vec<LeaderId> {
             Step::Draft { hand, .. } | Step::Recruit { hand, .. } => hand.as_slice(),
             _ => &[],
         })
+        .chain(log.steps.iter().filter_map(|step| match step {
+            Step::Draft { keep, .. } => keep.as_ref(),
+            _ => None,
+        }))
         .chain(log.steps.iter().flat_map(drawn_on))
         .chain(log.leader_hand.iter().flatten())
         .copied()
