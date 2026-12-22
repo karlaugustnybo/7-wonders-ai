@@ -34,7 +34,7 @@
 //! they kept, then every recruitment, where leaders recruited face up are
 //! seen and the ones sold or buried under a wonder stage are not.
 
-mod leaders;
+pub(crate) mod leaders;
 
 use std::sync::Arc;
 

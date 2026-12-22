@@ -148,6 +148,7 @@ def test_recorded_tables_always_have_advice(damage):
     paths = bga_watch.record_paths(tracker_check.TABLES)
     for path in rng.sample(paths, 80):
         table = tracker_check.live_table(bga_watch.read_record(path), rng) if tracker_check.bga_games.finished_base_game(bga_watch.read_record(path)) else None
-        if table is not None and table.states and len(table.states) == 18:
+        turns = [] if table is None else [truth for truth in table.truths if truth is not None and truth["next"] == "turn"]
+        if len(turns) == 18:
             assert tracker_check.check(table, rng, damage, counts) is None, path.name
     assert counts["waits"] > 200

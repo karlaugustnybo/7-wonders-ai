@@ -292,9 +292,14 @@ cd python && uv run python -m py7wonders_ml.tracker_check            # real tabl
 cd python && uv run python -m py7wonders_ml.tracker_check --break    # with damaged logs
 ```
 
-It plays recorded tables update by update from a random seat; a handful in
-a thousand, whose log no game explains, may need the page. Never fix the
-reader against one live game alone.
+and both again with `--leaders`, which plays recorded Leaders tables. It plays
+recorded tables update by update from a random seat; a handful in a thousand,
+whose log no game explains, may need the page. Never fix the reader against one
+live game alone.
+
+A Leaders table is followed the same way (`bga_leaders_live` reads the user's
+own leaders from their private notes). About 1 in 20 needs the page: BGA lets
+a player skip Roma's and Abu Simbel's leader powers, and the engine does not.
 
 While a followed table's seats pick their sides, the app advises Day or
 Night (`/api/sides`): both sides played out in the same 2048 worlds dealt

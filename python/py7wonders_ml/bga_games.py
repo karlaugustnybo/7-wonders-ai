@@ -373,7 +373,10 @@ def raw_purchases(args: dict, name_id: dict[str, str]):
         icons = re.findall(r"sicon_(\w)", trade["args"]["ress"])
         if icons and set(icons) <= set("WSCO"):
             cost = int(re.match(r"\d+", str(trade["args"]["cost"])).group())
-            yield name_id[re.sub(r"<[^>]+>", "", trade["args"]["player"])], len(icons), cost
+            seller = re.sub(r"<[^>]+>", "", trade["args"]["player"])
+            if seller not in name_id:
+                raise Skip("a trade with someone not at the table")  # renamed since
+            yield name_id[seller], len(icons), cost
 
 
 def played_cards(args: dict) -> list[dict]:

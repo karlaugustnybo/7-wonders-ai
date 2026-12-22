@@ -1,7 +1,7 @@
 //! The tracker rebuilds engine games from one seat's log: at every step the
 //! rebuilt world must look the same to that seat as the real one.
 
-use agents::snapshot::{self, Seat, Snapshot};
+use agents::snapshot::{self, LeaderStep, Leaders, Seat, Snapshot};
 use agents::tracker::{
     LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step, open_last_card, track, track_before,
 };
@@ -18,7 +18,7 @@ use engine::rules::{
 use engine::schema_v3::{action_tensors_v3, observation_tensor_v3};
 use engine::scoring::score_breakdown;
 use engine::state::{GameConfig, GamePhase, GameState, WonderSidePolicy};
-use engine::types::{CardId, ExpansionSet, LeaderId, PlayerId, Seed};
+use engine::types::{Age, CardId, ExpansionSet, LeaderId, PlayerId, Seed};
 use engine::wonders::WonderSide;
 
 fn new_game(players: u8, sides: WonderSidePolicy, seed: u64) -> GameState {
@@ -755,90 +755,175 @@ fn rebuilds_games_in_bgas_order_at_an_ages_end() {
 /// the same prices, shows the same cities, and plays on to the end.
 #[test]
 fn a_snapshot_is_the_same_table_to_play() {
-    let (mut turns, mut piles) = (0, 0);
+    let mut steps = SnapshotSteps::default();
     for seed in 10..34 {
         let players = 3 + (seed % 5) as u8;
-        let mut state = new_game(players, WonderSidePolicy::Night, seed);
+        let state = new_game(players, WonderSidePolicy::Night, seed);
         let viewer = (seed % u64::from(players)) as PlayerId;
-        let mut agent = HeuristicAgent::tuned();
-        for step in 0..200 {
-            open_last_card(&mut state); // a snapshot comes from BGA, in its order
-            let (age, turn, building) = match state.phase {
-                GamePhase::Drafting { age, turn } => (age, turn, false),
-                GamePhase::DiscardBuild { age, turn } => (age, turn, true),
-                GamePhase::GameOver => (state.age, 0, false),
-                other => panic!("{other:?} in the base game"),
-            };
-            let context = format!("snapshot, seed {seed} step {step}");
-            let legal = legal_actions(&state, viewer);
-            if !building || !legal.is_empty() {
-                let hidden = |seat: usize| seat != viewer as usize || building;
-                let table = Snapshot {
-                    wonders: state.players.iter().map(|p| p.wonder).collect(),
-                    viewer,
-                    age,
-                    turn,
-                    seats: state
-                        .players
-                        .iter()
-                        .map(|p| Seat {
-                            cards: p.built_cards.iter().collect(),
-                            stages: p.wonder_stages.built(),
-                            coins: p.coins,
-                            victories: p.victory_tokens,
-                            defeats: p.defeat_tokens,
-                        })
-                        .collect(),
-                    hands: (0..players as usize)
-                        .map(|seat| match hidden(seat) {
-                            true => Vec::new(),
-                            false => state.hands[seat].clone(),
-                        })
-                        .collect(),
-                    discarded: state.discarded.len(),
-                    pile: building.then(|| state.discarded.clone()),
-                    seed,
-                };
-                let rebuilt = snapshot::rebuild(
-                    &table,
-                    state.cards.clone(),
-                    state.wonders.clone(),
-                    state.leaders.clone(),
-                )
-                .unwrap_or_else(|message| panic!("{context}: {message}"));
-                assert_eq!(state.phase, rebuilt.phase, "{context}");
-                for seat in 0..players as usize {
-                    assert_same_seat(&state, &rebuilt, seat, &format!("{context}: seat {seat}"));
-                }
-                let moves = |state: &GameState| {
-                    let mut moves: Vec<String> = legal_actions(state, viewer)
-                        .iter()
-                        .map(|action| format!("{action:?}"))
-                        .collect();
-                    moves.sort();
-                    moves
-                };
-                assert_eq!(moves(&state), moves(&rebuilt), "{context}: moves");
-                turns += usize::from(turn > 0 && !building);
-                piles += usize::from(building);
-                let mut on = rebuilt;
-                for _ in 0..200 {
-                    if on.phase == GamePhase::GameOver {
-                        break;
-                    }
-                    play_step(&mut on, &mut agent, viewer, None);
-                }
-                assert_eq!(on.phase, GamePhase::GameOver, "{context}: plays on");
-            }
-            if turn == 0 {
-                break;
-            }
-            play_step(&mut state, &mut agent, viewer, None);
-        }
-        assert_eq!(state.phase, GamePhase::GameOver);
+        check_snapshots(state, viewer, seed, &mut steps);
     }
-    assert!(turns > 400, "too few turns were checked");
-    assert!(piles > 0, "no build from the pile was checked");
+    assert!(steps.turns > 400, "too few turns were checked");
+    assert!(steps.piles > 0, "no build from the pile was checked");
+}
+
+/// The same at Leaders tables: recruitments, both boards' leader powers and
+/// Solomon's pick among the steps, the draft aside.
+#[test]
+fn a_snapshot_is_the_same_leaders_table_to_play() {
+    let boards = [
+        ("Roma", WonderSide::Night),
+        ("Abu Simbel", WonderSide::Night),
+        ("Babylon", WonderSide::Night),
+        ("Halikarnassos", WonderSide::Night),
+        ("Roma", WonderSide::Day),
+    ];
+    let mut steps = SnapshotSteps::default();
+    for seed in 0..30 {
+        let players = 3 + (seed % 3) as usize;
+        let state = new_leaders_game(&boards[..players], seed);
+        let viewer = (seed / 3 % players as u64) as PlayerId;
+        check_snapshots(state, viewer, seed, &mut steps);
+    }
+    assert!(steps.turns > 400, "too few turns were checked");
+    assert!(steps.piles > 0, "no build from the pile was checked");
+    assert!(steps.recruitments > 80, "too few recruitments were checked");
+    assert!(steps.powers > 10, "too few leader powers were checked");
+}
+
+/// How many of each kind of step a snapshot was compared on.
+#[derive(Default)]
+struct SnapshotSteps {
+    turns: usize,
+    piles: usize,
+    recruitments: usize,
+    powers: usize,
+}
+
+/// Play a game out, comparing it with its own snapshot at every step the
+/// viewer is asked for.
+fn check_snapshots(mut state: GameState, viewer: PlayerId, seed: u64, steps: &mut SnapshotSteps) {
+    let mut agent = HeuristicAgent::tuned();
+    for step in 0..200 {
+        open_last_card(&mut state); // a snapshot comes from BGA, in its order
+        let context = format!("snapshot, seed {seed} step {step}");
+        if let Some(table) = snapshot_of(&state, viewer, seed) {
+            let rebuilt = snapshot::rebuild(
+                &table,
+                state.cards.clone(),
+                state.wonders.clone(),
+                state.leaders.clone(),
+            )
+            .unwrap_or_else(|message| panic!("{context}: {message}"));
+            assert_same_snapshot(&state, &rebuilt, viewer, &context);
+            match state.phase {
+                GamePhase::Drafting { .. } => steps.turns += 1,
+                GamePhase::DiscardBuild { .. } => steps.piles += 1,
+                GamePhase::LeaderRecruitment { .. } => steps.recruitments += 1,
+                GamePhase::LeaderPower { .. } => steps.powers += 1,
+                _ => {}
+            }
+            let mut on = rebuilt;
+            for _ in 0..200 {
+                if on.phase == GamePhase::GameOver {
+                    break;
+                }
+                play_step(&mut on, &mut agent, viewer, Some("Roma"));
+            }
+            assert_eq!(on.phase, GamePhase::GameOver, "{context}: plays on");
+        }
+        if state.phase == GamePhase::GameOver {
+            return;
+        }
+        play_step(&mut state, &mut agent, viewer, Some("Roma"));
+    }
+    panic!("seed {seed}: the game does not end");
+}
+
+/// What the viewer would copy from the table, None while it waits for
+/// another seat or drafts leaders.
+fn snapshot_of(state: &GameState, viewer: PlayerId, seed: u64) -> Option<Snapshot> {
+    let (age, turn, leader_step) = match state.phase {
+        GamePhase::LeaderDraft { .. } => return None,
+        GamePhase::Drafting { age, turn } => (age, turn, None),
+        GamePhase::DiscardBuild { age, turn } => (age, turn, None),
+        GamePhase::LeaderRecruitment { age } => (age, 0, Some(LeaderStep::Recruitment)),
+        GamePhase::LeaderPower { age, turn } => (age, turn, Some(LeaderStep::Power)),
+        GamePhase::GameOver => (Age::III, 0, None),
+        _ => panic!("{:?} in a Leaders game", state.phase),
+    };
+    let building = matches!(state.phase, GamePhase::DiscardBuild { .. });
+    let asked = match leader_step {
+        Some(_) => !leader_legal_actions(state, viewer).is_empty(),
+        None => !building || !legal_actions(state, viewer).is_empty(),
+    };
+    let drafting = matches!(state.phase, GamePhase::Drafting { .. });
+    let me = state.player(viewer);
+    asked.then(|| Snapshot {
+        wonders: state.players.iter().map(|p| p.wonder).collect(),
+        viewer,
+        age,
+        turn,
+        seats: state
+            .players
+            .iter()
+            .map(|p| Seat {
+                cards: p.built_cards.iter().collect(),
+                stages: p.wonder_stages.built(),
+                coins: p.coins,
+                victories: p.victory_tokens,
+                defeats: p.defeat_tokens,
+                leaders: p.recruited_leaders.clone(),
+                entombed: p.entombed_leaders.clone(),
+            })
+            .collect(),
+        hands: (0..state.num_players())
+            .map(|seat| match drafting && seat == viewer as usize {
+                true => state.hands[seat].clone(),
+                false => Vec::new(),
+            })
+            .collect(),
+        discarded: state.discarded.len(),
+        pile: building.then(|| state.discarded.clone()),
+        leaders: state.config.expansions.leaders.then(|| Leaders {
+            expert: state.config.expansions.expert_leaders,
+            hand: me.leader_hand.clone(),
+            seen: Vec::new(),
+            step: leader_step,
+        }),
+        seed,
+    })
+}
+
+fn assert_same_snapshot(real: &GameState, rebuilt: &GameState, viewer: PlayerId, context: &str) {
+    assert_eq!(real.phase, rebuilt.phase, "{context}");
+    for seat in 0..real.num_players() {
+        // How many leaders Roma (Night) drew and used is a guess.
+        let (mut real, mut rebuilt) = (real.clone(), rebuilt.clone());
+        if seat != viewer as usize && real.player(seat as PlayerId).leader_discount == 2 {
+            real.players[seat].leader_hand.clear();
+            rebuilt.players[seat].leader_hand.clear();
+        }
+        if seat != viewer as usize {
+            // Their powers wait their turn; only the viewer's is asked for.
+            real.players[seat].leader_recruits_pending = 0;
+        }
+        assert_same_seat(&real, &rebuilt, seat, &format!("{context}: seat {seat}"));
+    }
+    let moves = |state: &GameState| {
+        let mut moves: Vec<String> = match state.phase.is_leader_phase() {
+            true => leader_legal_actions(state, viewer)
+                .iter()
+                .map(|action| format!("{action:?}"))
+                .collect(),
+            false => legal_actions(state, viewer)
+                .iter()
+                .map(|action| format!("{action:?}"))
+                .collect(),
+        };
+        moves.sort();
+        moves
+    };
+    assert_eq!(moves(real), moves(rebuilt), "{context}: moves");
 }
 
 /// Rating a past turn needs the table just before it: every seat's play on

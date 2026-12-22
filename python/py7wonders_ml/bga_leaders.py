@@ -225,12 +225,14 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
     }
 
 
-def engine_order(steps: list[dict], wonders: list[int]) -> list[dict]:
+def engine_order(steps: list[dict], wonders: list[int], babylon_first: bool = False) -> list[dict]:
     """The steps after a turn as the engine resolves them: leader powers,
     then builds from the discard pile, then Babylon (Night)'s extra turn. BGA
-    lets Babylon play first, and may build before a power."""
+    lets Babylon play first, and may build before a power. A followed table
+    keeps Babylon first (``Log.last_card_first``)."""
     babylon = {s for s, wonder in enumerate(wonders) if wonder == BOARDS[bga_games.BGA_BABYLON_NIGHT]}
     order = {"leader_power": 0, "discard_build": 1}
+    last = 0.5 if babylon_first else 2  # where Babylon's turn goes
     out: list[dict] = []
     after: list[dict] = []  # what followed the last whole turn or recruitment
     for step in steps:
@@ -238,10 +240,10 @@ def engine_order(steps: list[dict], wonders: list[int]) -> list[dict]:
         if step["type"] in order or lone:
             after.append(step)
             continue
-        out += joined(sorted(after, key=lambda s: order.get(s["type"], 2)))
+        out += joined(sorted(after, key=lambda s: order.get(s["type"], last)))
         after = []
         out.append(step)
-    return solomon_first(out + joined(sorted(after, key=lambda s: order.get(s["type"], 2))))
+    return solomon_first(out + joined(sorted(after, key=lambda s: order.get(s["type"], last))))
 
 
 def solomon_first(steps: list[dict]) -> list[dict]:

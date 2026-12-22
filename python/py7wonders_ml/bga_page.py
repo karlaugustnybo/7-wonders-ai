@@ -13,10 +13,11 @@ import collections
 
 import py7wonders
 
-from . import bga_games
+from . import bga_games, bga_leaders, bga_leaders_live
 
 STATE_PLAY = 30  # every seat picks a card
 STATE_LAST_CARD = 38  # Babylon (Night) plays its last card
+LEADER_POWER_STATES = (bga_leaders_live.STATE_ROMA_RECRUITS, bga_leaders_live.STATE_ENTOMB)
 STATE_OVER = 99
 HAND_SIZE = 7
 
@@ -30,10 +31,12 @@ def rows(value) -> list:
     return list(value.values()) if isinstance(value, dict) else list(value or [])
 
 
-def snapshot(page: dict, ring: list[str], viewer: int, dealt: list[list[int]]) -> dict:
+def snapshot(page: dict, ring: list[str], viewer: int, dealt: list[list[int]], told: dict | None = None) -> dict:
     """The table on ``page`` for the seats in ``ring``. ``dealt`` holds the
     viewer's hands of this age from the log, oldest first, as far as it told
-    them: the neighbours now hold what is left of them."""
+    them: the neighbours now hold what is left of them. ``told`` is what only
+    the log knows of a Leaders table (``bga_leaders_live.told``), None at a
+    base-game one; its draft has no snapshot."""
     try:
         cards = collections.defaultdict(list)
         for card in rows(page["tableau"]):
@@ -58,16 +61,25 @@ def snapshot(page: dict, ring: list[str], viewer: int, dealt: list[list[int]]) -
         age = min(3, int(page["age"]))
         discarded = int(page["discardCount"])
         chosen = (page.get("cardChosen") or {}).get("card_id")
+        leaders = None if told is None else leaders_shown(page, ring, viewer, seats, told)
     except (KeyError, TypeError, ValueError) as error:
         raise PageError(f"BGA's game page has changed: {error!r}") from error
     held = len(hand) + (chosen is not None and str(chosen) not in hand)
+    asked = str(page["gamestate"].get("active_player")) == ring[viewer]
     pile = None
+    # The turn just played; a leader's power may come before the age's first.
+    first = 0 if told is not None and told["recruited"] else 1
+    turn_played = first if first == 0 and not held else min(HAND_SIZE - 1, max(first, HAND_SIZE - held))
     if state == STATE_OVER:
         turn = 0
-    elif state == bga_games.STATE_DISCARD_BUILD and str(page["gamestate"].get("active_player")) == ring[viewer]:
+    elif state == bga_leaders_live.STATE_RECRUIT and leaders is not None:
+        turn, leaders["step"] = 0, "recruit"
+    elif state in LEADER_POWER_STATES and asked and leaders is not None:
+        turn, leaders["step"] = turn_played, "leader_power"
+    elif state == bga_games.STATE_DISCARD_BUILD and asked:
         args = page["gamestate"].get("args")
         pile = [bga_games.BGA_CARD_TYPES[int(card["type"])] for card in rows(args.get("cards") if isinstance(args, dict) else None)]
-        turn = min(HAND_SIZE - 1, max(1, HAND_SIZE - held))
+        turn = turn_played
     elif state == STATE_LAST_CARD:
         turn = HAND_SIZE
     elif held:
@@ -75,10 +87,28 @@ def snapshot(page: dict, ring: list[str], viewer: int, dealt: list[list[int]]) -
     else:
         raise PageError("BGA's game page shows no hand yet")
     hands: list[list[int]] = [[] for _ in ring]
-    if turn and pile is None:
+    if turn and pile is None and (leaders is None or leaders["step"] is None):
         hands = passed_on(dealt, seats, viewer, turn, age)
-        hands[viewer] = sorted(hand.values()) if turn <= HAND_SIZE - 1 or str(page["gamestate"].get("active_player")) == ring[viewer] else []
-    return {"age": age, "turn": turn, "seats": seats, "hands": hands, "discarded": discarded, "pile": pile}
+        hands[viewer] = sorted(hand.values()) if turn <= HAND_SIZE - 1 or asked else []
+    return {"age": age, "turn": turn, "seats": seats, "hands": hands, "discarded": discarded, "pile": pile, "leaders": leaders}
+
+
+def leaders_shown(page: dict, ring: list[str], viewer: int, seats: list[dict], told: dict) -> dict:
+    """The viewer's leaders, with each seat's own put in ``seats``. Which
+    leaders the others entombed only the log says; the page counts them."""
+    shown = page["leaders"]
+    recruited = collections.defaultdict(list)
+    for card in rows(shown["played"]):
+        recruited[str(card["playerId"])].append(bga_leaders.LEADERS[int(card["type"])])
+    for player, seat in zip(ring, seats, strict=True):
+        seat["leaders"] = recruited[player]
+        seat["entombed"] = list(told["entombed"].get(player, []))
+    seats[viewer]["entombed"] = leader_types(shown.get("buried"))
+    return {"expert": told["expert"], "hand": sorted(leader_types(shown["player"])), "seen": told["seen"], "step": None}
+
+
+def leader_types(cards) -> list[int]:
+    return [bga_leaders.LEADERS[int(card["type"])] for card in rows(cards)]
 
 
 def passed_on(dealt: list[list[int]], seats: list[dict], viewer: int, turn: int, age: int) -> list[list[int]]:
@@ -108,7 +138,11 @@ def table(wonders: list[int], viewer: int, shown: dict, hand: list[int] | None =
     if hand is not None:
         hands[viewer] = hand
     seats = [(seat["cards"], seat["stages"], seat["coins"], seat["victories"], seat["defeats"]) for seat in shown["seats"]]
-    return py7wonders.table_state(wonders, viewer, shown["age"], shown["turn"], seats, hands, shown["discarded"], pile=shown["pile"])
+    leaders = shown.get("leaders")  # a base game saved before there were any has none
+    if leaders is not None:
+        each = [(seat["leaders"], seat["entombed"]) for seat in shown["seats"]]
+        leaders = (leaders["expert"], leaders["hand"], leaders["seen"], leaders["step"], each)
+    return py7wonders.table_state(wonders, viewer, shown["age"], shown["turn"], seats, hands, shown["discarded"], pile=shown["pile"], leaders=leaders)
 
 
 def differences(view: dict, shown: dict, hand: list[int] | None, viewer: int) -> list[str]:
@@ -116,11 +150,14 @@ def differences(view: dict, shown: dict, hand: list[int] | None, viewer: int) ->
     empty when they agree. A name stands for its card: both ages' Press count
     as the same."""
     found = []
-    over = shown["turn"] == 0
+    leaders = shown["leaders"]
+    step = leaders["step"] if leaders is not None else None
+    over = shown["turn"] == 0 and shown["pile"] is None and step is None
+    due = step or "turn"
     if over != (view["next"] == "game_over"):
         found.append("whether the game is over")
-    elif not over and shown["pile"] is None and (view["next"] != "turn" or (view["age"], view["turn"]) != (shown["age"], shown["turn"])):
-        found.append(f"the turn: {view['next']} {view['age']}.{view['turn']}, not {shown['age']}.{shown['turn']}")
+    elif not over and shown["pile"] is None and (view["next"] != due or (view["age"], view["turn"]) != (shown["age"], shown["turn"])):
+        found.append(f"the turn: {view['next']} {view['age']}.{view['turn']}, not {due} {shown['age']}.{shown['turn']}")
     for index, (seat, real) in enumerate(zip(view["seats"], shown["seats"], strict=True)):
         if sorted(seat["cards"]) != real["cards"]:
             found.append(f"seat {index}'s cards")
@@ -128,6 +165,10 @@ def differences(view: dict, shown: dict, hand: list[int] | None, viewer: int) ->
             found.append(f"seat {index}'s stages: {seat['stages_built']}, not {real['stages']}")
         if seat["coins"] != real["coins"]:
             found.append(f"seat {index}'s coins: {seat['coins']}, not {real['coins']}")
+        if leaders is not None and sorted(seat["leaders"]) != sorted(real["leaders"]):
+            found.append(f"seat {index}'s leaders")
+    if step is not None and sorted(view["leader_hand"]) != leaders["hand"]:
+        found.append("your leaders")
     mine = shown["hands"][viewer]
     if mine and shown["pile"] is None and sorted(hand or []) != mine:
         found.append("your hand")

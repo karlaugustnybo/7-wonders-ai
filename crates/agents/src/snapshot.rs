@@ -6,20 +6,27 @@
 //! table as it is, even where no game could have dealt it.
 //! What nobody can see (the other hands, the discard pile) is drawn at random
 //! from the cards of the deck not in sight; hands the viewer saw earlier in
-//! the age may be given in part.
+//! the age may be given in part. So are the leaders others hold: how many
+//! follows from the recruitments behind them, unless they passed one up.
 
 use std::sync::Arc;
 
 use engine::actions::place_without_cost;
+use engine::apply::apply_leader_effect;
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
 use engine::edifice::EdificeRegistry;
+use engine::effects::Effect;
 use engine::leaders::LeaderRegistry;
 use engine::rng::RngState;
-use engine::rules::{TURNS_PER_AGE, setup_with_leaders};
-use engine::state::{DiscardBuild, GameConfig, GamePhase, GameState};
-use engine::types::{Age, CardColor, CardId, PlayerId, Seed, WonderId};
+use engine::rules::{LEADERS_PER_PLAYER, TURNS_PER_AGE, setup_with_leaders};
+use engine::state::{DiscardBuild, GameConfig, GamePhase, GameState, PlayerState};
+use engine::types::{
+    Age, CardColor, CardId, ExpansionSet, LeaderId, PlayerId, Seed, StageIndex, WonderId,
+};
 use engine::wonders::WonderRegistry;
+
+use crate::tracker::leaders::deck as leader_deck;
 
 /// What lies in front of a seat.
 #[derive(Clone, Debug, Default)]
@@ -30,6 +37,30 @@ pub struct Seat {
     /// Military victories won in each age.
     pub victories: [u8; 3],
     pub defeats: u8,
+    /// Leaders recruited, and those since entombed at Abu Simbel.
+    pub leaders: Vec<LeaderId>,
+    pub entombed: Vec<LeaderId>,
+}
+
+/// What a table of the Leaders expansion has besides; the draft is over.
+#[derive(Clone, Debug)]
+pub struct Leaders {
+    pub expert: bool,
+    /// The viewer's hand.
+    pub hand: Vec<LeaderId>,
+    /// Leaders the viewer saw pass in the draft: someone was dealt them.
+    pub seen: Vec<LeaderId>,
+    /// The leader step the viewer is asked for, None on any other step.
+    pub step: Option<LeaderStep>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaderStep {
+    /// The recruitment before the snapshot's age, whose cards are not dealt.
+    Recruitment,
+    /// Roma's or Abu Simbel's power, after the snapshot's turn (0: after the
+    /// recruitment).
+    Power,
 }
 
 /// A table as it stands before a play.
@@ -40,7 +71,7 @@ pub struct Snapshot {
     pub viewer: PlayerId,
     pub age: Age,
     /// The turn being played, 7 for Babylon (Night)'s extra one, 0 once the
-    /// game is over. With `pile`, the turn just played.
+    /// game is over. With `pile` or a leader power, the turn just played.
     pub turn: u8,
     pub seats: Vec<Seat>,
     /// What is known of each hand; the viewer's is whole.
@@ -49,7 +80,24 @@ pub struct Snapshot {
     pub discarded: usize,
     /// The whole pile, when the viewer is to build from it.
     pub pile: Option<Vec<CardId>>,
+    /// None at a base-game table.
+    pub leaders: Option<Leaders>,
     pub seed: u64,
+}
+
+impl Snapshot {
+    fn leader_step(&self) -> Option<LeaderStep> {
+        self.leaders.as_ref().and_then(|leaders| leaders.step)
+    }
+
+    fn over(&self) -> bool {
+        self.turn == 0 && self.pile.is_none() && self.leader_step().is_none()
+    }
+
+    /// Whether the viewer acts between two turns, with no hand to play from.
+    fn between_turns(&self) -> bool {
+        self.pile.is_some() || self.leader_step() == Some(LeaderStep::Power)
+    }
 }
 
 /// Rebuild the table; the message says what is missing or out of range.
@@ -72,7 +120,16 @@ pub fn rebuild(
     if snapshot.turn > TURNS_PER_AGE + 1 {
         return Err(format!("an age has no turn {}", snapshot.turn));
     }
+    if snapshot.pile.is_some() && snapshot.leader_step().is_some() {
+        return Err("the viewer picks from the pile or plays a leader, not both".into());
+    }
     let mut config = GameConfig::standard(players as u8);
+    if let Some(leaders) = &snapshot.leaders {
+        config.expansions = ExpansionSet {
+            expert_leaders: leaders.expert,
+            ..ExpansionSet::LEADERS
+        };
+    }
     config.forced_wonders = Some(snapshot.wonders.clone());
     let mut state = setup_with_leaders(
         config,
@@ -87,45 +144,178 @@ pub fn rebuild(
     .map_err(|error| error.to_string())?;
     state.age = snapshot.age;
     for (index, seat) in snapshot.seats.iter().enumerate() {
-        set_city(&mut state, index as PlayerId, seat, snapshot.age)?;
+        place_city(&mut state, index as PlayerId, seat)?;
+    }
+    let owed = power_owed(&state, snapshot.viewer);
+    // Once every city stands: some leaders gave or took from other seats.
+    for (player, seat) in state.players.iter_mut().zip(&snapshot.seats) {
+        settle_city(player, seat);
+    }
+    state.pending_losses.clear();
+    for (seat, city) in snapshot.seats.iter().enumerate() {
+        let of_age = |&card: &CardId| state.card_def(card).age == snapshot.age;
+        state.players[seat].built_card_this_age = city.cards.iter().any(of_age);
     }
     let mut rng = RngState::from_seed(snapshot.seed);
     deal_unseen(&mut state, snapshot, &mut rng)?;
-    let age = snapshot.age;
-    if snapshot.turn == 0 {
-        state.phase = GamePhase::GameOver;
-    } else if snapshot.pile.is_some() {
-        state
-            .player_mut(snapshot.viewer)
-            .owe_discard_build(DiscardBuild::Halikarnassos);
-        let turn = snapshot.turn;
-        state.turn = turn;
-        state.phase = GamePhase::DiscardBuild { age, turn };
-    } else {
-        state.turn = snapshot.turn;
-        state.phase = GamePhase::Drafting {
-            age,
-            turn: snapshot.turn,
-        };
+    set_step(&mut state, snapshot, owed)?;
+    if let Some(leaders) = &snapshot.leaders {
+        deal_leaders(&mut state, snapshot, leaders, &mut rng)?;
     }
     Ok(state)
 }
 
-fn set_city(state: &mut GameState, seat: PlayerId, city: &Seat, age: Age) -> Result<(), String> {
+/// Open the step the viewer is asked for.
+fn set_step(
+    state: &mut GameState,
+    snapshot: &Snapshot,
+    owed: Option<Effect>,
+) -> Result<(), String> {
+    let (age, turn) = (snapshot.age, snapshot.turn);
+    state.turn = turn;
+    let viewer = state.player_mut(snapshot.viewer);
+    state.phase = match snapshot.leader_step() {
+        Some(LeaderStep::Recruitment) => {
+            // The age before lasts until the new one is dealt.
+            state.age = Age::ALL[age.index().saturating_sub(1)];
+            GamePhase::LeaderRecruitment { age }
+        }
+        Some(LeaderStep::Power) => {
+            match owed {
+                Some(Effect::RecruitLeader) => viewer.leader_recruits_pending = 1,
+                Some(Effect::EntombLeader) => viewer.entombs_pending = 1,
+                _ => return Err("the viewer's board has no leader power yet".into()),
+            }
+            GamePhase::LeaderPower { age, turn }
+        }
+        None if snapshot.over() => GamePhase::GameOver,
+        None if snapshot.pile.is_some() => {
+            viewer.owe_discard_build(DiscardBuild::Halikarnassos);
+            GamePhase::DiscardBuild { age, turn }
+        }
+        None => GamePhase::Drafting { age, turn },
+    };
+    Ok(())
+}
+
+/// Put a seat's leaders, cards and stages in front of it, with every effect.
+fn place_city(state: &mut GameState, seat: PlayerId, city: &Seat) -> Result<(), String> {
     let stages = state.player(seat).wonder_stages.max;
     if city.stages > stages {
         return Err(format!("a board of {stages} stages has {}", city.stages));
     }
+    let registry = Arc::clone(&state.leaders);
+    for &leader in &city.leaders {
+        apply_leader_effect(state, seat, &registry.get(leader).effect, leader);
+        state.player_mut(seat).recruited_leaders.push(leader);
+    }
+    // Entombed leaders have no effect left.
+    state
+        .player_mut(seat)
+        .entombed_leaders
+        .clone_from(&city.entombed);
     place_without_cost(state, seat, &city.cards, city.stages);
-    let this_age = city.cards.iter().any(|&c| state.card_def(c).age == age);
-    let player = state.player_mut(seat);
-    // The coins and builds those effects gave are long settled.
+    Ok(())
+}
+
+/// The coins, tokens, builds and leaders those effects gave are long settled.
+fn settle_city(player: &mut PlayerState, city: &Seat) {
     player.coins = city.coins;
     player.discard_builds_owed = 0;
+    player.leader_recruits_pending = 0;
+    player.entombs_pending = 0;
     player.victory_tokens = city.victories;
     player.defeat_tokens = city.defeats;
-    player.built_card_this_age = this_age;
+}
+
+/// The leader power the viewer's stages give.
+fn power_owed(state: &GameState, viewer: PlayerId) -> Option<Effect> {
+    let powers = [Effect::RecruitLeader, Effect::EntombLeader];
+    powers
+        .into_iter()
+        .find(|power| stages_with(state, viewer, |effect| effect == power).any(|built| built))
+}
+
+/// For each stage of a board with an effect like this, whether it is built.
+fn stages_with(
+    state: &GameState,
+    seat: PlayerId,
+    wanted: impl Fn(&Effect) -> bool,
+) -> impl Iterator<Item = bool> {
+    let player = state.player(seat);
+    let stages = &state.wonder_def(player.wonder).stages;
+    stages
+        .iter()
+        .enumerate()
+        .filter(move |(_, stage)| stage.effects.iter().any(&wanted))
+        .map(|(index, _)| player.wonder_stages.is_built(index as StageIndex))
+}
+
+/// Give the viewer their leaders and the others as many as they should hold,
+/// first of those the viewer saw pass; the rest go in the box.
+fn deal_leaders(
+    state: &mut GameState,
+    snapshot: &Snapshot,
+    leaders: &Leaders,
+    rng: &mut RngState,
+) -> Result<(), String> {
+    let out: Vec<LeaderId> = snapshot
+        .seats
+        .iter()
+        .flat_map(|seat| seat.leaders.iter().chain(&seat.entombed))
+        .chain(&leaders.hand)
+        .copied()
+        .collect();
+    let mut unseen = leader_deck(state);
+    unseen.retain(|leader| !out.contains(leader));
+    rng.shuffle(&mut unseen);
+    // Taken from the back, so those that passed the viewer go out first.
+    unseen.sort_by_key(|leader| leaders.seen.contains(leader));
+    let recruiting = leaders.step == Some(LeaderStep::Recruitment);
+    for seat in 0..state.num_players() as PlayerId {
+        let last_recruited = snapshot.age == Age::III && !recruiting;
+        let recruits_later = stages_with(state, seat, |effect| *effect == Effect::RecruitLeader)
+            .next()
+            .is_some();
+        let hand = if last_recruited && !recruits_later {
+            Vec::new() // the last leader went back to the box
+        } else if seat == snapshot.viewer {
+            leaders.hand.clone()
+        } else {
+            let recruited = snapshot.age.index() + usize::from(!recruiting);
+            let size = leaders_held(state, seat, recruited);
+            unseen.split_off(unseen.len().saturating_sub(size))
+        };
+        let player = state.player_mut(seat);
+        player.leader_draft.clear();
+        player.leader_hand = hand;
+        player.leaders_seen = 0;
+    }
+    let viewer = state.player_mut(snapshot.viewer);
+    for leader in out.iter().chain(&leaders.seen) {
+        viewer.leaders_seen |= 1 << leader.0;
+    }
+    state.leader_box = unseen;
     Ok(())
+}
+
+/// Leaders a seat holds after `recruited` recruitments, had it used every
+/// chance: its four, those Roma (Night) drew, less one for each it played.
+fn leaders_held(state: &GameState, seat: PlayerId, recruited: usize) -> usize {
+    let extra = stages_with(state, seat, |effect| *effect == Effect::RecruitLeader)
+        .filter(|&built| built)
+        .count();
+    let player = state.player(seat);
+    let stages = &state.wonder_def(player.wonder).stages;
+    let drawn: usize = stages[..usize::from(player.wonder_stages.built())]
+        .iter()
+        .flat_map(|stage| &stage.effects)
+        .map(|effect| match effect {
+            Effect::DrawLeaders(count) => usize::from(*count),
+            _ => 0,
+        })
+        .sum();
+    (LEADERS_PER_PLAYER + drawn).saturating_sub(recruited + extra)
 }
 
 /// Cards of `age`'s deck by id that are not in any city. Of the guilds, whose
@@ -174,7 +364,11 @@ fn deal_unseen(
             gone.extend(cards_of(&unseen_deck(state, snapshot, age, rng)));
         }
     }
-    let mut deck = unseen_deck(state, snapshot, snapshot.age, rng);
+    let dealt = snapshot.leader_step() != Some(LeaderStep::Recruitment);
+    let mut deck = match dealt {
+        true => unseen_deck(state, snapshot, snapshot.age, rng),
+        false => vec![0; state.cards.len()],
+    };
     let mut take = |card: CardId| {
         let left = &mut deck[card.0 as usize];
         let found = *left > 0;
@@ -205,7 +399,7 @@ fn deal_unseen(
     rng.shuffle(&mut unseen);
     for (seat, hand) in hands.iter_mut().enumerate() {
         let size = hand_size(state, snapshot, seat);
-        if seat == viewer && snapshot.pile.is_none() && hand.len() != size {
+        if seat == viewer && !snapshot.between_turns() && hand.len() != size {
             return Err(format!(
                 "the hand on turn {} holds {size} cards, not {}",
                 snapshot.turn,
@@ -235,13 +429,16 @@ fn deal_unseen(
 }
 
 fn hand_size(state: &GameState, snapshot: &Snapshot, seat: usize) -> usize {
-    if snapshot.turn == 0 {
+    if snapshot.over() || snapshot.leader_step() == Some(LeaderStep::Recruitment) {
         return 0;
     }
-    let played = usize::from(snapshot.turn) - usize::from(snapshot.pile.is_none());
+    let between = snapshot.between_turns();
+    let played = usize::from(snapshot.turn).saturating_sub(usize::from(!between));
     if played < usize::from(TURNS_PER_AGE) {
         return usize::from(TURNS_PER_AGE) + 1 - played;
     }
+    // Babylon (Night) plays its last card before a pick from the pile, but
+    // after a leader power.
     usize::from(snapshot.pile.is_none() && state.players[seat].can_play_last_card)
 }
 

@@ -21,7 +21,7 @@
 //! venv.load(0, state)   # continue it in a VecEnv: policy, search
 //! ```
 
-use agents::snapshot::{self, Seat, Snapshot};
+use agents::snapshot::{self, LeaderStep, Leaders, Seat, Snapshot};
 use agents::tracker::{self, LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step};
 use content::BaseContent;
 use engine::actions::{Action, LeaderRecruitAction, leader_legal_actions, legal_actions};
@@ -109,12 +109,24 @@ pub fn track(
 /// `(card ids, stages built, coins, victories per age, defeats)`.
 type SeatTuple = (Vec<u32>, u8, u16, [u8; 3], u8);
 
+/// Of a Leaders table: `(Expert leaders in the deck, the viewer's hand,
+/// leaders seen passing in the draft, step, each seat's leaders)`. The step is
+/// `"recruit"` or `"leader_power"` when the viewer is asked for it, and a
+/// seat's leaders are those recruited and those entombed since.
+type LeadersTuple = (
+    bool,
+    Vec<u32>,
+    Vec<u32>,
+    Option<String>,
+    Vec<(Vec<u32>, Vec<u32>)>,
+);
+
 /// A table rebuilt from how it stands (`agents::snapshot`), for when its log
 /// does not replay. `hands` holds what is known of each hand, the viewer's
 /// whole; `pile` is the whole discard pile when the viewer builds from it.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (wonders, viewer, age, turn, seats, hands, discarded, pile=None, seed=0))]
+#[pyo3(signature = (wonders, viewer, age, turn, seats, hands, discarded, pile=None, seed=0, leaders=None))]
 pub fn table_state(
     wonders: Vec<u8>,
     viewer: u8,
@@ -125,6 +137,7 @@ pub fn table_state(
     discarded: usize,
     pile: Option<Vec<u32>>,
     seed: u64,
+    leaders: Option<LeadersTuple>,
 ) -> PyResult<PyGameState> {
     let content = BaseContent::build();
     let count = content.cards.len();
@@ -144,6 +157,16 @@ pub fn table_state(
     let age = *Age::ALL
         .get(usize::from(age).wrapping_sub(1))
         .ok_or_else(|| PyValueError::new_err(format!("there is no age {age}")))?;
+    let (leaders, seat_leaders) = match leaders {
+        Some(told) => {
+            let (leaders, each) = parse_leaders(told, content.leaders.count())?;
+            (Some(leaders), each)
+        }
+        None => (None, vec![Default::default(); seats.len()]),
+    };
+    if seat_leaders.len() != seats.len() {
+        return Err(PyValueError::new_err("every seat needs its leaders"));
+    }
     let snapshot = Snapshot {
         wonders: wonders.into_iter().map(WonderId).collect(),
         viewer: viewer as PlayerId,
@@ -151,22 +174,60 @@ pub fn table_state(
         turn,
         seats: seats
             .into_iter()
-            .map(|(built, stages, coins, victories, defeats)| Seat {
-                cards: cards(built),
-                stages,
-                coins,
-                victories,
-                defeats,
+            .zip(seat_leaders)
+            .map(|(seat, (leaders, entombed))| {
+                let (built, stages, coins, victories, defeats) = seat;
+                Seat {
+                    cards: cards(built),
+                    stages,
+                    coins,
+                    victories,
+                    defeats,
+                    leaders,
+                    entombed,
+                }
             })
             .collect(),
         hands: hands.into_iter().map(cards).collect(),
         discarded,
         pile: pile.map(cards),
+        leaders,
         seed,
     };
     snapshot::rebuild(&snapshot, content.cards, content.wonders, content.leaders)
         .map(PyGameState)
         .map_err(PyValueError::new_err)
+}
+
+type SeatLeaders = (Vec<LeaderId>, Vec<LeaderId>);
+
+fn parse_leaders(told: LeadersTuple, count: usize) -> PyResult<(Leaders, Vec<SeatLeaders>)> {
+    let (expert, hand, seen, step, seats) = told;
+    let step = match step.as_deref() {
+        None => None,
+        Some("recruit") => Some(LeaderStep::Recruitment),
+        Some("leader_power") => Some(LeaderStep::Power),
+        Some(other) => {
+            return Err(PyValueError::new_err(format!(
+                "{other:?} is not a leader step"
+            )));
+        }
+    };
+    let known = |ids: &[u32]| ids.iter().all(|&id| (id as usize) < count);
+    if !seats.iter().all(|(a, b)| known(a) && known(b)) || !known(&hand) || !known(&seen) {
+        return Err(PyValueError::new_err("unknown leader id"));
+    }
+    let leaders = Leaders {
+        expert,
+        hand: leader_ids(hand),
+        seen: leader_ids(seen),
+        step,
+    };
+    let seats = seats
+        .into_iter()
+        .map(|(recruited, entombed)| (leader_ids(recruited), leader_ids(entombed)))
+        .collect();
+    Ok((leaders, seats))
 }
 
 fn cards(ids: Vec<u32>) -> Vec<CardId> {

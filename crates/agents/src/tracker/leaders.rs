@@ -495,7 +495,7 @@ fn recruit_hands(log: &Log) -> impl Iterator<Item = (usize, &[LeaderId])> {
 
 /// The leaders of the Leaders deck: the standard ones, with the Expert ones
 /// when they are in play, without Cities'.
-fn deck(state: &GameState) -> Vec<LeaderId> {
+pub fn deck(state: &GameState) -> Vec<LeaderId> {
     let expert = state.config.expansions.expert_leaders;
     let in_deck = |expansion: &str| expansion.is_empty() || expert && expansion == "leaders-expert";
     state

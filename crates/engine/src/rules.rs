@@ -229,7 +229,7 @@ fn deal_wonders(
 pub const LEADERS_STARTING_COINS: u16 = 6;
 
 /// Leaders each player drafts.
-const LEADERS_PER_PLAYER: usize = 4;
+pub const LEADERS_PER_PLAYER: usize = 4;
 
 /// Deal the leader draft: 4 leaders per player from the shuffled deck (with
 /// the Cities bonus leaders when Cities is in play). The rest stay in the
