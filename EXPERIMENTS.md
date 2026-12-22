@@ -4052,3 +4052,36 @@ the frozen correction predicts real points beyond the act with a 95%
 interval above zero, and the picks it changes are worth at least +0.5
 points per seat-game, valued with val's own slope and betas on the
 held-out ruler.
+
+**The search's errors by kind of move, result: passes both bars on val**,
+the first lead in days. What a move of a kind is worth beyond what the
+search says (own points; 95%):
+
+| | brown | grey | blue | yellow | red | green | purple | stage | discard |
+|---|---|---|---|---|---|---|---|---|---|
+| train-B, 645 tables | +0.43 ± 0.22 | -0.15 | +0.13 | +0.03 | +0.47 ± 0.21 | -0.20 | -0.17 | +0.14 | -0.68 ± 0.37 |
+| val, 1000 tables | +0.46 ± 0.18 | -0.40 ± 0.24 | -0.12 | +0.06 | +0.57 ± 0.18 | -0.31 ± 0.21 | -0.11 | +0.07 | -0.21 |
+
+- The frozen train-B correction predicts val with coefficient **+0.98
+  [+0.73, +1.24]** (1 = as fitted). It changes 10.1% of picks, worth
+  **+0.72 [+0.47, +0.96] points per seat-game** by val's own numbers.
+- **Attack 1, after the fact: own points miss what red cards do to
+  others,** which the app's rank score already counts. Refit on rank
+  score, strength for points: coefficient +1.05 [+0.74, +1.42], brown
+  +1.81 ± 0.95, red +1.59 ± 0.92, discard -2.16 ± 1.51 on val (train-B
+  +1.95, +1.28, -2.51); +4.5 [+3.2, +5.9] strength per seat-game. Holds.
+- **Attack 2: the method makes the pattern.** On bots' games red is
+  negative (committed -1.98 ± 0.89, mixed -1.08 ± 1.32), grey positive,
+  discard near zero. Not the method. Brown is positive on all four sets
+  (+1.23 ± 1.12, +1.62 ± 1.46): the one part that direct play can test.
+- **Not in the app.** The gain is a regression's, on moves people chose;
+  it values picks nobody played at the average of their kind, and it has
+  the old failing of never having been checked by direct play. Red and
+  discard may stand for something about the people who play them that
+  rating does not hold.
+
+**Next:** (1) the correction as a flag of the search; brown alone against
+the committed and mixed fields, paired with st and dm; (2) judge about
+1,000 of the 4,300 train-B tables not used here, and read the frozen
+correction on them once. Ship only if direct play shows no harm and the
+fresh tables agree.
