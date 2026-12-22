@@ -14,10 +14,10 @@ columns and 50 rows; a smaller window keeps the numbers.
 ``--seek`` joins a table for you first, once you press ENTER (ENTER after a
 game looks for the next one). Every second it reads BGA's open
 7 Wonders tables and joins one the engine can play (3 to 7 players, base
-game, any wonder sides and speed; an option it does not know rules a table
+game, any wonder sides, real-time only; an option it does not know rules a table
 out), the fewest seats first, then waits for the game to start and follows
 it. It joins exactly one table, never creates one, and does not seek while
-you sit at a 7 Wonders table or a real-time table of any game.
+you sit at a real-time table of any game.
 
 It is a client of the tracker server (``tracker_api``). If none answers at
 the address, this starts one and stops it again on the way out; one that was
@@ -82,7 +82,7 @@ TICK_S = 0.1  # the screen's pace: ten frames a second, keys within a tenth
 # second (two small requests through Ardia, about 0.3 s); a failed read
 # waits twice as long as the last, up to 30 s, and success resets it.
 SEEK_S = 1.0
-READY = "ENTER joins the open table with the fewest seats"
+READY = "ENTER joins the real-time table with the fewest seats"
 SEEK_BACKOFF_S_MAX = 30.0
 SEEK_S_MAX = 3600.0  # an hour without a table: stop, ENTER seeks again
 JOINED_S_MAX = 12 * 3600.0  # a joined table that never starts
@@ -91,7 +91,7 @@ PLAYERS_MIN, PLAYERS_MAX = 3, 7  # what the engine plays
 # BGA table statuses. An open table is "open" (real-time) or "asyncopen"
 # (turn-based); once full it passes through set-up states to "play" or
 # "asyncplay". Statuses not named here count as a table still running.
-OPEN_STATUSES = frozenset({"open", "asyncopen"})
+OPEN_STATUS = "open"  # the only one joined: a turn-based game takes days
 PLAYING_STATUSES = frozenset({"play", "asyncplay"})
 FINISHED_STATUSES = frozenset({"finished", "archive", "cancelled"})
 # The table options the engine plays, per BGA option id: the values
@@ -106,9 +106,9 @@ TABLE_OPTIONS = {
     "104": frozenset({"1"}),  # force new wonders: no
     "105": frozenset({"1"}),  # Leaders: no
     "106": frozenset({"1", "2"}),  # Leaders deck: moot without Leaders
-    # Game speed: real-time fast, normal, slow, fixed limit; no limit with
-    # friends; turn-based at every pace.
-    "200": frozenset({"0", "1", "2", "5", "9", "10", "11", "12", "13", "14", "15", "17", "19", "20", "21"}),
+    # Game speed: real-time fast, normal, slow or a fixed limit. Not "9", no
+    # limit at all, nor 10 and up, which are turn-based.
+    "200": frozenset({"0", "1", "2", "5"}),
     "201": frozenset({"0", "1", "2"}),  # game mode: normal, friendly, arena
     "206": frozenset(str(hours) for hours in range(25)),  # playing hours: any window
     "209": frozenset({"0"}),  # unlabelled, "0" on every table seen
@@ -485,6 +485,10 @@ class LobbyTable:
     cancelled: bool
     seated: bool  # the user sits at it
 
+    @property
+    def turn_based(self) -> bool:
+        return self.status.startswith("async")
+
     def playing(self) -> Table:
         return Table(self.id, self.gameserver, self.status.startswith("async"), self.seats)
 
@@ -589,7 +593,9 @@ def rejection(table: LobbyTable) -> str | None:
     if it can. Unknown options and values rule a table out."""
     if table.game != bga_watch.GAME_ID:
         return "another game"
-    if table.status not in OPEN_STATUSES:
+    if table.turn_based:
+        return "turn-based"
+    if table.status != OPEN_STATUS:
         return f"not open ({table.status})"
     if table.cancelled:
         return "cancelled"
@@ -628,20 +634,20 @@ def choose(tables: list[LobbyTable], refused: set[str]) -> LobbyTable | None:
 
 
 def seat_state(mine: list[LobbyTable]) -> tuple[str, list[LobbyTable]]:
-    """Where the user sits, from their own tables: "playing" (7 Wonders
-    tables being played, to follow), "waiting" (a 7 Wonders table not yet
-    started), "blocked" (a real-time table of another game running) or
-    "free" (seeking may join a table)."""
-    running = [table for table in mine if table.status not in FINISHED_STATUSES]
+    """Where the user sits, from their own real-time tables: "playing" (7
+    Wonders tables being played, to follow), "waiting" (a 7 Wonders table not
+    yet started), "blocked" (a table of another game running) or "free"
+    (seeking may join a table). Turn-based games run on the side for days, so
+    they do not count."""
+    running = [table for table in mine if table.status not in FINISHED_STATUSES and not table.turn_based]
     sevens = [table for table in running if table.game == bga_watch.GAME_ID]
     playing = [table for table in sevens if table.status in PLAYING_STATUSES]
     if playing:
         return "playing", playing
     if sevens:
         return "waiting", sevens[:1]
-    realtime = [table for table in running if not table.status.startswith("async")]
-    if realtime:
-        return "blocked", realtime[:1]
+    if running:
+        return "blocked", running[:1]
     return "free", []
 
 
@@ -2244,10 +2250,11 @@ class App:
         if state == "blocked":
             self.post("seek", {"read": True, "doing": "you sit at a real-time table of another game: not joining one", "detail": None})
             return False
-        playable = [table for table in lobby.open if rejection(table) is None]
-        self.post("seek", {"tables": [(table.id, table.seats, table in playable) for table in lobby.open]})
-        table = choose(lobby.open, refused | self.behind)
-        detail = f"{len(lobby.open)} table{'s' * (len(lobby.open) != 1)} open, {len(playable)} you can join"
+        realtime = [table for table in lobby.open if not table.turn_based]
+        playable = [table for table in realtime if rejection(table) is None]
+        self.post("seek", {"tables": [(table.id, table.seats, table in playable) for table in realtime]})
+        table = choose(realtime, refused | self.behind)
+        detail = f"{len(realtime)} real-time table{'s' * (len(realtime) != 1)} open, {len(playable)} you can join"
         if table is None:
             self.post("seek", {"read": True, "doing": "no table to join yet", "detail": detail})
             return False
@@ -2269,7 +2276,6 @@ class App:
     def joined_loop(self, me: str, joined: LobbyTable, stop: threading.Event) -> None:
         """Wait for the joined table to start, reading the user's own tables;
         then follow it. A table that disappears was cancelled or left."""
-        interval = SYNC_TURN_BASED_S if joined.status.startswith("async") else SYNC_S
         deadline = time.monotonic() + JOINED_S_MAX
         missing, backoff = 0, 0.0
         while not stop.is_set() and time.monotonic() < deadline:
@@ -2291,7 +2297,7 @@ class App:
                 return
             if row is not None:
                 self.post("seek", {"read": True, "doing": f"{row.filled} of {row.seats} at the table", "seated": (row.filled, row.seats)})
-            stop.wait(interval)
+            stop.wait(SYNC_S)
         if not stop.is_set():
             self.post("seek", {"doing": "the table did not start in 12 hours", "over": True})
 

@@ -265,7 +265,7 @@ A terminal version, `tracker_cli` (`just cli`), is a client of the same server,
 which it starts and stops itself if none is running: it
 finds the BGA table the user sits at, brings its tab forward in Ardia and
 follows it; `--seek`, once ENTER is pressed, first joins the smallest open base-game table (3 to
-7 seats, any sides or speed; expansions and unknown options are skipped).
+7 seats, any sides, real-time only; expansions and unknown options are skipped).
 It never plays a move on BGA; x gives up the seat at a table that has not
 started (never a running game) and looks for another. It draws in printable ASCII only: the scene
 and colours of the user's wonder and side (`wonder_scenes`, baked by

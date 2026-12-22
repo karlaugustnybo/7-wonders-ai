@@ -218,13 +218,20 @@ def lobby(id_: str = "500", seats: int = 4, filled: int = 1, **changes) -> Lobby
     return LobbyTable(**{**fields, **changes})
 
 
-def test_a_base_game_table_with_any_sides_and_speed_is_accepted():
+def test_a_real_time_base_game_with_any_sides_is_accepted():
     assert rejection(lobby()) is None
     assert rejection(lobby(options={})) is None  # options left out sit at BGA's default: no expansions
     assert rejection(lobby(options={**BASE_OPTIONS, "100": "2"})) is None  # players choose their sides
-    assert rejection(lobby(status="asyncopen", options={**BASE_OPTIONS, "200": "17"})) is None  # one move a day
     assert rejection(lobby(options={**BASE_OPTIONS, "200": "5", "204": "300"})) is None  # a fixed clock
     assert rejection(lobby(options={**BASE_OPTIONS, "201": "2"})) is None  # arena mode
+
+
+def test_a_game_that_takes_days_is_never_joined():
+    assert rejection(lobby(status="asyncopen", options={**BASE_OPTIONS, "200": "12"})) == "turn-based"
+    assert rejection(lobby(status="asyncopen", options={})) == "turn-based"
+    for speed in ("9", "10", "12", "17", "21"):  # even if BGA called the table real-time
+        assert rejection(lobby(options={**BASE_OPTIONS, "200": speed})) == f"option 200 is {speed}"
+    assert choose([lobby("1", 3, status="asyncopen"), lobby("2", 7)], set()).id == "2"
 
 
 def test_three_to_seven_players_only():
@@ -278,11 +285,13 @@ def test_seeking_waits_while_you_sit_at_a_table():
     assert seat_state([lobby(status="finished", seated=True)]) == ("free", [])
     waiting = lobby(seated=True)
     assert seat_state([waiting]) == ("waiting", [waiting])
-    playing = lobby(status="asyncplay", seated=True)
+    playing = lobby(status="play", seated=True)
     assert seat_state([waiting, playing]) == ("playing", [playing])
     other = lobby(game="1", status="play", seated=True)
     assert seat_state([other])[0] == "blocked"
     assert seat_state([lobby(game="1", status="asyncplay", seated=True)])[0] == "free"  # turn-based elsewhere
+    for status in ("asyncplay", "asyncopen"):  # nor does a slow 7 Wonders game hold you up
+        assert seat_state([lobby(status=status, seated=True)])[0] == "free"
 
 
 def seek_app() -> App:
