@@ -397,6 +397,9 @@ def turns_with_hands(
             start = index + 1
     # A discard build passed up since the last turn is a step of its own.
     steps += bga_games.turns(notes[start:], seat, declines=True)
+    if left_over and len(hands[0]) > 1:
+        # Passed on already, and the next hand waits for a pick from the pile.
+        return steps, None
     return steps, sorted(hands[-1].values()) if hands else None
 
 

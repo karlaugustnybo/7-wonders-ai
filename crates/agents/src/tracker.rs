@@ -1157,15 +1157,11 @@ fn play_discard_build(
             .map(|_| ())
             .map_err(|e| e.to_string());
     }
+    // BGA asks even when the pile holds nothing to build, where the engine
+    // has moved on by itself: then there is nothing left to decline.
     let GamePhase::DiscardBuild { .. } = state.phase else {
-        return Err(expected_step(state));
+        return Ok(());
     };
-    legal_actions_into(state, seat, legal);
-    if legal.is_empty() {
-        return Err(format!(
-            "seat {seat} has no build from the discard pile to decline"
-        ));
-    }
     decline_discard_build(state).map_err(|e| e.to_string())
 }
 

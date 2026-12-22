@@ -30,9 +30,18 @@ def test_a_declined_pick_is_a_step_without_a_card():
     assert list(bga_games.turns(notes, SEAT)) == []  # the datasets do not see it
 
 
-def test_nothing_to_decline_is_an_error():
-    with pytest.raises(ValueError, match="a turn comes next"):
-        py7wonders.track([0, 8, 4], 0, [("discard_build", 1, None)], None)
+def test_an_empty_pile_can_be_declined():
+    """BGA asks even then; the engine has already moved on."""
+    state = py7wonders.track([0, 8, 4], 0, [("discard_build", 1, None)], None)
+    assert py7wonders.table_view(state, 0)["next"] == "turn"
+    with pytest.raises(ValueError):  # building from it is still impossible
+        py7wonders.track([0, 8, 4], 0, [("discard_build", 1, 3)], None)
+
+
+def test_what_a_play_left_is_not_the_next_hand():
+    cards = [(id_, kind) for id_, kind in enumerate(list(bga_games.BGA_CARD_TYPES)[:3], 1)]
+    notes = [hand(*cards), note("cardChosen", card_id=1), state(30), plays("1"), played(("1", cards[0][1])), state(36, "2")]
+    assert bga_table.turns_with_hands(notes, SEAT, 0)[1] is None
 
 
 def played(*cards: tuple[int, int]) -> dict:
