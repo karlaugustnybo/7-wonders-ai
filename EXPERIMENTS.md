@@ -3564,3 +3564,41 @@ ratio, screened in the arena like bz and sm. Otherwise idea 3 is closed.
 - The age gradient replicates (0.1, 0.4, 0.55): the search's age-I
   preferences barely move real points. That is the overconfidence sm
   targets.
+
+## 2026-12-22: Outside review #6: is the val rating's estimator right? (direct, sv-true, molab)
+
+Codex (gpt-6.3-astra), fresh and neutral, read the whole record. Its main
+point is about measurement: `val_rating` has never been checked where the
+true answer is known. The phantom control compared three readings of the
+same estimator, not the estimator against the truth. Checked against the
+record, and it holds:
+
+- On the synthetic tables (every seat pf5-b-brefb at T = 1, rated 1500)
+  the estimator puts the app at 1690-1710 with the true hands seen, i.e.
+  about 75% of opponents beaten.
+- Played directly against the same network at T = 0.92
+  (dx-plain-honest-r) the app beats 92.6% at 4p and 90.1% at 7p, over
+  400 Elo. At 7p it scores 61.4 points to the field's 47.3.
+
+**Direct test, written before it runs.** direct-34 and direct-567: the
+app exactly as sv-* judged it (B-ref, top 8 x 256, z = 1, the same
+rollouts) against pf5-b-brefb at T = 1, 320 tables at each of 3-7p. The
+counts are pooled at the val mix, weighted by pairs as `val_rating` does,
+opponents rated 1500. sv-true-2 and sv-true-3 add up to 250 synthetic
+games to tighten the estimator's side (main and held rulers, all cards).
+
+- If the two differ by more than 30 Elo with a 95% interval of the
+  difference excluding zero, the estimator is biased and **no absolute
+  rating is claimed from it** (1696 included) until a corrected one
+  reproduces the direct number.
+- Any correction is fixed on synthetic games first, and only then read
+  on val, once.
+- This says nothing yet about real people. The people networks play worse
+  than people do, so the direct number is not the app's BGA rating.
+
+Its three experiments: (1) a learned trust in each candidate, a variant
+of the closed pick tuning, and it is judged with this estimator, so it
+waits; (2) sampling the hidden cards per world, bounded by Ceilings I
+(about +4 strength even with the real hands seen), so low; (3) searching
+whole plans for an age in place of single moves, new, 400-700 lines,
+next if the estimator settles. It sees no convincing path to 1759 by tuning.
