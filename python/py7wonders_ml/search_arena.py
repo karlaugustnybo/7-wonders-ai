@@ -438,7 +438,7 @@ class Field:
 
 def load_field(spec: str, device, models: dict | None = None) -> Field:
     """Each name is a bot, ``persona:FILE.json``, a hostile seat, or
-    ``PATH[@TEMPERATURE][+COLOUR...][~RATING][&DRAWS][^WEIGHT:ANCHOR]``: a
+    ``PATH[@TEMPERATURE][+COLOUR[=BONUS]...][~RATING][&DRAWS][^WEIGHT:ANCHOR]``: a
     network, sampled at that temperature, building every card of those
     colours, playing a player of that BGA rating (a people model that reads
     one), with ``DRAWS`` style latents from its bank taking its seats in
@@ -496,9 +496,11 @@ def network_personas(key: str, device, models: dict) -> list[Persona]:
     key, _, rating = key.partition("~")
     path, *colours = key.split("+")
     path, _, temperature = path.partition("@")
-    unknown = set(colours) - set(personas.COLOURS)
+    # "+green" builds every green card it can; "+green=3" adds 3 to their logits, a taste its other reasons can outweigh.
+    bonus = {colour: float(weight or personas.HOARD_BONUS) for colour, _, weight in (part.partition("=") for part in colours)}
+    unknown = set(bonus) - set(personas.COLOURS)
     assert not unknown, f"unknown colours {sorted(unknown)} in {key}"
-    bias = personas.named_vector({f"build_{colour}": personas.HOARD_BONUS for colour in colours}, personas.DESCRIPTORS)
+    bias = personas.named_vector({f"build_{colour}": weight for colour, weight in bonus.items()}, personas.DESCRIPTORS)
     network = personas.network(path, device, models)
     latents = [None] if not draws else list(draw_latents(network, int(draws)))
     return [

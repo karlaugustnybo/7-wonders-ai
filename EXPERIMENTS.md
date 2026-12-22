@@ -3880,3 +3880,46 @@ unseen, +2 [-23, +29] at 0.1 and -1 [-30, +28] on the mix; and +15 [-12,
   own error, which the checks above only bound to about 30.
 - Still open: every check had networks in the seats. Real people could
   differ from all of them in a way none shows.
+
+## 2026-12-22: Outside review #7: the claim is worded too strongly (st, sg, molab + local)
+
+Codex (gpt-6.3-astra), fresh, tried to break the 1867. It signs the number
+as a model-based estimate, not "stronger than the best player": every
+check had seats from one family of networks and rollouts, and 1759 is not
+the strongest player's strength with its uncertainty. Both are fair, and
+**"above the best player" is withdrawn as a claim** until the test below.
+It found the code right apart from the unused `--hold-elo`'s noise term.
+
+**Its cheap checks:**
+
+- *The baseline includes the played move.* Taken from the network's own
+  top 8 only (3.6% of played moves lie outside): 1863 for 1867 on val,
+  1964 for 1967 on the mix. Not it.
+- *The replaced seat should not follow the person's rating.* It still
+  does: +1.85 ± 0.26 points per 100 rating, of the person's own +3.05
+  ± 0.34. On the mix, where the reading is right on average, +1.68 of
+  +3.53. So the app is over-credited in strong seats and under-credited in
+  weak ones, about as much where the truth is known as on val.
+- *The strongest player.* Flat priors on the top 25's mean and true
+  spread, then the largest of the 25: **1777 [1721, 1844]**. The app
+  minus that: +90 [+20, +149] with the tables' error only, +89 [-15,
+  +190] if the estimator has an error of sd 40. Players with under 15
+  tables are not in it.
+
+**Seats with plans of their own (st, sg), written before they run.** Its
+main threat: people follow strategies the rollouts do not understand, so
+one commitment is charged as many regrets. Four players from the old
+lineage (pf2-b-e120 with big-ppo-shaping-2, not related to the app's
+networks or rollouts), planning at lambda 0.1, each with a lasting taste
+of +5 logits for green, red, blue or yellow cards (`+green=5`, new).
+Locally they score about 53 and build 3.2 green cards for 2.3. The judge,
+its rollouts and the odds know nothing of the tastes. All rated 1500.
+st-34, st-5, st-67: the app against the four, 640 tables per count.
+sg-0..7: up to 800 of their own games, hidden cards. The estimator is as
+it was.
+
+- **Pass:** within 30 Elo of direct play and zero in the difference's 95%
+  interval. **Strong pass,** the reviewer's bar: the whole interval within
+  30.
+- Fail high: the val number is withdrawn as biased for people with plans.
+- What it cannot show: seats that turn on the leader (adaptive denial).
