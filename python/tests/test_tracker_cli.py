@@ -288,7 +288,7 @@ def test_seeking_waits_while_you_sit_at_a_table():
 def seek_app() -> App:
     """An App with nothing running: seek_step's events land in its inbox."""
     app = App.__new__(App)
-    app.inbox, app.stops, app.played = queue.Queue(), {}, set()
+    app.inbox, app.stops, app.behind = queue.Queue(), {}, set()
     return app
 
 
@@ -451,7 +451,7 @@ def test_the_chart_keeps_the_searchs_own_number():
 def bare_app() -> App:
     app = App.__new__(App)
     app.model, app.stops, app.inbox, app.space_at = table_model(), {}, queue.Queue(), float("-inf")
-    app.played, app.asked, app.ticket = set(), None, 0
+    app.behind, app.asked, app.ticket = set(), None, 0
     return app
 
 
@@ -626,6 +626,58 @@ def test_a_stop_just_before_joining_joins_nothing(monkeypatch):
     stop = threading.Event()
     stop.set()
     assert seek_app().seek_step(Lobby("42", [lobby("8", 3, 1)], []), set(), stop)
+
+
+# ---- Leaving a table ----
+
+
+def waiting_app(monkeypatch, mine, leave) -> App:
+    """An app waiting at table 8, with BGA's answers canned."""
+    app = bare_app()
+    app.model = Model(CATALOG, phase="seeking", seek=Seek())
+    app.spawn = lambda role, target: target(threading.Event()) if role == "find" and app.model.phase == "joined" else None
+    monkeypatch.setattr(tracker_cli, "read_lobby", lambda want_open: Lobby("42", [], mine))
+    monkeypatch.setattr(tracker_cli, "leave_table", leave)
+    app.watch_joined("42", lobby("8", 3, 1, seated=True), False)
+    return app
+
+
+def test_x_leaves_a_waiting_table_and_never_takes_it_again(monkeypatch):
+    left = []
+    app = waiting_app(monkeypatch, [lobby("8", 3, 1, seated=True)], left.append)
+    assert "x leave, find another" in text(render(app.model, 100, 30, now=0.0))
+    app.key("press", "x")
+    app.key("press", "x")  # twice: once is enough
+    assert left == ["8"]
+    app.apply(app.inbox.get_nowait())
+    assert app.model.phase == "seeking" and not app.model.seek.over
+    monkeypatch.setattr(tracker_cli, "join_table", lambda table: pytest.fail(f"joined {table} again"))
+    assert not app.seek_step(Lobby("42", [lobby("8", 3, 1)], [lobby("8", 3, 1, seated=True)]), set(), threading.Event())
+
+
+def test_x_follows_a_game_that_has_just_started_instead_of_leaving(monkeypatch):
+    app = waiting_app(monkeypatch, [lobby("8", status="play", seated=True)], lambda table: pytest.fail("left a running game"))
+    app.key("press", "x")
+    assert app.inbox.get_nowait()[0] == "found"
+
+
+def test_a_refused_leave_keeps_the_seat(monkeypatch):
+    def refuse(table):
+        raise bga_table.TableError("no")
+
+    app = waiting_app(monkeypatch, [lobby("8", 3, 1, seated=True)], refuse)
+    app.key("press", "x")
+    app.apply(app.inbox.get_nowait())
+    assert app.model.phase == "joined" and "could not leave: no" in text(render(app.model, 100, 30, now=0.0))
+    assert tracker_cli.can_leave(app.model)
+
+
+def test_x_does_nothing_in_a_game(monkeypatch):
+    monkeypatch.setattr(tracker_cli, "leave_table", lambda table: pytest.fail("left a running game"))
+    app = bare_app()
+    app.spawn = lambda role, target: pytest.fail("started something")
+    app.key("press", "x")
+    assert app.model.phase == "following"
 
 
 # ---- Starting the server ----

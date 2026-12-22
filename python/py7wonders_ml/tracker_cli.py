@@ -31,7 +31,7 @@ without a live table. ``--end`` shows its end,
 ``--still`` stops the scenes' motion. Keys: hold SPACE for every
 number, q quits, r searches again, s stops the search, f shows the table's
 tab again, 1-9 pick a table, ENTER looks for a table to join and s stops
-looking.
+looking. At a table that has not started, x leaves it and looks for another.
 """
 
 from __future__ import annotations
@@ -429,6 +429,32 @@ return await page.evaluate(async (tableId) => {
 """
 )
 
+# Leaving a table that has not started, as BGA's own lobby does it (its
+# leaveTable in main.js). With ``neutralized`` BGA refuses once the game runs:
+# its site then asks to confirm the penalty and calls again without it, which
+# nothing here ever does.
+LEAVE_JS = (
+    "const tableId = %s;\n"
+    + MAIN_HOST_JS
+    + """
+return await page.evaluate(async (tableId) => {
+  try {
+    const response = await fetch('/table/table/quitgame.html', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-Request-Token': window.bgaConfig.requestToken},
+      body: new URLSearchParams({table: tableId, neutralized: 'true'}),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) return {error: `BGA answered ${response.status}`};
+    const body = await response.json();
+    return String(body.status) === '1' ? {left: true} : {error: String(body.error || 'BGA kept you at the table').slice(0, 200)};
+  } catch (error) {
+    return {error: String(error).slice(0, 200)};
+  }
+}, tableId);
+"""
+)
+
 
 @dataclass(frozen=True)
 class Table:
@@ -629,6 +655,17 @@ def join_table(table: str) -> None:
         raise bga_table.TableError(str(result.get("error", "BGA did not say it joined")))
 
 
+def leave_table(table: str) -> None:
+    """Give up the seat at a ``table`` that has not started; TableError says
+    why BGA refused."""
+    assert is_table_id(table), "a BGA table id is digits"
+    result = run_bga(LEAVE_JS % json.dumps(table))
+    if not isinstance(result, dict):
+        raise bga_table.TableError("Ardia returned nothing from BGA")
+    if result.get("left") is not True:
+        raise bga_table.TableError(str(result.get("error", "BGA did not say you left")))
+
+
 def table_url(table: Table) -> str:
     return f"https://boardgamearena.com/{table.gameserver}/sevenwonders?table={table.id}"
 
@@ -735,6 +772,7 @@ class Seek:
     tables: list[tuple[str, int, bool]] = field(default_factory=list)  # open tables: id, seats, whether the engine plays it
     berths: dict[str, int] = field(default_factory=dict)  # table id -> its ship's place on the screen, kept while it is open
     seated: tuple[int, int] | None = None  # once joined: seats taken, of how many
+    joined: LobbyTable | None = None  # the table waited at; None while leaving it
 
 
 @dataclass
@@ -1275,6 +1313,11 @@ def can_seek(model: Model) -> bool:
     return model.phase == "following" and model.view is not None and model.view["next"] == "game_over"
 
 
+def can_leave(model: Model) -> bool:
+    """Whether x gives up the seat: only at a table that has not started."""
+    return model.phase == "joined" and model.seek is not None and model.seek.joined is not None and not model.seek.over
+
+
 def key_line(model: Model, width: int) -> Line:
     keys = []
     if model.phase == "choosing":
@@ -1283,6 +1326,8 @@ def key_line(model: Model, width: int) -> Line:
         keys.append("ENTER next game" if model.phase == "following" else "ENTER find a table")
     elif model.phase == "seeking":
         keys.append("s stop looking")
+    elif can_leave(model):
+        keys.append("x leave, find another")
     if model.phase in ("following", "review") and (model.view is None or model.view["next"] != "game_over"):
         keys.append("s stop" if model.search is not None and model.search.running else "r search again")
     if model.table is not None and width >= WIDE:
@@ -1795,7 +1840,7 @@ class App:
         self.stops: dict[str, threading.Event] = {}  # one per running worker role
         self.asked: str | None = None  # the key of the question being streamed
         self.space_at = -math.inf  # when SPACE last came, to tell repeats from presses
-        self.played: set[str] = set()  # finished here; BGA may list them as running a little longer
+        self.behind: set[str] = set()  # tables finished or left here: BGA may list them a little longer
         self.ticket = 0  # counts streams started, so a stopped one's late lines are dropped
         if review is not None:
             self.model.phase = "review"
@@ -1861,6 +1906,8 @@ class App:
             return False
         if char in ENTER and can_seek(model):
             self.start_seeking()
+        elif char == "x" and can_leave(model):
+            self.leave_joined()
         elif char == "s" and model.phase == "seeking":
             self.stop("find")
             model.seek = Seek(doing="stopped looking", over=True)
@@ -1920,6 +1967,14 @@ class App:
             self.apply_seek(event[1], now)
         elif kind == "joined":
             self.watch_joined(*event[1:])
+        elif kind == "left":
+            self.behind.add(event[1])
+            self.start_seeking()
+        elif kind == "stayed":
+            _, joined, error = event
+            self.watch_joined(model.me or "", joined, False)
+            assert model.seek is not None
+            model.seek.doing, model.seek.join_error = "still at the table", f"could not leave: {error}"
         elif kind == "note":
             model.note = event[1]
         elif kind == "synced":
@@ -1965,6 +2020,9 @@ class App:
         """Wait for a table the user sits at to start, showing its page in
         Ardia first if seeking just joined it."""
         self.model.phase, self.model.me = "joined", me
+        if self.model.seek is None:
+            self.model.seek = Seek()
+        self.model.seek.joined = table
         if show:
             self.spawn("show", lambda stop: self.post("note", self.try_show(lambda: show_joined(table.id))))
         self.spawn("follow", lambda stop: self.joined_loop(me, table, stop))
@@ -2117,12 +2175,36 @@ class App:
     def start_seeking(self) -> None:
         """Look for a table, from a clean slate: the last game goes."""
         if self.model.table is not None:
-            self.played.add(self.model.table.id)
+            self.behind.add(self.model.table.id)
         self.stop_all()
         self.asked = None
         self.ticket += 1  # the last game's streams no longer count
         self.model = Model(self.model.catalog, phase="seeking", me=self.model.me, seek=Seek(), holds=self.model.holds, still=self.model.still)
         self.spawn("find", self.seek_loop)
+
+    def leave_joined(self) -> None:
+        """Give up the seat waited at, then look for another table."""
+        seek = self.model.seek
+        assert seek is not None and seek.joined is not None
+        joined, seek.joined = seek.joined, None
+        seek.doing, seek.detail, seek.join_error = "leaving the table ...", None, None
+        self.stop("follow")
+        self.spawn("find", lambda stop: self.leave(joined))
+
+    def leave(self, joined: LobbyTable) -> None:
+        """Leave ``joined`` unless it has started meanwhile: then follow it."""
+        try:
+            lobby = read_lobby(want_open=False)
+            row = next((table for table in lobby.mine if table.id == joined.id), None)
+            if row is not None and row.status in PLAYING_STATUSES:
+                self.post("found", lobby.me, [row.playing()])
+                return
+            if row is not None:
+                leave_table(joined.id)
+        except bga_table.TableError as error:
+            self.post("stayed", joined, str(error))
+            return
+        self.post("left", joined.id)
 
     def seek_loop(self, stop: threading.Event) -> None:
         """Read the lobby every second and join one table, then wait for it
@@ -2151,7 +2233,7 @@ class App:
     def seek_step(self, lobby: Lobby, refused: set[str], stop: threading.Event) -> bool:
         """Act on one lobby read; True once seeking is over (a table joined
         or found to follow)."""
-        state, tables = seat_state([table for table in lobby.mine if table.id not in self.played])
+        state, tables = seat_state([table for table in lobby.mine if table.id not in self.behind])
         if state == "playing":
             self.post("found", lobby.me, [table.playing() for table in tables])
             return True
@@ -2164,7 +2246,7 @@ class App:
             return False
         playable = [table for table in lobby.open if rejection(table) is None]
         self.post("seek", {"tables": [(table.id, table.seats, table in playable) for table in lobby.open]})
-        table = choose(lobby.open, refused)
+        table = choose(lobby.open, refused | self.behind)
         detail = f"{len(lobby.open)} table{'s' * (len(lobby.open) != 1)} open, {len(playable)} you can join"
         if table is None:
             self.post("seek", {"read": True, "doing": "no table to join yet", "detail": detail})
