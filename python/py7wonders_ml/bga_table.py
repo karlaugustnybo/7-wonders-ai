@@ -385,7 +385,9 @@ def turns_with_hands(
                     viewer_plays(step, viewer, held, chosen)
                 steps.append(step)
             newest = hands[-1] if hands else {}
-            left_over = newest is held
+            # Only if the viewer played from it: Babylon's extra turn comes after
+            # the next age is dealt, and leaves the others' new hands whole.
+            left_over = newest is held and chosen is not None
             if newest is held:
                 # No hand followed (Babylon's extra turn, an age's end): what is left.
                 newest = {

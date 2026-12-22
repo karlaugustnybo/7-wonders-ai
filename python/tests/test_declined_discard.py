@@ -69,6 +69,19 @@ def test_a_hand_dealt_after_the_pick_replaces_what_was_left():
     assert left == [engine[twin]]
 
 
+def test_anothers_extra_turn_leaves_the_new_hand_alone():
+    """Babylon plays its last card after BGA has dealt the next age."""
+    old, new = list(bga_games.BGA_CARD_TYPES)[:2], list(bga_games.BGA_CARD_TYPES)[2:5]
+    notes = [
+        hand((1, old[0]), (2, old[1])), note("cardChosen", card_id=1), state(30), plays("1"), played(("1", old[0])),
+        hand((3, new[0]), (4, new[1]), (5, new[2])), state(30), plays("2"), played(("2", old[1])),
+    ]  # fmt: skip
+    dealt = sorted(bga_games.BGA_CARD_TYPES[card] for card in new)
+    assert bga_table.turns_with_hands(notes, SEAT, 0)[1] == dealt
+    notes += [note("cardChosen", card_id=4), state(30), plays("1"), played(("1", new[1]))]
+    assert bga_table.turns_with_hands(notes, SEAT, 0)[0][-1]["hand"] == dealt
+
+
 def test_a_decline_shows_before_the_next_turn_is_played():
     steps, _ = bga_table.turns_with_hands([state(36, "2"), DECLINED, state(30)], SEAT, 0)
     assert steps == [{"type": "discard_build", "seat": 1, "card": None}]
