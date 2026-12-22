@@ -162,13 +162,20 @@ export function stepName(step: Step, turn: number): string {
   }
 }
 
+/** The catalog as `game`'s table uses it: BGA's names at a followed one,
+ * and the Expert leaders only when they are in the deck. */
+export function tableCatalog(catalog: Catalog, game: Game): Catalog {
+  const named = game.bga !== undefined ? bgaCatalog(catalog) : catalog;
+  return game.expertLeaders === true ? named : { ...named, leaders: named.leaders.filter((leader) => !leader.expert) };
+}
+
 const bgaCatalogs = new WeakMap<Catalog, Catalog>();
 
 /** The catalog with the trading posts named as BGA names them. BGA's West
  * Trading Post does what the engine's East one does (and the other way round;
  * see `bga_games.BGA_CARD_TYPES`), so a followed BGA game keeps the engine's
  * card and shows BGA's name, the one on the player's screen. */
-export function bgaCatalog(catalog: Catalog): Catalog {
+function bgaCatalog(catalog: Catalog): Catalog {
   const cached = bgaCatalogs.get(catalog);
   if (cached !== undefined) return cached;
   const swapped: Record<string, string> = { "East Trading Post": "West Trading Post", "West Trading Post": "East Trading Post" };

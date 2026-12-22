@@ -165,7 +165,7 @@ function StepDetail({ catalog, step, names }: { catalog: Catalog; step: Step; na
           {leaderChips("passed", step.hand)}
           <div className="plays">
             <span>
-              kept <span className="muted">→</span> {leaderById(catalog, step.keep).name}
+              kept <span className="muted">→</span> {step.keep === null ? "not shown" : leaderById(catalog, step.keep).name}
             </span>
           </div>
         </>

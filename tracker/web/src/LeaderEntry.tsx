@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, ApiError, type Catalog, type Game, type LeaderOption, type LeaderPlay, type Step, type View } from "./api";
 import { Choices } from "./Choices";
 import { Combobox, type Item } from "./Combobox";
@@ -19,7 +19,7 @@ interface Props {
   game: Game;
   /** The table that log leads to: a draft, recruitment or leader power. */
   view: View;
-  /** Editing a logged step: its answers start filled in. */
+  /** Editing a logged step, or a draft hand a followed table dealt: its answers start filled in. */
   initial?: Step;
   /** Records the step; resolves to an error message when no game fits it. */
   onCommit: (step: Step) => Promise<string | null>;
@@ -45,7 +45,7 @@ export function LeaderEntry({ catalog, game, view, initial, onCommit, onCancel, 
   const questions = questionsFor(view, viewer, names.length);
   const handSize = view.leader_draft.length;
 
-  const [hand, setHandState] = useState<number[]>(initial?.type === "draft" ? initial.hand : []);
+  const [hand, setHand] = useState<number[]>(initial?.type === "draft" ? initial.hand : []);
   const [keep, setKeep] = useState<number | null>(initial?.type === "draft" ? initial.keep : null);
   const [plays, setPlays] = useState<Record<number, LeaderPlay>>(() =>
     initial?.type === "recruit" || initial?.type === "leader_power" ? Object.fromEntries(initial.plays.map((p) => [p.seat, p])) : {},
@@ -63,10 +63,9 @@ export function LeaderEntry({ catalog, game, view, initial, onCommit, onCancel, 
   // You draw leaders only when your play builds the stage that draws them.
   const draws = (nextPlays: Record<number, LeaderPlay>) => nextPlays[viewer]?.kind === "wonder";
 
-  function setHand(next: number[]) {
-    setHandState(next);
-    onHand?.(next.length === handSize ? next : null);
-  }
+  useEffect(() => {
+    if (view.next === "draft") onHand?.(handDone ? hand : null);
+  }, [view.next, handDone, hand, onHand]);
 
   function go(next: number) {
     setChoosing(null);

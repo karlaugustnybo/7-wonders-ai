@@ -79,6 +79,19 @@ def test_the_log_lists_the_moves_the_table_had():
         assert unordered(describe_actions(track(game), PLAYERS, 0, True)) == unordered(moves), phase
 
 
+def test_the_moves_are_the_ones_a_network_scores():
+    """Position by position: a leader under a stage with a choice of whom to pay is one move."""
+    split = 0
+    for seed in range(12):
+        for _, state, phase, moves in play_logged(seed):
+            venv = py7wonders.VecEnv(1, players=PLAYERS, canonical_payments=True, leaders="random")
+            venv.load(0, state)
+            counts = np.frombuffer(venv.observe(None)[0], np.int32)
+            assert counts.tolist() == [len(moves[seat]) for seat in range(PLAYERS)], phase
+            split += phase == "recruit" and len(describe_actions(state, PLAYERS, 0, False)) > len(moves[0])
+    assert split > 0
+
+
 @needs_models
 @pytest.mark.parametrize("phase", ["draft", "recruit", "turn"])
 def test_the_search_advises_on(phase):

@@ -31,7 +31,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use content::BaseContent;
 use engine::actions::{
     Action, JointAction, LeaderJointAction, LeaderPlayerAction, LeaderRecruitAction, Pick,
-    PlayerAction, leader_legal_actions, legal_actions,
+    PlayerAction, decisions_into, leader_legal_actions, legal_actions,
 };
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
@@ -647,8 +647,19 @@ impl PyEnv {
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("game not started; call reset() first"))?;
         if state.phase.is_leader_phase() {
-            let actions = leader_legal_actions(state, player as PlayerId);
-            Ok(actions.iter().map(|a| leader_action_to_py(py, a)).collect())
+            // Listed as `VecEnv` lists them, so a network's scores match by position.
+            let mut actions = Vec::new();
+            decisions_into(state, player as PlayerId, &mut actions);
+            if canonical {
+                engine::actions::canonical_payments(state, player as PlayerId, &mut actions);
+            }
+            Ok(actions
+                .iter()
+                .map(|action| match action {
+                    Action::Leader(leader) => leader_action_to_py(py, leader),
+                    _ => unreachable!("a leader phase offers leader moves only"),
+                })
+                .collect())
         } else {
             let actions = player_actions(state, player as PlayerId, canonical);
             Ok(actions.iter().map(|a| action_to_py(py, a)).collect())

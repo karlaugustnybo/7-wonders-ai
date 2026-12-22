@@ -29,7 +29,7 @@ export interface LeaderPlay {
 export type Step =
   | { type: "turn"; hand: number[] | null; plays: Play[]; drawn?: number[] }
   | { type: "discard_build"; seat: number; card: number | null } // null: declined
-  | { type: "draft"; hand: number[]; keep: number }
+  | { type: "draft"; hand: number[]; keep: number | null } // null: a followed table's log does not tell
   | { type: "recruit"; hand: number[]; plays: LeaderPlay[]; drawn?: number[] }
   | { type: "leader_power"; plays: LeaderPlay[] };
 
@@ -46,6 +46,8 @@ export interface Game {
   hand: number[] | null;
   /** Played with the Leaders expansion. */
   leaders?: boolean;
+  /** The Expert leaders are in the deck. */
+  expertLeaders?: boolean;
   /** The leaders the viewer picks from on the draft round being entered. */
   leaderHand?: number[] | null;
   /** The BGA table the log follows, when it came from one. */
@@ -67,6 +69,8 @@ export interface BgaTable {
 export interface BgaSync {
   game: Game;
   hand: number[] | null;
+  /** The leaders you pick from now, at a Leaders table. */
+  leaderHand: number[] | null;
   /** The seats are still picking their boards' sides: each board counts, its side is a placeholder. */
   choosingSide: boolean;
   bga: BgaTable;
@@ -266,6 +270,8 @@ export interface CatalogLeader {
   name: string;
   /** Coins to recruit, or null for leaders priced by the age. */
   cost: number | null;
+  /** From the Expert leaders, which not every deck holds. */
+  expert: boolean;
   effects: CardEffect[];
 }
 

@@ -15,9 +15,8 @@ interface Seat {
 interface Props {
   catalog: Catalog;
   previous: Game | null;
-  /** Starts the game; `hand` is your hand on the turn in progress, when a BGA table dealt one. */
-  /** `choosingSide` when a followed BGA table is still picking sides. */
-  onStart: (game: Game, hand: number[] | null, choosingSide: boolean) => void;
+  /** Starts the game; `sync` is the BGA table it follows as just read, null for one set up by hand. */
+  onStart: (game: Game, sync: BgaSync | null) => void;
 }
 
 /** A new game: who sits where, going left around the table, their boards, and which seat is you. */
@@ -59,13 +58,13 @@ export function Setup({ catalog, previous, onStart }: Props) {
       steps: [],
       hand: null,
       leaders,
-    }, null, false);
+    }, null);
   }
 
   return (
     <div className="setup">
       <h2 className="big">New game</h2>
-      <BgaLink onFollow={(sync) => onStart({ ...sync.game, bga: sync.bga }, sync.hand, sync.choosingSide)} />
+      <BgaLink onFollow={(sync) => onStart({ ...sync.game, bga: sync.bga }, sync)} />
       <p className="hint">Or set up a table by hand:</p>
       <div className="setup-count">
         <span className="muted">players</span>

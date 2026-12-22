@@ -250,7 +250,8 @@ def exit_with_stdin() -> None:
 
 def catalog() -> dict:
     cards, wonders = py7wonders.catalog()
-    leaders, leader_wonders = py7wonders.leader_catalog()
+    leaders, leader_wonders = py7wonders.leader_catalog(expert=True)
+    basic = {leader[0] for leader in py7wonders.leader_catalog()[0]}
     return {
         "cards": [
             {"id": i, "name": n, "age": a, "colour": c, "effects": [{"kind": k, "n": m, "names": ns} for k, m, ns in e]}
@@ -258,7 +259,7 @@ def catalog() -> dict:
         ],
         "wonders": [{"id": i, "name": n, "side": s} for i, n, s in wonders],
         "leaders": [
-            {"id": i, "name": n, "cost": c, "effects": [{"kind": k, "n": m, "names": ns} for k, m, ns in e]}
+            {"id": i, "name": n, "cost": c, "expert": i not in basic, "effects": [{"kind": k, "n": m, "names": ns} for k, m, ns in e]}
             for i, n, c, e in leaders
         ],
         "leaderWonders": [{"id": i, "name": n, "side": s} for i, n, s in leader_wonders],
@@ -381,10 +382,12 @@ def step_tuple(step, index: int) -> tuple:
             leader_list(step.get("drawn", []), index),
         )
     if kind == "draft":
+        keep = step.get("keep")
         return (
             "draft",
             leader_list(step.get("hand"), index),
-            checked_int(step.get("keep"), "kept leader", 0, 10_000, index),
+            # None: a followed table's log may not tell what you kept.
+            None if keep is None else checked_int(keep, "kept leader", 0, 10_000, index),
         )
     if kind == "recruit":
         return (

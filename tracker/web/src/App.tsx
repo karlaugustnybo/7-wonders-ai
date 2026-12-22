@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Advice } from "./Advice";
-import { api, ApiError, type BgaTable, type Catalog, type Game, type Play, type Step, type TrackError, type View } from "./api";
+import { api, ApiError, type BgaSync, type BgaTable, type Catalog, type Game, type Play, type Step, type TrackError, type View } from "./api";
 import { Entry } from "./Entry";
 import { Games } from "./Games";
-import { bgaCatalog, loadGame, roman, saveGame, stepLabels } from "./game";
+import { loadGame, roman, saveGame, stepLabels, tableCatalog } from "./game";
 import { History } from "./History";
 import { LeaderEntry } from "./LeaderEntry";
 import { Odds } from "./Odds";
@@ -32,10 +32,18 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Your hand on the turn in progress, as the followed BGA table last dealt it.
   const [bgaHand, setBgaHand] = useState<number[] | null>(null);
+  // The leaders you pick from now, the same way.
+  const [bgaLeaders, setBgaLeaders] = useState<number[] | null>(null);
   const [bgaSync, setBgaSync] = useState<{ at: Date | null; error: string | null }>({ at: null, error: null });
   const [bgaAgain, setBgaAgain] = useState(0);
   // The followed BGA table's seats are still picking their boards' sides.
   const [bgaChoosing, setBgaChoosing] = useState(false);
+  const showDealt = useCallback((sync: BgaSync | null) => {
+    setBgaHand(sync?.hand ?? null);
+    setBgaLeaders(sync?.leaderHand ?? null);
+    setBgaChoosing(sync?.choosingSide ?? false);
+    setBgaSync({ at: sync === null ? null : new Date(), error: null });
+  }, []);
   const request = useRef(0);
   const gameRef = useRef(game);
   gameRef.current = game;
@@ -96,8 +104,9 @@ export function App() {
             setGame({ ...current, players: current.players.map((p, i) => ({ ...p, wonder: wonders[i]! })), steps: reply.game.steps });
             setHand(null);
             setSuggested(NO_SUGGESTION);
-          } else if (JSON.stringify(current.steps) !== JSON.stringify(reply.game.steps)) {
-            setGame({ ...current, steps: reply.game.steps, pile: reply.game.pile ?? null, lastCardFirst: reply.game.lastCardFirst, snapshot: reply.game.snapshot });
+          } else if (JSON.stringify([current.steps, current.snapshot ?? null]) !== JSON.stringify([reply.game.steps, reply.game.snapshot ?? null])) {
+            const { steps, pile, lastCardFirst, snapshot, leaders, expertLeaders } = reply.game;
+            setGame({ ...current, steps, pile: pile ?? null, lastCardFirst, snapshot, leaders, expertLeaders });
             setHand(null);
             setSuggested(NO_SUGGESTION);
           } else if (JSON.stringify(current.pile ?? null) !== JSON.stringify(reply.game.pile ?? null)) {
@@ -105,9 +114,7 @@ export function App() {
             setGame({ ...current, pile: reply.game.pile ?? null });
           }
         }
-        setBgaHand(reply.hand);
-        setBgaChoosing(reply.choosingSide);
-        setBgaSync({ at: new Date(), error: null });
+        showDealt(reply);
       } catch (e) {
         if (!stopped) setBgaSync((last) => ({ at: last.at, error: e instanceof ApiError ? e.message : String(e) }));
       } finally {
@@ -120,13 +127,16 @@ export function App() {
       stopped = true;
       clearInterval(timer);
     };
-  }, [bgaTable, bgaServer, over, bgaAgain]);
+  }, [bgaTable, bgaServer, over, bgaAgain, showDealt]);
 
   const onHand = useCallback((next: number[] | null) => {
     setHand(next);
     setSuggested(NO_SUGGESTION);
   }, []);
   const onSuggest = useCallback((play: Play | null, final: boolean) => setSuggested({ play, final }), []);
+
+  // A followed BGA game shows the trading posts under BGA's names.
+  const cards = useMemo(() => (catalog === null || game === null ? null : tableCatalog(catalog, game)), [catalog, game]);
 
   if (catalog === null) {
     return (
@@ -154,9 +164,7 @@ export function App() {
     setError(null);
     setHand(null);
     setSuggested(NO_SUGGESTION);
-    setBgaHand(null);
-    setBgaChoosing(false);
-    setBgaSync({ at: null, error: null });
+    showDealt(null);
     setGame(next);
   };
 
@@ -176,17 +184,15 @@ export function App() {
     );
   }
 
-  if (game === null || tab === "new") {
+  if (game === null || cards === null || tab === "new") {
     return (
       <Shell tab="new" setTab={setTab} hasGame={game !== null} {...chrome}>
         <Setup
           catalog={catalog}
           previous={game}
-          onStart={(next, dealt, choosingSide) => {
+          onStart={(next, sync) => {
             switchGame(next);
-            setBgaHand(dealt);
-            setBgaChoosing(choosingSide);
-            if (next.bga !== undefined) setBgaSync({ at: new Date(), error: null });
+            showDealt(sync);
             setTab("play");
           }}
         />
@@ -229,8 +235,8 @@ export function App() {
     game.bga !== undefined && bgaHand !== null && view?.next === "turn" && view.acting.includes(game.viewer) && bgaHand.length === viewerSeat?.hand_size
       ? bgaHand
       : null;
-  // A followed BGA game shows the trading posts under BGA's names.
-  const cards = game.bga !== undefined ? bgaCatalog(catalog) : catalog;
+  const dealtLeaders =
+    game.bga !== undefined && bgaLeaders !== null && view?.next === "draft" && bgaLeaders.length === view.leader_draft.length ? bgaLeaders : null;
   const strip = view && <SeatStrip catalog={cards} game={game} view={view} onRename={rename} onWonder={changeWonder} />;
 
   return (
@@ -279,7 +285,15 @@ export function App() {
                 <Advice catalog={cards} game={{ ...game, hand: null }} onSuggest={onSuggest} />
               )}
               {leaderStep ? (
-                <LeaderEntry key={`${game.steps.length}-${view.age}-${view.turn}-${view.next}`} catalog={cards} game={game} view={view} onHand={onHand} onCommit={record} />
+                <LeaderEntry
+                  key={`${game.steps.length}-${view.age}-${view.turn}-${view.next}-${dealtLeaders?.join(",") ?? ""}`}
+                  catalog={cards}
+                  game={game}
+                  view={view}
+                  initial={dealtLeaders === null ? undefined : { type: "draft", hand: dealtLeaders, keep: null }}
+                  onHand={onHand}
+                  onCommit={record}
+                />
               ) : (
                 <Entry
                   key={`${game.steps.length}-${view.age}-${view.turn}-${view.next}-${dealtHand?.join(",") ?? ""}`}
