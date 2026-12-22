@@ -12,7 +12,8 @@ the notebook's Stop button, then exits with the trainer's status.
 
 The token comes from ``HF_TOKEN``, which ``huggingface_hub`` reads itself.
 A failed upload is logged and retried on the next tick; the trainer is never
-stopped because the network failed.
+stopped because the network failed. The last upload has no next tick, so it is
+tried up to ``FINAL_UPLOADS_MAX`` times: what it carries exists nowhere else.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import argparse
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from huggingface_hub import HfApi
@@ -31,6 +33,9 @@ from huggingface_hub import HfApi
 # "*.json.gz" carries the games a judge writes beside its results (synthetic_val);
 # without them val_rating cannot read the run.
 SYNCED_PATTERNS = ["*.pt", "*.npz", "*.json", "*/*.json", "*.json.gz", "train.log", "command.txt"]
+
+FINAL_UPLOADS_MAX = 10
+FINAL_RETRY_S = 60.0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -50,8 +55,19 @@ def main(argv: list[str] | None = None) -> int:
         except subprocess.TimeoutExpired:
             synced = upload_changed(api, args, synced)
             continue
-        upload_changed(api, args, synced)
+        upload_last(api, args, synced)
         return status
+
+
+def upload_last(api: HfApi, args: argparse.Namespace, synced: dict[str, float]) -> None:
+    for attempt in range(FINAL_UPLOADS_MAX):
+        if attempt > 0:
+            time.sleep(FINAL_RETRY_S)
+        # Taken first: this process's own messages go to train.log.
+        last = snapshot(args.dir)
+        if upload_changed(api, args, synced) == last:
+            return
+    print(f"[hub_sync] gave up: the last files of {args.dir} are only on this machine", file=sys.stderr, flush=True)
 
 
 def upload_changed(
@@ -70,9 +86,9 @@ def upload_changed(
             allow_patterns=SYNCED_PATTERNS,
             commit_message=f"{args.dir.name}: sync",
         )
-    except Exception as error:  # noqa: BLE001 - any network/hub failure is retried next tick
+    except Exception as error:  # noqa: BLE001 - any network/hub failure is retried
         print(
-            f"[hub_sync] upload failed, retrying next tick: {error!r}",
+            f"[hub_sync] upload failed, will retry: {error!r}",
             file=sys.stderr,
             flush=True,
         )
