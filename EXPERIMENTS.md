@@ -3628,3 +3628,35 @@ replaying each game from its seed (all 16625 decisions match):
   and strong people both play better moves and differ in other ways, so
   this correction does not carry over by itself. Val is not read with it
   until the direct test has been, and its rule is written.
+
+**Direct test, 3-5p in (6-7p still playing).** The app against
+pf5-b-brefb at T = 1, 320 tables per count, that field rated 1500:
+
+| players | strength | win / points | field's points | rating |
+|---|---|---|---|---|
+| 3 | 96.4 | 93.4% / 62.6 | 46.3 | 2071 [2006, 2160] |
+| 4 | 93.0 | 83.1% / 61.6 | 46.1 | 1949 [1905, 2004] |
+| 5 | 93.3 | 80.0% / 62.5 | 46.8 | 1957 [1916, 2006] |
+| pooled at the val mix | 93.4 | | | 1959 [1928, 1996] |
+
+`val_rating` reads 1691-1710 on that field and the slope on A 1821-1837:
+both low, and even full credit (1888-1898) is.
+
+**The same check on a field as strong as people (sp-true, molab, written
+before it runs).** That field is weak (about 1290 on the arena's scale),
+and the bias may depend on how strong the seats are. The planning field
+(`pikl@0.03`, about 1590) is the one that matches real tables, and its
+direct answer is already known: tk8-34 and tk8-567 played the shipped app
+against it. With that field rated 1500 and the counts at the val mix:
+3p 1722, 4p 1637, 5p 1619, 6p 1589, 7p 1585, pooled **1629 [1613, 1646]**.
+
+`synthetic-val --people pikl@...` now seats that planner in every seat
+(the arena's own code and defaults, 4 x 64), and keeps each move's odds.
+sp-true-0..2: up to 300 games with the true hands, judged as sv-true.
+
+- **If `val_rating` (held ruler, all cards) reads within 30 Elo of 1629,
+  or the difference's 95% interval covers zero,** it holds where the
+  seats play like people, and 1696 stands with a note about weak fields.
+- **If it reads low or high by more,** 1696 is withdrawn, and a corrected
+  estimator has to reproduce both fields' direct numbers before it is
+  read once on val. The slope-on-A row is reported here for both fields.
