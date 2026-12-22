@@ -198,14 +198,15 @@ class ServerError(Exception):
 
 def start_server(client: Client) -> subprocess.Popen:
     """Start the tracker server at ``client``'s address and wait until it
-    answers. It shares this terminal, so closing the window ends it too."""
+    answers. It stops when this process is gone, however that ends: it holds
+    the other end of the server's stdin."""
     address = urllib.parse.urlparse(client.base)
     if address.hostname not in ("127.0.0.1", "localhost") or address.port is None:
         raise ServerDown("it runs on another machine, so start it there")
     print("Starting the tracker server ...", flush=True)
     with SERVER_LOG.open("w") as log:
-        command = [sys.executable, "-m", "py7wonders_ml.tracker_api", "--port", str(address.port)]
-        server = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        command = [sys.executable, "-m", "py7wonders_ml.tracker_api", "--port", str(address.port), "--until-stdin-closes"]
+        server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + SERVER_START_S_MAX
         while time.monotonic() < deadline:

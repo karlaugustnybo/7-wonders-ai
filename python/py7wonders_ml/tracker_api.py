@@ -77,8 +77,10 @@ import hashlib  # noqa: E402
 import itertools  # noqa: E402
 import json  # noqa: E402
 import mimetypes  # noqa: E402
+import os  # noqa: E402
 import re  # noqa: E402
 import sys  # noqa: E402
+import threading  # noqa: E402
 from http import HTTPStatus  # noqa: E402
 from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -183,6 +185,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises (an action-scoring checkpoint)")
     ap.add_argument("--rollouts", help=f"who plays the other seats in the search's rollouts at every player count, in place of SEARCH_SETTINGS: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
     ap.add_argument("--web", default=str(REPO / "tracker" / "web" / "dist"), help="built app to serve, if present")
+    ap.add_argument("--until-stdin-closes", action="store_true", help="stop when the program that started this server is gone")
     ap.add_argument("--no-save", action="store_true", help="save no games (a second server for tests, beside the real one)")
     args = ap.parse_args(argv)
     global saving
@@ -195,6 +198,8 @@ def main(argv: list[str] | None = None) -> None:
     web = Path(args.web)
     Handler.web = web if (web / "index.html").is_file() else None
     server = HTTPServer((args.host, args.port), Handler)
+    if args.until_stdin_closes:
+        threading.Thread(target=exit_with_stdin, daemon=True).start()
     serving = f", app from {Handler.web}" if Handler.web else " (API only; run the app with bun)"
     print(f"tracker API on http://{args.host}:{args.port}{serving}", flush=True)
     try:
@@ -203,6 +208,15 @@ def main(argv: list[str] | None = None) -> None:
         pass
     finally:
         server.server_close()
+
+
+def exit_with_stdin() -> None:
+    """End the process once stdin closes, which the system does for whoever
+    held its other end, even if that was killed. At once, mid-search too:
+    saved games are written whole or not at all."""
+    while sys.stdin.buffer.read(4096):
+        pass
+    os._exit(0)
 
 
 # ---- Requests ----------------------------------------------------------------
