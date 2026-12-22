@@ -408,7 +408,8 @@ def search_moves(args, model, opponents, venv, seat: int, searched: list[int], c
     seeds = (np.tile(np.arange(args.worlds), len(searched)) + seed).tolist()
     branch = venv.branch([0] * len(forced), [seat] * len(forced), seeds)
     if args.continuation == "y5":
-        rank, points = rollout(model, opponents, branch, seat, forced, count, rng)
+        ranks, points = rollout(model, opponents, branch, seat, forced, count, rng)
+        rank = ranks[:, seat]
     else:
         rank, points = rollout_people(opponents, branch, seat, forced, count, rng)
     return rank.reshape(len(searched), args.worlds), points.reshape(len(searched), args.worlds)

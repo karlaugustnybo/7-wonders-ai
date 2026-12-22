@@ -21,6 +21,7 @@ from py7wonders_ml.tracker_cli import (
     Seek,
     Table,
     bar,
+    big_title,
     choose,
     confidence,
     ease,
@@ -29,6 +30,7 @@ from py7wonders_ml.tracker_cli import (
     parse_lobby,
     parse_tables,
     pick,
+    prediction,
     question,
     rejection,
     render,
@@ -63,7 +65,7 @@ def table_model(next_: str = "turn", acting=(0, 1, 2), hand=(0, 1, 3), steps=Non
 
 
 def result(score: float, z: float, spread: float = 0.01, win: float = 0.5) -> dict:
-    return {"win": win, "points": 50.0, "rank": score, "score": score, "spread": spread, "z": z}
+    return {"win": win, "points": 50.0, "rank": score, "score": score, "spread": spread, "z": z, "seats": [win, 0.7 * (1 - win), 0.3 * (1 - win)]}
 
 
 def moves(*probabilities: float) -> list[dict]:
@@ -358,6 +360,23 @@ def test_the_screen_shows_the_gated_pick_and_fits_any_terminal():
     assert "  out" in full  # the third move fell out of the race
 
 
+def test_the_pick_is_in_block_letters_where_they_fit():
+    assert text(big_title("BUILD ALTAR", 89, 49)).splitlines()[0].strip().startswith("█▀▄ █ █ █ █")
+    assert len(big_title("BUILD ALTAR", 89, 32)) == 3
+    assert big_title("BUILD ALTAR", 89, 31) == [[("     BUILD ALTAR", "accent")]]  # too short
+    longest = big_title("DISCARD CHAMBER OF COMMERCE", 89, 49)
+    assert len(longest) == 6 and all(len(row) <= 89 for row in text(longest).splitlines())
+    assert len(big_title("BUILD CAFÉ", 89, 49)) == 1  # a letter without blocks
+
+
+def test_what_the_pick_costs_is_on_a_label():
+    model = searched_model()
+    model.search.actions[1] = {**model.search.actions[1], "left": 2}
+    for width, height in ((89, 49), (60, 16)):
+        labels = [t for line in render(model, width, height, now=2.0) for t, style in line if style == "banner"]
+        assert labels == [" pay 2 coins to Bo "]
+
+
 def test_rows_stay_in_the_networks_order_and_the_marker_follows_the_gate():
     model = searched_model()
     rows = [line for line in text(render(model, 100, 30, now=2.0)).splitlines() if "%" in line and "█" in line and "to win" not in line]
@@ -366,6 +385,47 @@ def test_rows_stay_in_the_networks_order_and_the_marker_follows_the_gate():
     model.search.results[1] = result(0.6, 0.9, win=0.7)  # no longer past the gate
     shown = text(render(model, 100, 30, now=2.0))
     assert "BUILD LUMBER YARD" in shown and "▸ Lumber Yard" in shown
+
+
+def test_seats_show_their_chances_and_how_their_last_plays_rate():
+    model = table_model(acting=())  # waiting: the last search's chances stay up
+    model.chances = [0.5, 0.35, 0.15]
+    model.ratings = {
+        1: {"seat": 1, "kind": "build", "card": 1, "rating": 1.0, "place": 1, "best": {"kind": "build", "card": 1}, "people": {"probability": 0.62, "predicted": True, "likeliest": {"kind": "build", "card": 1, "probability": 0.62}}},
+        2: {"seat": 2, "kind": "discard", "card": None, "rating": 0.1, "place": 4, "best": {"kind": "build", "card": 3}, "people": {"probability": 0.08, "predicted": False, "likeliest": {"kind": "wonder", "card": None, "probability": 0.5}}},
+    }
+    rows = text(render(model, 100, 30, now=2.0)).splitlines()
+    (bo, bo_play), (cleo, cleo_play) = ([row for row in rows if name in row] for name in ("Bo", "Cleo"))
+    assert "35%" in bo and "15%" in cleo
+    assert bo_play.split() == "Bo Altar its pick 62% · predicted it".split()
+    assert cleo_play.split() == "Cleo discard 10% · prefers Barracks 8% · expected wonder stage".split()
+
+
+def test_plays_are_rated_once_a_turn_and_late_ratings_are_dropped():
+    app = App.__new__(App)
+    app.model, app.stops, app.inbox = table_model(), {}, queue.Queue()
+    asked = []
+    app.spawn = lambda role, target: asked.append(role)
+    app.rate_plays(app.model.game)
+    app.rate_plays(app.model.game)
+    assert asked == ["rate"]
+    app.apply(("rated", 0, 0, [{"seat": 1, "people": None}], None))  # an earlier turn's
+    assert app.model.ratings == {}
+    app.apply(("rated", 1, 0, [{"seat": 1, "people": None}], None))
+    assert app.model.ratings == {1: {"seat": 1, "people": None}}
+
+
+def test_predictions_add_up_over_the_game_without_forced_plays():
+    def people(probability, predicted, options=5):
+        return {"probability": probability, "predicted": predicted, "options": options}
+
+    model = table_model(acting=())
+    model.expected = {0: {1: people(0.6, True)}, 1: {1: people(0.2, False)}, 2: {1: people(1.0, True, options=1)}}
+    assert prediction(model, 1) == (1, 2, pytest.approx(0.4))
+    assert prediction(model, 2) is None
+    assert "1 of 2 · 40% avg" in text(render(model, 89, 49, now=2.0))
+    model.view["next"] = "game_over"
+    assert "1 of 2 · 40% avg" in text(render(model, 89, 49, now=2.0))
 
 
 def test_the_waiting_screens_say_what_is_going_on():

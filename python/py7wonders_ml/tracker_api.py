@@ -26,8 +26,10 @@ editing the log. Endpoints (JSON):
     POST /api/sides   {game, model, worlds, rollouts}   JSON lines: the
                                   viewer's board's Day and Night ids, then
                                   running results per side, before turn one
-    POST /api/review  {game, model}   how the network rates the other seats'
-                                  plays on the log's last turn
+    POST /api/review  {game, model, step}   how the network rates the other
+                                  seats' plays on one drafting turn (a log
+                                  index; the last without ``step``), and
+                                  what the people model expected
     POST /api/odds    {game, model, worlds}   JSON lines: the positions, then
                                   every seat's chance of winning at each
                                   drafting turn, as the network plays it out
@@ -506,14 +508,17 @@ class Advisor:
         return model, venv if actions else None, actions, value
 
     def review(self, body: dict) -> dict:
-        """How the network rates every other seat's play on the log's last
-        drafting turn, replayed from the table just before it.
+        """How the network rates every other seat's play on a drafting turn
+        (log index ``step``, by default the last), replayed from the table
+        just before it.
 
         The others' hands there are the tracker's consistent guess, so the
         rating is approximate. Moves are grouped by card and kind (payments
         merged); a face-down play is rated as the best card it could have
         been. ``rating`` is the play's probability over the best group's, so
-        1 means the network's own pick."""
+        1 means the network's own pick. ``people`` is what the people model,
+        the persona who plays the others in the search, expected
+        (``expect_play``)."""
         game = body.get("game")
         if not isinstance(game, dict):
             raise BadGame(None, "the request carries no game")
@@ -522,14 +527,28 @@ class Advisor:
         if game.get("leaders"):
             raise BadGame(None, "reviews do not cover Leaders games yet")
         steps = game["steps"]
-        index = next((i for i in range(len(steps) - 1, -1, -1) if steps[i].get("type") == "turn"), None)
+        if body.get("step") is not None:
+            index = checked_int(body["step"], "step", 0, len(steps) - 1)
+            if steps[index].get("type") != "turn":
+                raise BadGame(index, "that step is not a drafting turn")
+        else:
+            index = next((i for i in range(len(steps) - 1, -1, -1) if steps[i].get("type") == "turn"), None)
         if index is None:
             return {"step": None, "seats": []}
         viewer = game["viewer"]
         others = [p for p in steps[index]["plays"] if p["seat"] != viewer]
         state = track(game, before=index)
-        _, moves = network_moves(self.network(body), state, len(game["players"]), [p["seat"] for p in others])
-        return {"step": index, "seats": [rate_play(play, moves[play["seat"]][0]) for play in others if moves[play["seat"]][0]]}
+        players, seats = len(game["players"]), [p["seat"] for p in others]
+        model = self.network(body)
+        _, moves = network_moves(model, state, players, seats)
+        _, persona = self.rollout_opponents(body, model)
+        _, expected = network_moves(persona.model, state, players, seats, persona)
+        ratings = []
+        for play in others:
+            seat = play["seat"]
+            if moves[seat][0]:
+                ratings.append({**rate_play(play, moves[seat][0]), "people": expect_play(play, expected[seat][0])})
+        return {"step": index, "seats": ratings}
 
     def advise(self, body: dict) -> dict:
         """The network alone: a probability per move and its value."""
@@ -583,8 +602,8 @@ class Advisor:
         its paired z-score of that score against the network's top move over
         the shared worlds (0 for the top move): the search arena keeps the
         top move unless another beats it at z > 1; ``spread`` is the score's
-        standard error."""
-        viewer = body["game"]["viewer"]
+        standard error; ``seats`` is every seat's chance of winning after it."""
+        viewer, players = body["game"]["viewer"], len(body["game"]["players"])
         count = len(actions)
         # Stable, so ties keep the network's order.
         order = np.argsort([-a["probability"] for a in actions], kind="stable")
@@ -593,6 +612,7 @@ class Advisor:
         top = int(np.searchsorted(searched, order[0]))  # the network's top move among the searched
         chunk = max(1, min(worlds, CHUNK_TABLES // searched_count))
         totals = np.zeros((3, searched_count))  # wins, points, rank score per searched move
+        seat_wins = np.zeros((searched_count, players))  # each seat's wins per searched move, ties split
         scores = np.zeros((2, searched_count))  # score, summed and squared, for the standard error
         differences = np.zeros((2, searched_count))  # score minus the top move's, summed and squared
         rng = np.random.default_rng()
@@ -604,8 +624,10 @@ class Advisor:
             # World w gets the same seed under every move: common random numbers.
             seeds = np.tile(np.arange(done, done + size), searched_count) + seed
             branch = venv.branch([0] * len(forced), [viewer] * len(forced), seeds.tolist())
-            rank, points = rollout(model, opponents, branch, viewer, forced, count, rng)
-            rank, points = rank.reshape(searched_count, size), points.reshape(searched_count, size)
+            ranks, points = rollout(model, opponents, branch, viewer, forced, count, rng)
+            ranks = ranks.reshape(searched_count, size, players)
+            seat_wins += [win_shares(of_move) * size for of_move in ranks]
+            rank, points = ranks[:, :, viewer], points.reshape(searched_count, size)
             totals += [(rank == 1.0).sum(1), points.sum(1), rank.sum(1)]
             score = rank + POINTS_TIEBREAK * points
             scores += [score.sum(1), (score**2).sum(1)]
@@ -618,8 +640,8 @@ class Advisor:
             z = paired_z(differences, done)
             win = calibrated_win(mean[0], done)
             results: list[dict | None] = [None] * count
-            for i, w, wr, p, r, sc, e, zi in zip(searched, win, mean[0], mean[1], mean[2], score_mean, spread, z):
-                results[i] = {"win": float(w), "win_raw": float(wr), "points": float(p), "rank": float(r), "score": float(sc), "spread": float(e), "z": float(zi)}
+            for i, w, wr, p, r, sc, e, zi, seats in zip(searched, win, mean[0], mean[1], mean[2], score_mean, spread, z, seat_wins / done):
+                results[i] = {"win": float(w), "win_raw": float(wr), "points": float(p), "rank": float(r), "score": float(sc), "spread": float(e), "z": float(zi), "seats": seat_chances(seats, viewer, float(w))}
             event = {"type": "progress", "worlds": done, "results": results}
             last[:] = [event]
             yield event
@@ -687,8 +709,8 @@ class Advisor:
             # World w gets the same seed under both sides: common random numbers.
             seeds = np.tile(np.arange(done, done + size), len(SIDES)) + seed
             branch = venv.branch(table.reshape(-1).tolist(), [viewer] * len(seeds), seeds.tolist(), deal=True)
-            rank, points = rollout(model, opponents, branch, viewer, None, 0, rng)
-            rank, points = rank.reshape(len(SIDES), size), points.reshape(len(SIDES), size)
+            ranks, points = rollout(model, opponents, branch, viewer, None, 0, rng)
+            rank, points = ranks[:, viewer].reshape(len(SIDES), size), points.reshape(len(SIDES), size)
             totals += [(rank == 1.0).sum(1), points.sum(1), rank.sum(1)]
             score = rank + POINTS_TIEBREAK * points
             scores += [score.sum(1), (score**2).sum(1)]
@@ -769,6 +791,19 @@ def win_shares(rank: np.ndarray) -> np.ndarray:
     rank scores): the best rank score wins its table, a tie splits it."""
     best = rank == rank.max(1, keepdims=True)
     return (best / best.sum(1, keepdims=True)).mean(0)
+
+
+def seat_chances(shares: np.ndarray, viewer: int, viewer_win: float) -> list[float]:
+    """Every seat's chance of winning, summing to 1: the viewer's as shown
+    for the move (``viewer_win``, calibrated), the rest divided among the
+    others by their ``shares`` of the wins (evenly if they won no world)."""
+    others = shares.copy()
+    others[viewer] = 0.0
+    if others.sum() == 0.0:
+        others = np.where(np.arange(len(shares)) == viewer, 0.0, 1.0)
+    chances = others / others.sum() * (1.0 - viewer_win)
+    chances[viewer] = viewer_win
+    return chances.tolist()
 
 
 def night_share(board: str, players: int) -> float:
@@ -890,7 +925,8 @@ def paired_z(differences: np.ndarray, worlds: int) -> np.ndarray:
 def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray | None, count: int, rng) -> tuple[np.ndarray, np.ndarray]:
     """Play each branch table to the end, the viewer's first move forced
     (unless ``forced`` is None) and then the network greedy for the viewer,
-    ``opponents`` in the other seats; the viewer's rank score and points.
+    ``opponents`` in the other seats; every seat's rank score
+    (``[tables, players]``) and the viewer's points.
     ``count`` is how many moves the viewer has first, checked when forced."""
     players = branch.players
     tables = branch.num_envs
@@ -898,7 +934,7 @@ def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray |
     on_roots = np.zeros(tables * players, bool)
     on_roots[roots] = True
     slots = max(trainer.acting_hand_slots(network) for network in [model, *opponents.networks()])
-    rank = np.full(tables, np.nan, np.float32)
+    rank = np.full((tables, players), np.nan, np.float32)
     points = np.full(tables, np.nan, np.float32)
     for t in range(trainer.ROLLOUT_STEPS_MAX):
         rows, seat_index = trainer.observe_rows(branch, None, half=False, hand_slots=slots)
@@ -916,19 +952,20 @@ def rollout(model, opponents: Persona, branch, viewer: int, forced: np.ndarray |
             assert (rows.counts.numpy()[row_of_seat[roots]] == count).all(), "a world changed the viewer's moves"
             choices[roots] = forced
         done, rank_score, scores = trainer.step(branch, choices)
-        finished = done & np.isnan(rank)
-        rank[finished] = rank_score[finished, viewer]
+        finished = done & np.isnan(points)
+        rank[finished] = rank_score[finished]
         points[finished] = scores[finished, viewer]
-        if not np.isnan(rank).any():
+        if not np.isnan(points).any():
             return rank, points
     raise AssertionError(f"rollouts did not finish in {trainer.ROLLOUT_STEPS_MAX} steps")
 
 
-def network_moves(model, state, players: int, seats: list[int]):
+def network_moves(model, state, players: int, seats: list[int], persona: Persona | None = None):
     """The network's view of ``seats`` at ``state``: a one-table VecEnv
     holding it (None when no seat acts), and per seat its moves, each with
     the network's probability, and the network's value (None when the seat
-    has no move)."""
+    has no move). With ``persona``, whose network ``model`` is, the
+    probabilities are the ones it draws its moves from."""
     canonical = action_net.plays_canonical(model)
     moves = {seat: (describe_actions(state, players, seat, canonical), None) for seat in seats}
     acting = sorted(seat for seat, (actions, _) in moves.items() if actions)
@@ -949,6 +986,8 @@ def network_moves(model, state, players: int, seats: list[int]):
     assert seat_index.tolist() == acting, "a seat with moves was not observed"
     with torch.no_grad():
         logits, value = trainer.flat_forward(model, rows)
+    if persona is not None and persona.temperature > 0:
+        logits = torch.as_tensor(persona.logits(rows) / persona.temperature)
     ids = rows.action_ids.numpy() - 1
     for row, seat in enumerate(acting):
         actions = moves[seat][0]
@@ -990,6 +1029,20 @@ def rate_play(play: dict, actions: list[dict]) -> dict:
         "count": len(ranked),
         "best": {"kind": best_key[0], "card": best_key[1]},
     }
+
+
+def expect_play(play: dict, actions: list[dict]) -> dict:
+    """The chance the people model gave one seat's play, and the play it
+    thought most likely. Plays are told apart as the table sees them: a
+    build by its card, a wonder stage or discard face down (card null)."""
+    groups: dict[tuple[str, int | None], float] = {}
+    for action in actions:
+        key = (action["kind"], action["card"] if action["kind"] == "build" else None)
+        groups[key] = groups.get(key, 0.0) + action["probability"]
+    played = (play["kind"], play["card"] if play["kind"] == "build" else None)
+    assert played in groups, f"seat {play['seat']}'s logged play is not among its legal moves"
+    likeliest = max(groups, key=lambda key: groups[key])
+    return {"probability": groups[played], "predicted": played == likeliest, "options": len(groups), "likeliest": {"kind": likeliest[0], "card": likeliest[1], "probability": groups[likeliest]}}
 
 
 def describe_actions(state, players: int, viewer: int, canonical: bool) -> list[dict]:
