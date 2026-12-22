@@ -6,10 +6,10 @@
 It finds the 7 Wonders table you sit at on BGA through your logged-in
 browser (Ardia, as ``bga_table`` reads tables), shows that table's tab in
 Ardia, follows it as the web app does and shows the advice live: the pick
-in large type, the search over the network's top moves as it streams (one
-bar per move, with its uncertainty), win chance, points and how sure the
-pick is; during the side pick, Day or Night. It never acts in a game on
-BGA: you decide and click.
+under your wonder's scene, the search over the network's top moves as it
+streams, and every seat's chance of winning; during the side pick, Day or Night. It never acts in a game on
+BGA: you decide and click. The scene and the large letters need about 108
+columns and 50 rows; a smaller window keeps the numbers.
 
 ``--seek`` joins a table for you first. Every second it reads BGA's open
 7 Wonders tables and joins one the engine can play (3 to 7 players, base
@@ -28,20 +28,22 @@ torch. Requests carry only the game: the server picks the search settings.
 
 ``--saved ID --step N`` shows the advice for one turn of a saved game
 instead (``tracker_games --list`` lists the ids), to check the screen
-without a live table. Keys: q quits, r searches again, s stops the search,
-a shows the details (every move, the network's share, rank score and z),
-f shows the table's tab again, 1-9 pick a table, j seeks again.
+without a live table. ``--end`` shows its end. Keys: hold SPACE for every
+number, q quits, r searches again, s stops the search, f shows the table's
+tab again, 1-9 pick a table, j seeks again.
 """
 
 from __future__ import annotations
 
 import argparse
 import curses
+import itertools
 import json
 import locale
 import math
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -52,7 +54,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from . import bga_own, bga_table, bga_watch
+from . import bga_own, bga_table, bga_watch, figlet_letters, wonder_scenes
 
 SERVER_DEFAULT = "http://127.0.0.1:8765"
 START_HINT = "start it from the repo: cd python && uv run python -m py7wonders_ml.tracker_api"
@@ -109,37 +111,20 @@ TIME_ALLOTTED_OPTION = "204"  # time per player at a fixed time limit: any clock
 # The search's gate and race, as the web app's Advice.tsx draws them.
 SEARCH_Z = 1.0  # the network's top move stands unless another beats it at z > this
 SPREADS = 2  # a move is out once its score + this many spreads is below the leader's floor
-RANK_LOW, RANK_HIGH = 0.2, 0.8  # rank scores mapped onto a bar's ends, as the web board
 EASE_S = 0.25  # time constant of the bars' easing toward the latest chunk
-CONFIDENCE_SQUARES = 10
-LEANING, SURE = 0.65, 0.85
 SLIP = 0.25  # below this share of the network's favourite, a play reads as a slip (as Review.tsx)
-ROWS_SHOWN = 6
-# Block letters for the pick: five pixel rows a letter, drawn two to a cell.
-LETTERS = {
-    "A": (".#.", "#.#", "###", "#.#", "#.#"), "B": ("##.", "#.#", "##.", "#.#", "##."), "C": (".##", "#..", "#..", "#..", ".##"),
-    "D": ("##.", "#.#", "#.#", "#.#", "##."), "E": ("###", "#..", "##.", "#..", "###"), "F": ("###", "#..", "##.", "#..", "#.."),
-    "G": (".###", "#...", "#.##", "#..#", ".###"), "H": ("#.#", "#.#", "###", "#.#", "#.#"), "I": ("#", "#", "#", "#", "#"),
-    "J": ("..#", "..#", "..#", "#.#", ".#."), "K": ("#.#", "#.#", "##.", "#.#", "#.#"), "L": ("#..", "#..", "#..", "#..", "###"),
-    "M": ("#...#", "##.##", "#.#.#", "#...#", "#...#"), "N": ("#..#", "##.#", "#.##", "#..#", "#..#"), "O": ("###", "#.#", "#.#", "#.#", "###"),
-    "P": ("##.", "#.#", "##.", "#..", "#.."), "Q": ("###.", "#.#.", "#.#.", "#.#.", "####"), "R": ("##.", "#.#", "##.", "#.#", "#.#"),
-    "S": ("###", "#..", "###", "..#", "###"), "T": ("###", ".#.", ".#.", ".#.", ".#."), "U": ("#.#", "#.#", "#.#", "#.#", "###"),
-    "V": ("#.#", "#.#", "#.#", "#.#", ".#."), "W": ("#...#", "#...#", "#.#.#", "##.##", "#...#"), "X": ("#.#", "#.#", ".#.", "#.#", "#.#"),
-    "Y": ("#.#", "#.#", ".#.", ".#.", ".#."), "Z": ("###", "..#", ".#.", "#..", "###"), " ": ("..", "..", "..", "..", ".."),
-    "1": ("##", ".#", ".#", ".#", ".#"), "2": ("###", "..#", "###", "#..", "###"), "3": ("###", "..#", "###", "..#", "###"), "4": ("#.#", "#.#", "###", "..#", "..#"),
-}  # fmt: skip
-HALF_BLOCKS = {"..": " ", "#.": "▀", ".#": "▄", "##": "█"}  # upper and lower pixel
-BIG_HEIGHT_MIN = (32, 36)  # terminal rows from which one, and two, lines of block letters fit
+MOVES_SHOWN = 4  # on the main screen; the held one lists every searched move
 ROMAN = ("", "I", "II", "III")
 TURNS_PER_AGE = 6
-EIGHTHS = " ▏▎▍▌▋▊▉█"
-SPARKS = " ▁▂▃▄▅▆▇█"
 SIDE_NAMES = ("Day", "Night")
 TRADING_POSTS = {"East Trading Post": "West Trading Post", "West Trading Post": "East Trading Post"}
-CATEGORIES = ("military", "treasury", "wonder", "civilian", "science", "commercial", "guild")
-WIDE = 80  # from this width on: the wide layout of mock C
+CATEGORY_TITLES = {"military": "military", "treasury": "coins", "wonder": "wonder", "civilian": "civic", "science": "science", "commercial": "trade", "guild": "guilds"}
+CATEGORIES = tuple(CATEGORY_TITLES)
+WIDE = 80  # from this width on, rows also say how a move is paid or what a seat played
+SCENE_WIDTH_MIN = 84  # a narrower window would cut into the wonder itself
+BAND_SEP = "      "
 
-Segment = tuple[str, str]  # text and a style: "", "bold", "dim", "faint", "accent", "soft", "error", "banner"
+Segment = tuple[str, str]  # text and a style: a palette key (``wonder_scenes``), "band" or ""
 Line = list[Segment]
 Key = tuple  # an eased value's name: ("worlds",), (move, "score"), ...
 
@@ -150,7 +135,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--seek", action="store_true", help="join an open BGA table first: the fewest seats, any the engine plays")
     ap.add_argument("--saved", help="a saved game's id: show one of its turns instead of following BGA")
     ap.add_argument("--step", type=int, help="with --saved: the log index of the turn (default: the last turn you played)")
+    ap.add_argument("--end", action="store_true", help="with --saved: the end of the game")
     args = ap.parse_args(argv)
+    if args.end and (args.saved is None or args.step is not None):
+        ap.error("--end needs --saved, without --step")
     if args.step is not None and args.saved is None:
         ap.error("--step needs --saved")
     if args.seek and args.saved is not None:
@@ -158,7 +146,7 @@ def main(argv: list[str] | None = None) -> None:
     client = Client(args.server)
     try:
         catalog = Catalog.from_reply(client.get("/api/catalog"))
-        review = review_game(client, args.saved, args.step) if args.saved else None
+        review = review_game(client, args.saved, args.step, args.end) if args.saved else None
     except ServerDown:
         sys.exit(f"The tracker server is not running at {args.server}: {START_HINT}")
     except ServerError as error:
@@ -175,6 +163,8 @@ def main(argv: list[str] | None = None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        # Back to the terminal's own keys and colours, however the run ended.
+        print(KEYS_OFF + "\x1b]104\x07", end="", flush=True)
         app.stop_all()
 
 
@@ -258,10 +248,13 @@ class Catalog:
         return TRADING_POSTS.get(name, name) if bga else name
 
 
-def review_game(client: Client, saved: str, step: int | None) -> dict:
-    """A saved game cut to one of the viewer's turns, with that turn's hand."""
+def review_game(client: Client, saved: str, step: int | None, end: bool = False) -> dict:
+    """A saved game cut to one of the viewer's turns, with that turn's hand,
+    or whole for its ``end``."""
     game = client.post("/api/games/open", {"id": saved})["game"]
     steps = game["steps"]
+    if end:
+        return {**game, "hand": None, "pile": None}
     if step is None:
         played = [i for i, s in enumerate(steps) if s.get("type") == "turn" and s.get("hand")]
         if not played:
@@ -710,8 +703,10 @@ class Model:
     ratings: dict[int, dict] = field(default_factory=dict)  # seat -> how the network rates its last play
     ratings_error: str | None = None
     expected: dict[int, dict[int, dict]] = field(default_factory=dict)  # log index of a turn -> seat -> what the people model expected
-    rated_turns: int = 0  # turns in the log when the ratings were asked for
-    show_all: bool = False
+    rated_turns: int = -1  # turns in the log when the ratings were asked for
+    history: dict[int, list[float]] = field(default_factory=dict)  # log index of a turn -> every seat's chance at its start
+    details: bool = False  # SPACE is held: show every number
+    holds: bool = False  # the terminal reports a key let go
 
 
 def question(model: Model) -> tuple[str, str, dict] | None:
@@ -829,10 +824,6 @@ def normal_cdf(z: float) -> float:
     return 0.5 * (1 + math.erf(z / math.sqrt(2)))
 
 
-def confidence_word(sure: float) -> str:
-    return "coin flip" if sure < LEANING else "leaning" if sure < SURE else "sure"
-
-
 # ---- Easing: the screen moves toward each chunk instead of jumping ----------------------
 #
 # The server sends a chunk of worlds every second or two (64 worlds of 256
@@ -854,9 +845,6 @@ def ease(shown: dict[Key, float], targets: dict[Key, tuple[float, float]], dt: f
 
 def search_targets(search: Search) -> dict[Key, tuple[float, float]]:
     targets: dict[Key, tuple[float, float]] = {("worlds",): (float(search.worlds), 0.0)}
-    if search.actions:
-        sure = confidence(search)[0]
-        targets[("sure",)] = (sure, sure)
     for i, result in enumerate(search.results):
         if result is not None:
             targets.update(result_targets(i, result))
@@ -872,9 +860,7 @@ def sides_targets(sides: Sides) -> dict[Key, tuple[float, float]]:
 
 def result_targets(i: int, result: dict) -> dict[Key, tuple[float, float]]:
     return {
-        (i, "score"): (result["score"], RANK_LOW),
-        (i, "spread"): (result["spread"], result["spread"]),
-        (i, "win"): (result["win"], result["win"]),
+        (i, "win"): (result["win"], 0.0),
         (i, "points"): (result["points"], result["points"]),
     }
 
@@ -889,42 +875,42 @@ def ease_model(model: Model, dt: float) -> None:
 # ---- Words ----------------------------------------------------------------------------
 
 
-def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str]:
-    """The pick in large type and the line under it: ("BUILD CARAVANSERY",
-    "pay 2 coins to Bo"), ("WONDER STAGE 2", "bury Altar · free by chain")."""
+def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
+    """The pick as a verb, a title and what comes with it: ("build",
+    "Caravansery", "pay 2 coins to Bo"), ("build", "Wonder 2", "bury Altar,
+    free by chain")."""
     card = catalog.card_name(move["card"], "bga" in game)
     if move["kind"] == "discard":
-        return f"DISCARD {card.upper()}", "for 3 coins"
+        return "discard", card, "for 3 coins"
     if move["free"] == "discard":
-        return f"BUILD {card.upper()} FROM THE PILE", discard_look(catalog, move["card"])
-    paid = payment_text(move, game, pay=True)
+        return "build from the pile", card, discard_look(catalog, move["card"])
+    paid = payment_text(move, game, pay=True) or "no trade needed"
     if move["kind"] == "wonder":
-        return f"WONDER STAGE {move.get('stage', 0) + 1}", f"bury {card}" + (f" · {paid}" if paid else "")
-    return f"BUILD {card.upper()}", paid
+        return "build", f"Wonder {move.get('stage', 0) + 1}", f"bury {card}{BAND_SEP}{paid}"
+    return "build", card, paid
 
 
-def row_name(catalog: Catalog, move: dict, game: dict, wide: bool) -> tuple[str, str]:
-    """A move's row label and its dim tail: ("Caravansery", " · 2 to Bo");
-    narrow screens drop the tail but keep wonder stages apart ("W2 Altar")."""
+def row_name(catalog: Catalog, move: dict, game: dict) -> tuple[str, str]:
+    """A move's row label and how it is made: ("Caravansery", "2 to Bo"),
+    ("Wonder 2", "bury Altar")."""
     card = catalog.card_name(move["card"], "bga" in game)
     if move["kind"] == "discard":
-        return card, " · discard" if wide else " ✕"
+        return card, "discard"
     if move["free"] == "discard":
-        return card, " · from the pile" if wide else ""
-    if move["kind"] == "wonder":
-        stage = move.get("stage", 0) + 1
-        return (f"Wonder {stage}", f" · bury {card}") if wide else (f"W{stage} {card}", "")
+        return card, "from the pile"
     paid = payment_text(move, game, pay=False)
-    return card, f" · {paid}" if wide and paid else ""
+    if move["kind"] == "wonder":
+        return f"Wonder {move.get('stage', 0) + 1}", f"bury {card}" + (f", {paid}" if paid else "")
+    return card, paid or "no trade"
 
 
 def payment_text(move: dict, game: dict, pay: bool) -> str:
-    """Who the move pays: "pay 2 coins to Bo · 1 to Cleo" (``pay``) or
-    "2 to Bo · 1 to Cleo"; "" without a trade."""
+    """Who the move pays: "pay 2 coins to Bo, 1 to Cleo" (``pay``) or
+    "2 to Bo, 1 to Cleo"; "" without a trade."""
     if move["free"] == "chain":
-        return "free by chain" if pay else "chain"
+        return "free by chain"
     if move["free"] == "wonder":
-        return "free with Olympia" if pay else "Olympia"
+        return "free with Olympia"
     names = [p["name"] for p in game["players"]]
     seat, count = game["viewer"], len(names)
     parts = []
@@ -935,14 +921,14 @@ def payment_text(move: dict, game: dict, pay: bool) -> str:
     if pay and parts:
         first, _, rest = parts[0].partition(" to ")
         parts[0] = f"pay {first} coin{'s' * (first != '1')} to {rest}"
-    return " · ".join(parts)
+    return ", ".join(parts)
 
 
 def discard_look(catalog: Catalog, card: int) -> str:
     """BGA's pile shows card art without names: what the card looks like."""
     _, age, colour, effects = catalog.cards[card]
     said = ", ".join(effect_text(effect) for effect in effects)
-    return f"in BGA's pile: the age {ROMAN[age]} {colour} card" + (f" · {said}" if said else "")
+    return f"in BGA's pile: the age {ROMAN[age]} {colour} card" + (f", {said}" if said else "")
 
 
 def effect_text(effect: dict) -> str:
@@ -964,7 +950,7 @@ def percent(x: float) -> str:
 
 
 def signed(x: float) -> str:
-    return f"{'+' if x >= 0 else '−'}{abs(x):.1f}"
+    return f"{'+' if x >= 0 else '-'}{abs(x):.1f}"
 
 
 def ago(then: float, now: float) -> str:
@@ -972,44 +958,13 @@ def ago(then: float, now: float) -> str:
 
 
 # ---- Drawing pieces ---------------------------------------------------------------------
-
-
-def bar(score: float, spread: float, width: int, styles: tuple[str, str, str]) -> Line:
-    """A move's bar, ``width`` cells: rank score on RANK_LOW..RANK_HIGH.
-    Solid up to the bottom of its interval, soft from there to the mean (in
-    eighths), then a whisker to the top of the interval (score ± SPREADS
-    spreads); the soft part and the whisker narrow as worlds come in.
-    ``styles`` are (solid, soft, whisker); an empty whisker style draws none."""
-    solid_style, soft_style, whisker_style = styles
-
-    def cells(x: float) -> float:
-        return min(1.0, max(0.0, (x - RANK_LOW) / (RANK_HIGH - RANK_LOW))) * width
-
-    eighths = max(1, round(cells(score) * 8))  # a speck at the very least
-    full, part = divmod(eighths, 8)
-    solid = min(full, round(cells(score - SPREADS * spread)))
-    used = full + (part > 0)
-    whisker = max(0, round(cells(score + SPREADS * spread)) - used) if whisker_style else 0
-    line: Line = [("█" * solid, solid_style), ("█" * (full - solid) + EIGHTHS[part].strip(), soft_style)]
-    if whisker:
-        line.append(("─" * whisker, whisker_style))
-    line.append((" " * (width - used - whisker), ""))
-    return line
-
-
-def squares(sure: float) -> Line:
-    filled = round(sure * CONFIDENCE_SQUARES)
-    return [("█" * filled, "accent"), ("█" * (CONFIDENCE_SQUARES - filled), "faint")]
-
-
-def spaced(left: Line, right: Line, width: int) -> Line:
-    """``left`` and ``right`` on one line, ``right`` flush with the edge."""
-    gap = width - sum(len(t) for t, _ in left) - sum(len(t) for t, _ in right)
-    return left + [(" " * max(gap, 1), "")] + right
+#
+# The look is a terminal's own: printable ASCII only, one size of type, and
+# the colours of the wonder you play (``wonder_scenes``).
 
 
 def cut(text: str, width: int) -> str:
-    return text if len(text) <= width else text[: max(0, width - 1)] + "…"
+    return text if len(text) <= width else text[: max(0, width - 2)] + ".."
 
 
 def fit(line: Line, width: int) -> Line:
@@ -1024,32 +979,168 @@ def fit(line: Line, width: int) -> Line:
     return out
 
 
-def margin(width: int) -> int:
-    return 5 if width >= WIDE else 2
+def length(line: Line) -> int:
+    return sum(len(text) for text, _ in line)
 
 
-# ---- The screen: mock C, "Headline first" ------------------------------------------------
+def centred(line: Line, width: int) -> Line:
+    return [(" " * max(0, (width - length(line)) // 2), "")] + line
+
+
+def heading(title: str, right: str, width: int) -> Line:
+    """A section's title, a rule and what its last column holds."""
+    rule = width - 2 * MARGIN - len(title) - 1 - (len(right) + 1 if right else 0)
+    return [(" " * MARGIN + title + " ", "accent"), ("-" * max(0, rule), "faint"), (" " + right if right else "", "secondary")]
+
+
+def meter(share: float, width: int, style: str) -> Line:
+    """``share`` (0 to 1) of a bracketed bar ``width`` columns wide."""
+    room = max(1, width - 2)
+    filled = min(room, max(0, round(share * room)))
+    return [("[", "muted"), ("#" * filled, style), ("." * (room - filled), "faint"), ("]", "muted")]
+
+
+def big_title(title: str, width: int) -> list[Line] | None:
+    """``title`` in the largest lettering that fits, on two lines if one is
+    too narrow; None where even the smaller font is too wide."""
+    words = title.split(" ")
+    splits = [[title]] + [[" ".join(words[:i]), " ".join(words[i:])] for i in range(1, len(words))]
+    for font in (figlet_letters.ROMAN, figlet_letters.BIG):
+        for texts in splits:
+            blocks = [figlet_letters.lettering(text, font) for text in texts]
+            if any(block is None or max(map(len, block)) > width - 2 for block in blocks):
+                continue
+            lines: list[Line] = []
+            for block in blocks:
+                left = " " * ((width - max(map(len, block))) // 2)
+                lines += [[(left + row, "accent")] for row in block]
+            return lines
+    return None
+
+
+def scene_lines(board: tuple[str, str], width: int) -> list[Line]:
+    """The wonder's scene, centred; a narrower window loses its edges."""
+    left = max(0, (width - wonder_scenes.WIDTH) // 2)
+    first = max(0, (wonder_scenes.WIDTH - width) // 2)
+    lines: list[Line] = []
+    for row in wonder_scenes.scene(*board):
+        line: Line = [(" " * left, "")]
+        for key, cells in itertools.groupby(row[first : first + width], key=lambda cell: cell[1]):
+            line.append(("".join(char for char, _ in cells), key))
+        lines.append(line)
+    return lines
+
+
+@dataclass(frozen=True)
+class Column:
+    """A table's column. ``keep`` ranks it where the window is too narrow
+    for all: the highest numbers go first."""
+
+    title: str
+    align: str  # "<" or ">"
+    keep: int = 0
+
+
+def table_lines(columns: list[Column], rows: list[Line], width: int, marked: int | None = None) -> list[Line]:
+    """Aligned columns under their titles, spread over ``width``; the row
+    ``marked`` gets a ">"."""
+    kept = list(range(len(columns)))
+    room = width - 2 * MARGIN - 2
+    sizes = [max([len(column.title)] + [len(row[i][0]) for row in rows]) for i, column in enumerate(columns)]
+    while len(kept) > 1 and sum(sizes[i] for i in kept) + 2 * (len(kept) - 1) > room:
+        kept.remove(max(kept, key=lambda i: (columns[i].keep, i)))
+    gap = min(6, (room - sum(sizes[i] for i in kept)) // max(1, len(kept) - 1))
+    lines: list[Line] = []
+    titles: Line = [(column.title, "secondary") for column in columns]
+    for number, row in enumerate([titles, *rows]):
+        line: Line = [(" " * MARGIN + ("> " if marked is not None and number == marked + 1 else "  "), "accent")]
+        for i in kept:
+            text, style = row[i]
+            line += [(f"{text:{columns[i].align}{sizes[i]}}", style), (" " * gap, "")]
+        lines.append(line)
+    return lines
+
+
+def chart_lines(values: list[int], ages: list[int], width: int, rows: int) -> list[Line]:
+    """A column per turn, 0 to 100, with its number on top. ``ages`` is the
+    age each column belongs to. Columns narrow to fit; then only a number
+    that changed is written, as neighbours would touch."""
+    room = width - 2 * MARGIN - 7
+    step = max(2, min(8, room // max(1, len(values))))
+    values, ages = values[-(room // step) :], ages[-(room // step) :]
+    span = step * len(values) + 1
+    levels = [round(value / 100 * rows) for value in values]
+    grid = [[(" ", "")] * span for _ in range(rows + 2)]
+    for row in (1, 1 + rows // 2, rows + 1):
+        grid[row] = [("-", "faint")] * span
+    for k, (value, level) in enumerate(zip(values, levels)):
+        x = 1 + k * step
+        style = "accent" if value >= 50 else "secondary" if value >= 20 else "loss"
+        for r in range(level):
+            for column in range(x, x + step - 1):
+                grid[rows - r][column] = ("#", style)
+        label = str(value)
+        if step > 3 or k == 0 or values[k - 1] != value:
+            at = min(span - len(label), x + max(0, (step - 1 - len(label)) // 2))
+            for column, char in enumerate(label, at):
+                grid[rows - level][column] = (char, "bright")
+    lines: list[Line] = []
+    marks = {1: "100 ", 1 + rows // 2: " 50 ", rows + 1: "  0 "}
+    for r, cells in enumerate(grid):
+        line: Line = [(" " * MARGIN + " " + marks.get(r, "    "), "secondary"), ("+" if r in marks else "|" if r else " ", "faint")]
+        for style, group in itertools.groupby(cells, key=lambda cell: cell[1]):
+            line.append(("".join(char for char, _ in group), style))
+        lines.append(line)
+    ticks = [" "] * (span + 8)
+    for age in sorted(set(ages)):
+        at = 1 + ages.index(age) * step
+        ticks[at : at + 7] = f"Age {ROMAN[age]}".ljust(7)
+    lines.append([(" " * (MARGIN + 6) + "".join(ticks).rstrip(), "accent")])
+    return lines
+
+
+def turn_ages(steps: list[dict], indices: list[int]) -> list[int]:
+    """The age of the drafting turn at each log index (one may be the turn
+    now being played, or the end). A turn of one play is Babylon's extra
+    one, which ends its age."""
+    ages = []
+    for index in indices:
+        whole = sum(step["type"] == "turn" and len(step["plays"]) > 1 for step in steps[:index])
+        alone = index < len(steps) and len(steps[index].get("plays", [])) == 1
+        ages.append(min(3, 1 + (whole - alone) // TURNS_PER_AGE))
+    return ages
+
+
+# ---- The screen ------------------------------------------------------------------------
 #
-# The pick in large type with space around it, the moves as bars, the table
-# on one line, the search's progress and the keys at the bottom. A section
-# is (priority, place, lines): when the terminal is short, sections drop out
-# from the least important up (spacing first), and "bottom" ones stay at the
-# foot of the screen.
+# The wonder's scene, the advice in large letters, a bright band with what it
+# is worth, then plain rows of numbers. Holding SPACE swaps all of it for the
+# tables with everything (``detail_sections``). A section is (priority,
+# lines): where the window is too short the scene goes first, then the large
+# letters, then blank lines and the least important sections.
 
+MARGIN = 2
 SPACING = 9  # the priority of blank lines: the first to go
-Section = tuple[int, str, list[Line]]
+Section = tuple[int, list[Line]]
+GAP: Section = (SPACING, [[]])
+LOBBY_BOARD = ("Halikarnassos", "night")  # before a table is found
 
 
 def render(model: Model, width: int, height: int, now: float) -> list[Line]:
-    sections = screen_sections(model, width, height, now)
-    kept = allot([(priority, lines) for priority, _, lines in sections], height)
-    top = [line for (_, place, lines), count in zip(sections, kept) if place == "top" for line in lines[:count]]
-    bottom = [line for (_, place, lines), count in zip(sections, kept) if place == "bottom" for line in lines[:count]]
-    lines = top + [[]] * max(0, height - len(top) - len(bottom)) + bottom
+    foot = [*trouble_lines(model), key_line(model, width)]
+    room = max(0, height - len(foot))
+    sections: list[Section] = []
+    for scene, large in ((True, True), (False, True), (False, False)):
+        sections = screen_sections(model, width, now, scene and width >= SCENE_WIDTH_MIN, large)
+        if sum(len(lines) for priority, lines in sections if priority != SPACING) <= room:
+            break
+    kept = allot(sections, room)
+    lines = [line for (_, section), count in zip(sections, kept) for line in section[:count]]
+    lines += [[]] * (room - len(lines)) + foot
     return [fit(line, width) for line in lines[:height]]
 
 
-def allot(sections: list[tuple[int, list[Line]]], height: int) -> list[int]:
+def allot(sections: list[Section], height: int) -> list[int]:
     """How many lines of each section fit: the most important sections
     first (lowest priority number, then the earlier), whole if they fit,
     else the start of the first one that does not, if two or more lines of
@@ -1068,337 +1159,458 @@ def allot(sections: list[tuple[int, list[Line]]], height: int) -> list[int]:
     return kept
 
 
-def block_letters(text: str) -> list[str]:
-    """``text`` as three rows of half blocks, a blank column between letters."""
-    pixels = [".".join(LETTERS[letter][row] for letter in text) for row in range(5)] + [""]
-    pixels[5] = "." * len(pixels[0])
-    return ["".join(HALF_BLOCKS[upper + lower] for upper, lower in zip(pixels[row], pixels[row + 1])) for row in (0, 2, 4)]
+def board_shown(model: Model) -> tuple[str, str]:
+    """Whose scene and colours to show: the viewer's board. While the seats
+    pick sides, the side that leads."""
+    game = model.game
+    if game is None:
+        return LOBBY_BOARD
+    name, side = model.catalog.boards[game["players"][game["viewer"]]["wonder"]]
+    if model.choosing_side:
+        side = SIDE_NAMES[leading_side(model.sides)].lower() if model.sides is not None and model.sides.results else "day"
+    return (name, side) if name in wonder_scenes.WONDERS else LOBBY_BOARD
 
 
-def big_title(title: str, width: int, height: int) -> list[Line]:
-    """The pick in block letters, on two lines if one is too narrow for it;
-    in plain text where the terminal is too small or a letter has no blocks."""
-    m = " " * margin(width)
-    if not set(title) <= LETTERS.keys():
-        return [[(m + title, "accent")]]
-    words = title.split(" ")
-    splits = [[title]] + [[" ".join(words[:i]), " ".join(words[i:])] for i in range(1, len(words))]
-    for texts in splits:
-        rows = [block_letters(text) for text in texts]
-        if height >= BIG_HEIGHT_MIN[len(texts) - 1] and all(len(m + row[0]) <= width for row in rows):
-            return [[(m + line, "accent")] for row in rows for line in row]
-    return [[(m + title, "accent")]]
+def screen_sections(model: Model, width: int, now: float, scene: bool, large: bool) -> list[Section]:
+    asked = question(model) if model.phase in ("following", "review") else None
+    if model.details and model.view is not None and model.game is not None and model.state_error is None:
+        if asked is None or asked[0] != "sides":
+            return detail_sections(model, width, now)
+    top: list[Section] = [(1, scene_lines(board_shown(model), width))] if scene else []
+    if model.phase not in ("following", "review"):
+        return top + [GAP, (0, lobby_lines(model, width, now))]
+    if model.state_error:
+        return top + [GAP, (0, [centred([(model.state_error, "loss")], width)])]
+    if model.game is None or model.view is None:
+        return top + [GAP, (0, [centred([("reading the table ...", "secondary")], width)])]
+    if asked is not None and asked[0] == "sides":
+        return top + sides_sections(model.sides, width, now, large)
+    if model.view["next"] == "game_over":
+        return top + end_sections(model, width, large)
+    return top + advice_sections(model, width, now, large) + [GAP, (3, seat_lines(model, width))]
 
 
-def gap(count: int) -> Section:
-    return (SPACING, "top", [[] for _ in range(count)])
-
-
-def screen_sections(model: Model, width: int, height: int, now: float) -> list[Section]:
-    m = " " * margin(width)
-    keys = (2, "bottom", [[(m + "  ·  ".join(keys_for(model, width)), "dim")]])
-    if model.phase == "seeking":
-        return seeking_sections(model, width, now) + [keys]
-    if model.phase == "joined":
-        return [gap(1), (0, "top", [[(m + "waiting for the table to start", "dim")], [], [(m + (model.seek.doing if model.seek else ""), "")]]), keys]
-    if model.phase == "finding":
-        return finding_sections(model, width, now) + [keys]
-    if model.phase == "choosing":
-        return choosing_sections(model, width) + [keys]
-    return table_sections(model, width, height, now) + [keys]
-
-
-def keys_for(model: Model, width: int) -> list[str]:
-    keys = ["q quit"]
+def key_line(model: Model, width: int) -> Line:
+    keys = []
     if model.phase == "choosing":
         keys.append("1-9 pick a table")
     if model.phase in ("seeking", "joined") and model.seek is not None and model.seek.over:
         keys.append("j seek again")
-    if model.phase in ("following", "review"):
-        searching = model.search is not None and model.search.running
-        keys += ["s stop" if searching else "r re-search", "a fewer" if model.show_all else "a details"]
+    if model.phase in ("following", "review") and (model.view is None or model.view["next"] != "game_over"):
+        keys.append("s stop" if model.search is not None and model.search.running else "r search again")
     if model.table is not None and width >= WIDE:
         keys.append("f show table")
-    return keys
+    keys.append("q quit")
+    right: Line = [("    ".join(keys), "secondary")]
+    left: Line = [(" " * MARGIN, "")]
+    if model.phase in ("following", "review"):
+        words = "all the numbers"
+        action = ("let go to go back" if model.details else f"hold for {words}") if model.holds else ("go back" if model.details else words)
+        left += [("[ SPACE ]", "band" if model.details else "accent"), (" " + action, "bright" if model.details else "secondary")]
+    if length(left) + length(right) + MARGIN + 1 > width:
+        return left if length(left) > MARGIN else left + right
+    return left + [(" " * (width - MARGIN - length(left) - length(right)), "")] + right
 
 
-def seeking_sections(model: Model, width: int, now: float) -> list[Section]:
+def trouble_lines(model: Model) -> list[Line]:
+    """What went wrong and does not stop the screen, above the keys."""
+    troubles = [model.sync_error, model.search.error if model.search else None, model.ratings_error if model.details else None]
+    if model.note and model.note.startswith("could not"):
+        troubles.append(model.note)
+    return [[(" " * MARGIN + trouble, "loss")] for trouble in troubles if trouble]
+
+
+def lobby_lines(model: Model, width: int, now: float) -> list[Line]:
+    """Before a table is followed: what is being waited for."""
     seek = model.seek
-    assert seek is not None
-    m = " " * margin(width)
-    right: Line = [(f"read {ago(seek.read_at, now)} ago ", "dim"), ("●", "accent")] if seek.read_at else []
-    lines: list[Line] = [[(m + "looking for a table to join", "dim")], [], [(m + seek.doing, "")]]
-    if seek.detail:
-        lines.append([(m + seek.detail, "dim")])
-    if seek.error:
-        wait = f" · trying again in {ago(now, seek.next_at)}" if seek.next_at and not seek.over else ""
-        lines.append([(m + seek.error + wait, "error")])
-    if seek.join_error:
-        lines.append([(m + seek.join_error, "error")])
-    return [(1, "top", [spaced([], right, width)]), gap(1), (0, "top", lines)]
-
-
-def finding_sections(model: Model, width: int, now: float) -> list[Section]:
-    m = " " * margin(width)
-    lines: list[Line] = [[(m + "waiting for a table", "dim")], [], [(m + "Join or create a 7 Wonders table on BGA. This screen picks it up on its own.", "")]]
-    if model.find_error:
-        lines.append([(m + model.find_error, "error")])
-    elif model.find_next_at is not None:
-        lines.append([(m + f"next check in {ago(now, model.find_next_at)}", "dim")])
-    return [gap(1), (0, "top", lines)]
-
-
-def choosing_sections(model: Model, width: int) -> list[Section]:
-    m = " " * margin(width)
-    lines: list[Line] = [[(m + f"you sit at {len(model.tables)} tables · which one?", "dim")], []]
-    for index, table in enumerate(model.tables[:9]):
-        kind = "turn-based" if table.turn_based else "real-time"
-        lines.append([(m + f"{index + 1}  ", "bold"), (f"{table.players} players · {kind}", ""), (f" · table {table.id}", "dim")])
-    return [gap(1), (0, "top", lines)]
-
-
-def table_sections(model: Model, width: int, height: int, now: float) -> list[Section]:
-    game, view = model.game, model.view
-    m = " " * margin(width)
-    sections: list[Section] = [(1, "top", [header_line(model, width, now)])]
-    if model.sync_error:
-        sections.append((2, "top", [[(m + model.sync_error, "error")]]))
-    if model.note:
-        sections.append((6, "top", [[(m + model.note, "dim")]]))
-    if model.state_error:
-        return sections + [gap(2), (0, "top", [[(m + model.state_error, "error")]])]
-    if game is None or view is None:
-        return sections + [gap(2), (0, "top", [[(m + "reading the table…", "dim")]])]
-    asked = question(model)
-    if asked is not None and asked[0] == "sides":
-        sections += sides_sections(model.sides, width, height, now)
-    elif asked is not None and asked[0] == "odds":
-        return sections + odds_sections(model, width)
-    elif asked is not None and asked[0] == "search":
-        sections += advice_sections(model, width, height, now)
+    lines: list[Line]
+    if model.phase == "choosing":
+        lines = [[(f"you sit at {len(model.tables)} tables, which one?", "accent")], []]
+        for index, table in enumerate(model.tables[:9]):
+            kind = "turn-based" if table.turn_based else "real-time"
+            lines.append([(f"{index + 1}  ", "accent"), (f"{table.players} players, {kind}", "bright"), (f"  table {table.id}", "secondary")])
+    elif model.phase == "finding":
+        lines = [[("waiting for a table", "accent")], [], [("Join or create a 7 Wonders table on BGA, and it shows up here.", "normal")]]
+        if model.find_error:
+            lines.append([(model.find_error, "loss")])
+        elif model.find_next_at is not None:
+            lines.append([(f"next check in {ago(now, model.find_next_at)}", "secondary")])
     else:
-        sections += [gap(2), (0, "top", [[(m + "waiting for the other seats", "dim")]])]
-    # A narrow screen keeps its spacing before the seats, as mock C's small screen.
-    if width < WIDE:
-        return sections + [gap(3), (SPACING + 1, "top", seat_lines(model, width))]
-    return sections + [gap(3), (4, "top", seat_rows(model, width)), gap(1), (5, "top", play_rows(model, width))]
+        assert seek is not None or model.phase == "joined"
+        lines = [[("waiting for the table to start" if model.phase == "joined" else "looking for a table to join", "accent")], []]
+        if seek is not None:
+            lines.append([(seek.doing, "normal")])
+            if seek.detail:
+                lines.append([(seek.detail, "secondary")])
+            if seek.error:
+                wait = f", trying again in {ago(now, seek.next_at)}" if seek.next_at and not seek.over else ""
+                lines.append([(seek.error + wait, "loss")])
+            if seek.join_error:
+                lines.append([(seek.join_error, "loss")])
+            if seek.read_at and not seek.over:
+                lines.append([(f"BGA read {ago(seek.read_at, now)} ago", "secondary")])
+    return [centred(line, width) for line in lines]
 
 
-def header_line(model: Model, width: int, now: float) -> Line:
-    """Where the game is, and how fresh the read is: "Age II · turn 3 of 6 ·
-    Halikarnassos Day · 5 coins ... synced 2 s ago ●"."""
-    game, view = model.game, model.view
-    wide = width >= WIDE
-    left = "saved game" if model.phase == "review" else ""
-    if game is not None and view is not None and "seats" in view:
-        seat = view["seats"][game["viewer"]]
-        board, side = model.catalog.boards[seat["wonder"]]
-        age = ROMAN[view["age"]] if view["age"] < len(ROMAN) else str(view["age"])
-        if model.choosing_side:
-            left = f"choosing sides · {board} · {len(game['players'])} players"
-        elif view["next"] == "game_over":
-            left = "game over"
-        elif wide:
-            when = "discard build" if view["next"] == "discard_build" else f"turn {view['turn']} of {TURNS_PER_AGE}"
-            left = f"Age {age} · {when} · {board} {side.capitalize()} · {seat['coins']} coins"
+def title_sections(verb: str, title: str, band: str, width: int, large: bool) -> list[Section]:
+    """The advice: a small spaced verb, the name in large letters and a
+    bright band; in one line of plain text where there is no room."""
+    letters = big_title(title, width) if large else None
+    if letters is None:
+        head: list[Line] = [centred([(f"{verb} {title}".upper().strip(), "accent")], width)]
+    else:
+        spaced = "   ".join(" ".join(word) for word in verb.upper().split(" "))
+        head = ([centred([(spaced, "accent")], width)] if verb else []) + letters
+    # The band says what the move pays or buries, so it wraps before it is cut.
+    parts: list[str] = []
+    for part in band.split(BAND_SEP):
+        if parts and len(parts[-1]) + len(BAND_SEP) + len(part) + 4 <= width:
+            parts[-1] += BAND_SEP + part
         else:
-            left = f"Age {age} {view['turn']}/{TURNS_PER_AGE}"
-    right: Line = []
-    if model.sync_error:
-        right = [("not synced ", "dim"), ("●", "error")]
-    elif model.synced_at is not None:
-        right = [(f"synced {ago(model.synced_at, now)} ago " if wide else f"{ago(model.synced_at, now)} ", "dim"), ("●", "accent")]
-    return spaced([(left, "dim")], right, width)
+            parts.append(part)
+    return [(0, head), GAP, (0, [centred([(f"  {cut(part, width - 4)}  ", "band")], width) for part in parts])]
 
 
-def advice_sections(model: Model, width: int, height: int, now: float) -> list[Section]:
-    search, game = model.search, model.game
+def advice_sections(model: Model, width: int, now: float, large: bool) -> list[Section]:
+    """The pick and the best other moves, or what is being waited for."""
+    game, search = model.game, model.search
     assert game is not None
-    m = " " * margin(width)
+    asked = question(model)
+    if asked is None:
+        return [GAP, (0, [centred([("waiting for the other seats", "secondary")], width)])]
     if search is None or not search.actions:
-        if search is not None and search.error:
-            message: Line = [(m + search.error, "error")]
-        elif search is not None and not search.running:
-            message = [(m + "no move to make", "dim")]
-        else:
-            message = [(m + "asking the network…", "dim")]
-        return [gap(2), (0, "top", [message])]
+        words = "no move to make" if search is not None and not search.running and not search.error else "asking the network ..."
+        return [GAP, (0, [centred([(words, "secondary")], width)])]
     lead = pick(search)
-    title, detail = headline(model.catalog, search.actions[lead], game)
-    sections: list[Section] = [gap(2), (0, "top", big_title(title, width, height))]
-    if detail:
-        # What the move costs or buries is part of the advice: on a solid label.
-        label = cut(detail, width - len(m) - 2)
-        sections += [gap(1), (1, "top", [[(m, ""), (f" {label} ", "banner")]])]
-    sections += [gap(1), (1, "top", [stats_line(search, lead, width)])]
-    if search.error:
-        sections.append((1, "top", [[(m + search.error, "error")]]))
-    sections += [gap(2), (2, "top", move_rows(model, search, lead, width))]
-    sections.append((3, "bottom", progress_lines(model, search, width, now)))
-    return sections
+    verb, title, detail = headline(model.catalog, search.actions[lead], game)
+    worth = ["the network's pick"]
+    if search.results and search.results[lead] is not None:
+        win, points = eased(search, lead, "win"), eased(search, lead, "points")
+        worth = [f"{percent(win)} to win", f"{points:.0f} points"]
+    return title_sections(verb, title, BAND_SEP.join([*worth, detail]), width, large) + [GAP, (2, move_lines(model, search, lead, width, now))]
 
 
-def stats_line(search: Search, lead: int, width: int) -> Line:
-    """ "41% to win     58.3 points     sure ████████▒▒ 84%" for the pick."""
-    m = " " * margin(width)
-    wide = width >= WIDE
-    shown = search.shown
-    sure = shown.get(("sure",), confidence(search)[0])
-    meter: Line = [(confidence_word(sure) + " ", ""), *squares(sure), (f" {percent(sure)}", "")]
-    sep = "     " if wide else " · "
-    result = search.results[lead] if search.results else None
-    if result is not None:
-        win, points = shown.get((lead, "win"), result["win"]), shown.get((lead, "points"), result["points"])
-        words: Line = [(m, ""), (percent(win), "bold"), (" to win" + sep, ""), (f"{points:.1f}", "bold"), (" points" if wide else " pts", ""), (sep, "")]
-    else:
-        prob = search.actions[lead]["probability"]
-        beat = f"expects to beat {percent(search.value)} of the table" if search.value is not None and wide else "the network's pick"
-        words = [(m, ""), (beat, ""), (sep, "")]
-        meter = [(f"net {percent(prob)}", "")] if not wide else meter
-    return words + meter
+def eased(found: Search | Sides, i: int, name: str) -> float:
+    """A result's number on its way to the latest chunk's (``ease``)."""
+    assert found.results
+    return found.shown.get((i, name), found.results[i][name])
 
 
-def move_rows(model: Model, search: Search, lead: int, width: int) -> list[Line]:
-    """One row per move in the network's order, which the search never
-    changes, so rows stay put while worlds come in: the label, the bar, win
-    and points; with details also the network's share, rank score and z."""
+def ranked_moves(search: Search, lead: int) -> list[int]:
+    """The pick, then the searched moves from the best score down, then the
+    rest in the network's order."""
+    order = network_order(search.actions)
+    if search.results:
+        order.sort(key=lambda i: -(search.results[i]["score"] if search.results[i] else -math.inf))
+    return [lead] + [i for i in order if i != lead]
+
+
+def move_lines(model: Model, search: Search, lead: int, width: int, now: float) -> list[Line]:
+    """The best few different moves. A wonder stage shows once, under the
+    best card to bury."""
     game = model.game
     assert game is not None
-    wide, details = width >= WIDE, model.show_all
-    order = network_order(search.actions)
-    shown = [i for place, i in enumerate(order) if details or place < ROWS_SHOWN or i == lead]
-    left = margin(width)
-    name_width = max(10, min(30, width // 4)) if wide else max(8, min(14, width // 4))
-    numbers_width = (8 + 7 + 7) if wide else 7
-    numbers_width += 30 if details and wide else 0
-    bar_width = max(6, min(44, width - left - name_width - 2 - numbers_width))
-    rows: list[Line] = []
+    shown: list[int] = []
+    seen = set()
+    for i in ranked_moves(search, lead):
+        move = search.actions[i]
+        kind = "wonder" if move["kind"] == "wonder" else (move["kind"], move["card"])
+        if kind not in seen and len(shown) < MOVES_SHOWN and (not search.results or search.results[i] is not None):
+            seen.add(kind)
+            shown.append(i)
+    state = f"{round(eased_worlds(search))} of {search.total} games   " if search.running else "" if search.finished else "stopped   "
+    lines = [heading("YOUR MOVES", state + "win %", width)]
     for i in shown:
-        rows.append(move_row(model, search, i, lead, (left, name_width, bar_width), wide, details))
-    if len(order) > len(shown):
-        rows.append([(" " * left + f"… {len(order) - len(shown)} more · a shows them", "faint")])
-    return rows
+        name, how = row_name(model.catalog, search.actions[i], game)
+        win = eased(search, i, "win") if search.results else None
+        lines.append(share_line(">" if i == lead else " ", name, how, win, "accent" if i == lead else "secondary", i == lead, width))
+    return lines
 
 
-def move_row(model: Model, search: Search, i: int, lead: int, widths: tuple[int, int, int], wide: bool, details: bool) -> Line:
-    assert model.game is not None
-    left, name_width, bar_width = widths
-    move = search.actions[i]
-    result = search.results[i] if search.results else None
-    out = result is not None and search.out_at[i] is not None
-    name, tail = row_name(model.catalog, move, model.game, wide)
-    name = cut(name, name_width)
-    tail = cut(tail, name_width - len(name)) if len(name) < name_width else ""
-    faint = result is None and bool(search.results) or out
-    marker: Line = [(" " * (left - 2), ""), ("▸ ", "accent")] if i == lead else [(" " * left, "")]
-    label: Line = [(name, "faint" if faint else "bold" if i == lead else ""), (tail, "faint")]
-    label.append((" " * (name_width - len(name) - len(tail) + 2), ""))
-    if result is None:
-        text = "not searched" if search.results else ""
-        return marker + label + [(text, "faint")]
-    shown = search.shown
-    score, spread = shown.get((i, "score"), result["score"]), shown.get((i, "spread"), result["spread"])
-    styles = ("faint", "faint", "") if out else ("accent", "soft", "faint") if i == lead else ("", "dim", "faint")
-    win, points = shown.get((i, "win"), result["win"]), shown.get((i, "points"), result["points"])
-    number_style = "faint" if out else "bold" if i == lead else ""
-    line = marker + label + bar(score, spread, bar_width, styles) + [(f"{win * 100:6.1f}%", number_style)]
-    if wide:
-        line.append((f"{points:7.1f}", number_style))
-    if details and wide:
-        z = "" if i == pick_top(search) else f"z {max(-99.0, min(99.0, result['z'])):+.1f}"
-        line.append((f"  net {percent(move['probability']):>4} beats {percent(result['rank']):>4} {z}", "dim"))
-    elif wide and out:
-        line.append(("  out", "faint"))
-    return line
+def eased_worlds(found: Search | Sides) -> float:
+    return found.shown.get(("worlds",), float(found.worlds))
 
 
-def pick_top(search: Search) -> int:
-    return network_order(search.actions)[0]
+def share_line(mark: str, name: str, about: str, share: float | None, style: str, first: bool, width: int) -> Line:
+    """A row of the main screen: a name, a word about it, a bar, its percent."""
+    name_width, about_width = (17, 20) if width >= WIDE else (15, 0)
+    line: Line = [(" " * MARGIN, ""), (f"{mark} ", "accent"), (f"{cut(name, name_width - 1):<{name_width}}", "bright" if first else "normal")]
+    if about_width:
+        line.append((f"{cut(about, about_width - 1):<{about_width}}", "secondary"))
+    line += meter(share or 0.0, width - length(line) - 6 - MARGIN, style)
+    return line + [(f"{percent(share) if share is not None else '-':>6}", "bright" if first else "normal")]
 
 
-def progress_lines(model: Model, search: Search, width: int, now: float) -> list[Line]:
-    """A slim line under everything: worlds of the total and seconds while
-    the search runs; when it is over, how it ended."""
-    m = " " * margin(width)
-    seconds = now - search.started if search.running else search.seconds
-    worlds = round(search.shown.get(("worlds",), search.worlds))
-    if search.running and not search.results:
-        line: Line = [(m + f"searching {search.total} worlds · {seconds:.1f} s", "dim")]
-    elif search.running:
-        size = 20 if width >= WIDE else 10
-        done = round(size * worlds / max(search.total, 1))
-        line = [(m, ""), ("━" * done, "dim"), ("─" * (size - done), "faint"), (f"  {worlds} of {search.total} worlds · {seconds:.1f} s", "dim")]
-    elif search.finished:
-        line = [(m + f"{search.worlds} worlds · done in {search.seconds:.1f} s", "dim")]
-    elif search.results:
-        line = [(m + f"stopped at {search.worlds} of {search.total} worlds · {search.seconds:.1f} s", "dim")]
-    else:
-        line = [(m + "the network's pick, without search", "dim")]
-    if model.show_all and search.results:
-        searched = sum(r is not None for r in search.results)
-        alive = sum(1 for i, r in enumerate(search.results) if r is not None and search.out_at[i] is None)
-        source = confidence(search)[1]
-        line.append((f" · {alive} of {searched} in the race · gate z > {SEARCH_Z:g} · sure: {source}", "dim"))
-    return [line]
+def seats_from_viewer(game: dict) -> list[int]:
+    count = len(game["players"])
+    return [(game["viewer"] + offset) % count for offset in range(count)]
 
 
-def sides_sections(sides: Sides | None, width: int, height: int, now: float) -> list[Section]:
-    m = " " * margin(width)
-    if sides is None or sides.results is None:
-        if sides is not None and sides.error:
-            return [gap(2), (0, "top", [[(m + sides.error, "error")]])]
-        board = sides.board if sides is not None and sides.board else "your board"
-        return [gap(2), (0, "top", [[(m + f"comparing {board}'s sides…", "dim")]])]
-    day, night = sides.results
-    lead = 1 if night["score"] > day["score"] else 0
-    best, other = (night, day) if lead else (day, night)
-    sure = normal_cdf(abs(night["z"]))
-    wide = width >= WIDE
-    title = f"{SIDE_NAMES[lead].upper()} SIDE"
-    gain: Line = [(m, ""), (f"{signed(100 * (best['win'] - other['win']))}%", "bold"), (" wins · ", ""), (signed(best["points"] - other["points"]), "bold"), (f" points over {SIDE_NAMES[1 - lead]}", "")]
-    meter: Line = [("     " if wide else " · ", ""), (confidence_word(sure) + " ", ""), *squares(sure), (f" {percent(sure)}", "")]
-    bar_width = max(6, min(30, width - margin(width) - 8 - 16))
-    rows: list[Line] = []
-    for i in (lead, 1 - lead):
-        shown, result = sides.shown, sides.results[i]
-        styles = ("accent", "soft", "faint") if i == lead else ("", "dim", "faint")
-        score, spread = shown.get((i, "score"), result["score"]), shown.get((i, "spread"), result["spread"])
-        numbers = f"{shown.get((i, 'win'), result['win']) * 100:6.1f}%" + (f"{shown.get((i, 'points'), result['points']):7.1f}" if wide else "")
-        rows.append([(m + f"{SIDE_NAMES[i]:<8}", "bold" if i == lead else ""), *bar(score, spread, bar_width, styles), (numbers, "bold" if i == lead else "")])
-    worlds = round(sides.shown.get(("worlds",), sides.worlds))
-    seconds = now - sides.started if sides.running else sides.seconds
-    foot = f"{worlds} of {sides.asked} worlds · {seconds:.1f} s" if sides.running else f"{sides.worlds} worlds · done in {sides.seconds:.1f} s"
-    return [
-        gap(2),
-        (0, "top", big_title(title, width, height)),
-        gap(1),
-        (1, "top", [gain + meter]),
-        gap(1),
-        (2, "top", rows),
-        (3, "bottom", [[(m + foot + " · others' sides drawn from how BGA picks", "dim")]]),
-    ]
-
-
-def seat_where(offset: int, count: int) -> str:
-    return "you" if offset == 0 else "left" if offset == 1 else "right" if offset == count - 1 else "across" if count == 4 else ""
-
-
-def seat_rows(model: Model, width: int) -> list[Line]:
-    """A row per seat, going round from you: its chance of winning and
-    what it has."""
+def seat_lines(model: Model, width: int) -> list[Line]:
+    """The table going round from you: each seat's last play and its chance
+    of winning."""
     game, view = model.game, model.view
     assert game is not None and view is not None
-    m = " " * margin(width)
+    lines = [heading("THE TABLE", "win %", width)]
+    for seat in seats_from_viewer(game):
+        mine = seat == game["viewer"]
+        info, rating = view["seats"][seat], model.ratings.get(seat)
+        about = f"{info['coins']} coins, {info['shields']} shield{'s' * (info['shields'] != 1)}" if mine else ""
+        if rating is not None:
+            about = play_name(model.catalog, rating["kind"], rating["card"], "bga" in game)
+        chance = model.chances[seat] if model.chances else None
+        lines.append(share_line(" ", game["players"][seat]["name"], about, chance, "accent" if mine else "rival", mine, width))
+    return lines
+
+
+def leading_side(sides: Sides) -> int:
+    assert sides.results is not None
+    day, night = sides.results
+    return 1 if night["score"] > day["score"] else 0
+
+
+def sides_sections(sides: Sides | None, width: int, now: float, large: bool) -> list[Section]:
+    if sides is None or sides.results is None:
+        if sides is not None and sides.error:
+            return [GAP, (0, [centred([(sides.error, "loss")], width)])]
+        board = sides.board if sides is not None and sides.board else "your board"
+        return [GAP, (0, [centred([(f"comparing {board}'s sides ...", "secondary")], width)])]
+    lead = leading_side(sides)
+    best, other = sides.results[lead], sides.results[1 - lead]
+    sure = normal_cdf(abs(sides.results[1]["z"]))
+    band = [f"{signed(100 * (best['win'] - other['win']))}% wins", f"{signed(best['points'] - other['points'])} points over {SIDE_NAMES[1 - lead]}", f"{percent(sure)} sure"]
+    state = f"{round(eased_worlds(sides))} of {sides.asked} games   " if sides.running else ""
+    lines = [heading("THE TWO SIDES", state + "win %", width)]
+    for i in (lead, 1 - lead):
+        about = f"{eased(sides, i, 'points'):.1f} points"
+        lines.append(share_line(">" if i == lead else " ", SIDE_NAMES[i], about, eased(sides, i, "win"), "accent" if i == lead else "secondary", i == lead, width))
+    return title_sections("pick", SIDE_NAMES[lead], BAND_SEP.join(band), width, large) + [GAP, (2, lines)]
+
+
+def standings(model: Model) -> list[int]:
+    """The seats from first to last: points, then coins break a tie."""
+    assert model.view is not None
+    seats = model.view["seats"]
+    return sorted(range(len(seats)), key=lambda s: (-seats[s]["points"]["total"], -seats[s]["coins"]))
+
+
+def end_words(model: Model) -> tuple[str, str]:
+    """The end's title and band: ("Victory", "62 points   19 ahead of Bo")."""
+    game, view = model.game, model.view
+    assert game is not None and view is not None
+    keys = [(seat["points"]["total"], seat["coins"]) for seat in view["seats"]]
+    viewer = game["viewer"]
+    points = keys[viewer][0]
+    others = [key for seat, key in enumerate(keys) if seat != viewer]
+    won = keys[viewer] >= max(others)
+    rival = max(others)[0]
+    names = " and ".join(game["players"][s]["name"] for s in range(len(keys)) if s != viewer and keys[s][0] == rival)
+    gap = abs(points - rival)
+    place = f"{gap} {'ahead of' if won else 'behind'} {names}" if gap else f"level with {names}, {'more' if won else 'fewer'} coins"
+    if keys[viewer] == max(others):
+        return "Victory", BAND_SEP.join([f"{points} points", f"shared with {names}"])
+    return ("Victory" if won else "Defeat"), BAND_SEP.join([f"{points} points", place])
+
+
+def end_sections(model: Model, width: int, large: bool) -> list[Section]:
+    game, view, odds = model.game, model.view, model.odds
+    assert game is not None and view is not None
+    title, band = end_words(model)
+    if odds is None or not odds.win:
+        words = odds.error if odds is not None and odds.error else "playing the game out ..."
+        chart: list[Line] = [[(" " * MARGIN + "  " + words, "loss" if odds is not None and odds.error else "secondary")]]
+    else:
+        chart = own_chart(model, odds.positions[: len(odds.win)], odds.win, width, 10)
+    most = max(1, max(seat["points"]["total"] for seat in view["seats"]))
+    scores = [heading("FINAL SCORE", "points", width)]
+    for seat in standings(model):
+        mine, total = seat == game["viewer"], view["seats"][seat]["points"]["total"]
+        line: Line = [(" " * MARGIN + "  " + f"{cut(game['players'][seat]['name'], 16):<17}", "bright" if mine else "normal")]
+        line += meter(total / most, width - length(line) - 6 - MARGIN, "accent" if mine else "rival")
+        scores.append(line + [(f"{total:>6}", "bright" if mine else "normal")])
+    return title_sections("", title, band, width, large) + [GAP, (3, [heading("YOUR WIN CHANCE, TURN BY TURN", "win %", width), *chart]), GAP, (2, scores)]
+
+
+def own_chart(model: Model, positions: list[int], win: list[list[float]], width: int, rows: int) -> list[Line]:
+    assert model.game is not None
+    viewer = model.game["viewer"]
+    return chart_lines([round(100 * chances[viewer]) for chances in win], turn_ages(model.game["steps"], positions), width, rows)
+
+
+# ---- The screen while SPACE is held: every number --------------------------------------
+
+
+def detail_sections(model: Model, width: int, now: float) -> list[Section]:
+    game, view = model.game, model.view
+    assert game is not None and view is not None
+    board, side = board_shown(model)
+    about = [f"{board} {side.capitalize()}", f"{len(game['players'])} players"]
+    if view["next"] == "game_over":
+        title, band = end_words(model)
+        head = [title.upper(), *band.split(BAND_SEP), *about]
+        sections = [(1, chance_table(model, width)), GAP, (2, score_table(model, width)), GAP, (3, prediction_table(model, width))]
+    else:
+        when = "discard build" if view["next"] == "discard_build" else f"turn {view['turn']} of {TURNS_PER_AGE}"
+        head = ["", f"Age {ROMAN[view['age']]}, {when}", *about]
+        sections = []
+        if question(model) is not None and model.search is not None and model.search.actions:
+            lead = pick(model.search)
+            verb, title, _ = headline(model.catalog, model.search.actions[lead], game)
+            head[0] = f"{verb} {title}".upper()
+            sure, source = confidence(model.search)
+            head[2:2] = [(f"{percent(sure)} sure" if sure < 0.995 else "over 99% sure") + (" (network)" if source == "network" else ""), f"{model.search.worlds} games per move"]
+            sections += [(1, move_table(model, model.search, lead, width)), GAP]
+        sections += [(2, seat_table(model, width)), GAP, (3, play_table(model, width)), GAP]
+        if model.history:
+            indices = sorted(model.history)
+            chart = own_chart(model, indices, [model.history[i] for i in indices], width, 8)
+            sections.append((4, [heading("YOUR WIN CHANCE, TURN BY TURN", "win %", width), *chart]))
+    line: Line = [(" " * MARGIN + head[0], "bright")]
+    for part in filter(None, head[1:]):
+        if length(line) + 4 + len(part) + MARGIN <= width:  # whole parts only
+            line.append((("    " if length(line) > MARGIN else "") + part, "secondary"))
+    return [(0, [line]), GAP, *sections]
+
+
+def move_table(model: Model, search: Search, lead: int, width: int) -> list[Line]:
+    game = model.game
+    assert game is not None
+    order, top = ranked_moves(search, lead), network_order(search.actions)[0]
+    columns = [Column("move", "<"), Column("how", "<", 1), Column("win", ">"), Column("vs best", ">"), Column("points", ">", 2), Column("instinct", ">", 3), Column("z-score", ">", 5), Column("top rival", ">", 4)]
+    rows: list[Line] = []
+    for i in order:
+        result = search.results[i] if search.results else None
+        if search.results and result is None:
+            continue
+        name, how = row_name(model.catalog, search.actions[i], game)
+        style = "bright" if i == lead else "normal"
+        chance = search.actions[i]["probability"]
+        cells: Line = [(name, style), (how, "secondary")]
+        if result is None:
+            cells += [("-", style)] * 3
+        else:
+            loss = 100 * (result["win"] - search.results[lead]["win"])
+            cells += [(f"{100 * result['win']:.1f}%", style), ("best", "accent") if i == lead else (signed(loss), "loss" if loss <= -10 else "secondary"), (f"{result['points']:.1f}", style)]
+        cells.append(("<1%" if 0.0005 < chance < 0.005 else percent(chance), style))
+        if result is None:
+            cells += [("-", style)] * 2
+        else:
+            rival = max((s for s in range(len(game["players"])) if s != game["viewer"]), key=lambda s: result["seats"][s])
+            cells += [("--" if i == top else signed(max(-99.0, min(99.0, result["z"]))), style), (f"{game['players'][rival]['name'][:12]} {percent(result['seats'][rival])}", style)]
+        rows.append(cells)
+    skipped = len(order) - len(rows)
+    return [heading("EVERY MOVE SEARCHED", f"{skipped} more not searched" if skipped else "", width), *table_lines(columns, rows, width, marked=0)]
+
+
+def science_counts(catalog: Catalog, cards: list[int]) -> dict[str, int]:
+    """How many of each science symbol a seat's cards show; "any" is a card
+    that counts as whichever is best."""
+    counts = dict.fromkeys(("gear", "compass", "tablet", "any"), 0)
+    for card in cards:
+        for effect in catalog.cards[card][3]:
+            if effect["kind"] == "science":
+                counts[effect["names"][0]] += effect["n"]
+            elif effect["kind"] == "science_any":
+                counts["any"] += effect["n"]
+    return counts
+
+
+def seat_table(model: Model, width: int) -> list[Line]:
+    game, view = model.game, model.view
+    assert game is not None and view is not None
+    columns = [Column("player", "<"), Column("", "<", 5), Column("win", ">"), Column("coins", ">"), Column("shields", ">"), Column("stages", ">", 1), Column("gears", ">", 2), Column("compasses", ">", 2), Column("tablets", ">", 2), Column("any", ">", 3), Column("points now", ">", 4)]
     count = len(game["players"])
-    rows: list[Line] = [[(m + f"{'':<20}{'win':>5}{'':<25}{'people model predicted' if model.expected else ''}", "dim")]]
-    for offset in range(count):
-        seat = (game["viewer"] + offset) % count
-        info, name = view["seats"][seat], game["players"][seat]["name"][:12]
-        win = percent(model.chances[seat]) if model.chances else "–"
-        has = f"{info['coins']}c {info['shields']} mil {info['points']['total']} pts"
-        style = "bold" if offset == 0 else ""
-        rows.append([(m + f"{seat_where(offset, count):<7}", "dim"), (f"{name:<13}", style), (f"{win:>5}", style), (f"   {has:<22}{prediction_text(model, seat)}", "dim")])
-    return rows
+    science = [science_counts(model.catalog, seat["cards"]) for seat in view["seats"]]
+    rows: list[Line] = []
+    for offset, seat in enumerate(seats_from_viewer(game)):
+        info, style = view["seats"][seat], "bright" if offset == 0 else "normal"
+        where = "you" if offset == 0 else "left" if offset == 1 else "right" if offset == count - 1 else ""
+        cells: Line = [(cut(game["players"][seat]["name"], 14), style), (where, "secondary"), (percent(model.chances[seat]) if model.chances else "-", style)]
+        cells += [(str(info["coins"]), style), (str(info["shields"]), style), (f"{info['stages_built']} of {info['stages_total']}", style)]
+        cells += [(str(n), "gold" if n else "muted") for n in science[seat].values()]
+        rows.append([*cells, (str(info["points"]["total"]), style)])
+    if not any(counts["any"] for counts in science):
+        columns, rows = columns[:9] + columns[10:], [row[:9] + row[10:] for row in rows]
+    return [heading("EVERY PLAYER", "", width), *table_lines(columns, rows, width)]
+
+
+def play_table(model: Model, width: int) -> list[Line]:
+    """The other seats' last plays: the network's own choice there, and the
+    chance the people model gave the play. Their hands are the tracker's
+    guess, so this is a read on the table, not a verdict."""
+    game = model.game
+    assert game is not None
+    if not model.ratings:
+        return []
+    bga = "bga" in game
+    columns = [Column("player", "<"), Column("played", "<"), Column("the AI wanted", "<"), Column("people play it", ">", 1), Column("people expected", "<", 3), Column("people right", ">", 2)]
+    rows: list[Line] = []
+    for seat in seats_from_viewer(game)[1:]:
+        rating = model.ratings.get(seat)
+        if rating is None:
+            continue
+        people, tally = rating["people"], prediction(model, seat)
+        likeliest = people["likeliest"]
+        same = rating["place"] == 1
+        wanted = "the same" if same else play_name(model.catalog, rating["best"]["kind"], rating["best"]["card"], bga)
+        expected = "the same" if people["predicted"] else play_name(model.catalog, likeliest["kind"], likeliest["card"], bga)
+        cells: Line = [(cut(game["players"][seat]["name"], 14), "normal"), (cut(play_name(model.catalog, rating["kind"], rating["card"], bga), 20), "bright")]
+        cells += [(cut(wanted, 20), "accent" if same else "loss" if rating["rating"] < SLIP else "normal"), (percent(people["probability"]), "normal")]
+        rows.append([*cells, (cut(expected, 20), "accent" if people["predicted"] else "normal"), (f"{tally[0]} of {tally[1]}" if tally else "-", "normal")])
+    return [heading("THEIR LAST PLAY", "", width), *table_lines(columns, rows, width)]
+
+
+def chance_table(model: Model, width: int) -> list[Line]:
+    """Every seat's chance at every turn, the last turns where not all fit."""
+    game, odds = model.game, model.odds
+    assert game is not None
+    title = heading("EVERYONE'S WIN CHANCE, TURN BY TURN", "win %", width)
+    if odds is None or not odds.win:
+        return [title, [(" " * MARGIN + "  playing the game out ...", "secondary")]]
+    fits = max(1, (width - 2 * MARGIN - 2 - 15) // 4)
+    first = max(0, len(odds.win) - fits)
+    ages = turn_ages(game["steps"], odds.positions)[first : len(odds.win)]
+    marks = [" "] * (4 * len(ages) + 8)
+    for k, age in enumerate(ages):
+        if k == 0 or ages[k - 1] != age:
+            marks[4 * k : 4 * k + 7] = f"Age {ROMAN[age]}".ljust(7)
+    lines: list[Line] = [title, [(" " * (MARGIN + 2 + 15 + 1) + "".join(marks).rstrip(), "accent")]]
+    for seat in standings(model):
+        line: Line = [(" " * MARGIN + "  " + f"{cut(game['players'][seat]['name'], 14):<15}", "bright" if seat == game["viewer"] else "normal")]
+        for chances in odds.win[first:]:
+            value = round(100 * chances[seat])
+            line.append((f"{value:>4}", "bright" if value >= 50 else "normal" if value >= 20 else "secondary" if value >= 5 else "muted"))
+        lines.append(line)
+    return lines
+
+
+def score_table(model: Model, width: int) -> list[Line]:
+    game, view = model.game, model.view
+    assert game is not None and view is not None
+    columns = [Column("player", "<"), *(Column(CATEGORY_TITLES[c], ">", 1) for c in CATEGORIES), Column("total", ">")]
+    best = {c: max(seat["points"][c] for seat in view["seats"]) for c in CATEGORIES}
+    rows: list[Line] = []
+    for seat in standings(model):
+        points, style = view["seats"][seat]["points"], "bright" if seat == game["viewer"] else "normal"
+        cells: Line = [(cut(game["players"][seat]["name"], 14), style)]
+        cells += [(str(points[c]), "gold" if points[c] == best[c] > 0 else "normal") for c in CATEGORIES]
+        rows.append([*cells, (str(points["total"]), "bright")])
+    return [heading("WHERE THE POINTS CAME FROM", "best in gold", width), *table_lines(columns, rows, width)]
+
+
+def prediction_table(model: Model, width: int) -> list[Line]:
+    """How often the people model's top guess was the play a seat made."""
+    game = model.game
+    assert game is not None
+    found = [(seat, tally) for seat in seats_from_viewer(game) if (tally := prediction(model, seat)) is not None]
+    if not found:
+        return []
+    columns = [Column("player", "<"), Column("people model guessed right", ">"), Column("average chance it gave", ">", 1)]
+    rows: list[Line] = [
+        [(cut(game["players"][seat]["name"], 14), "normal"), (f"{right} of {count}", "bright"), (percent(chance), "normal")]
+        for seat, (right, count, chance) in sorted(found, key=lambda item: -item[1][0] / item[1][1])
+    ]
+    return [heading("HOW PREDICTABLE THEY WERE", "", width), *table_lines(columns, rows, width)]
 
 
 def prediction(model: Model, seat: int) -> tuple[int, int, float] | None:
@@ -1411,106 +1623,11 @@ def prediction(model: Model, seat: int) -> tuple[int, int, float] | None:
     return sum(p["predicted"] for p in plays), len(plays), sum(p["probability"] for p in plays) / len(plays)
 
 
-def prediction_text(model: Model, seat: int) -> str:
-    found = prediction(model, seat)
-    return "" if found is None else f"{found[0]} of {found[1]} · {percent(found[2])} avg"
-
-
-def play_rows(model: Model, width: int) -> list[Line]:
-    """A row per opponent's last play: the network's rating of it, and the
-    chance the people model gave it. Their hands are the tracker's guess, so
-    this is a read on the table, not a verdict."""
-    game = model.game
-    assert game is not None
-    m, bga = " " * margin(width), "bga" in game
-    if model.ratings_error:
-        return [[(m + model.ratings_error, "error")]]
-    rows: list[Line] = [[(m + f"{'last plays':<34}{'AI':<25}people model", "dim")]]
-    for offset in range(1, len(game["players"])):
-        seat = (game["viewer"] + offset) % len(game["players"])
-        if seat not in model.ratings:
-            continue
-        rating = model.ratings[seat]
-        played = cut(play_name(model.catalog, rating["kind"], rating["card"], bga), 20)
-        if rating["place"] == 1:
-            verdict, style = "its pick", "accent"
-        else:
-            best = play_name(model.catalog, rating["best"]["kind"], rating["best"]["card"], bga)
-            verdict, style = f"{percent(rating['rating'])} · prefers {best}", "error" if rating["rating"] < SLIP else "dim"
-        row: Line = [(m + f"{game['players'][seat]['name'][:12]:<13}", "dim"), (f"{played:<21}", ""), (f"{cut(verdict, 24):<25}", style)]
-        people = rating["people"]
-        if people is not None:
-            likeliest = people["likeliest"]
-            row.append((percent(people["probability"]), "bold"))
-            if people["predicted"]:
-                row.append((" · predicted it", "accent"))
-            else:
-                room = width - sum(len(text) for text, _ in row)
-                row.append((cut(f" · expected {play_name(model.catalog, likeliest['kind'], likeliest['card'], bga)}", room), "dim"))
-        rows.append(row)
-    return rows if len(rows) > 1 else []
-
-
 def play_name(catalog: Catalog, kind: str, card: int | None, bga: bool) -> str:
     if card is None:  # face down
         return "wonder stage" if kind == "wonder" else "discard"
     name = catalog.card_name(card, bga)
     return name if kind == "build" else f"wonder with {name}" if kind == "wonder" else f"discard {name}"
-
-
-def seat_lines(model: Model, width: int) -> list[Line]:
-    """The table on one line (two if it does not fit), for a narrow screen:
-    "you Ada 41% 5c 2 mil 12 pts   left Bo …", going round from you."""
-    game, view = model.game, model.view
-    assert game is not None and view is not None
-    m = " " * margin(width)
-    count = len(game["players"])
-    parts: list[Line] = []
-    for offset in range(count):
-        seat = (game["viewer"] + offset) % count
-        info, name = view["seats"][seat], game["players"][seat]["name"][:12]
-        where = seat_where(offset, count)
-        win = f" {percent(model.chances[seat])}" if model.chances else ""
-        label: Line = [(where + " ", "dim")] if where else []
-        parts.append(label + [(name, "bold" if offset == 0 else ""), (win, ""), (f" {info['coins']}c {info['shields']} mil {info['points']['total']} pts", "dim")])
-    lines: list[Line] = [[(m, "")]]
-    for part in parts:
-        size = sum(len(t) for t, _ in part)
-        if sum(len(t) for t, _ in lines[-1]) + size + 3 > width and len(lines[-1]) > 1:
-            lines.append([(m, "")])
-        lines[-1] += ([("   ", "")] if len(lines[-1]) > 1 else []) + part
-    return lines[:2]
-
-
-def odds_sections(model: Model, width: int) -> list[Section]:
-    game, view, odds = model.game, model.view, model.odds
-    assert game is not None and view is not None
-    m = " " * margin(width)
-    order = sorted(range(len(view["seats"])), key=lambda s: -view["seats"][s]["points"]["total"])
-    scores: list[Line] = [[(m + f"{'final':<14}" + "".join(f"{c[:4]:>6}" for c in CATEGORIES) + f"{'total':>7}", "dim")]]
-    for seat in order:
-        points = view["seats"][seat]["points"]
-        style = "bold" if seat == game["viewer"] else ""
-        scores.append([(m + f"{game['players'][seat]['name'][:14]:<14}" + "".join(f"{points[c]:>6}" for c in CATEGORIES) + f"{points['total']:>7}", style)])
-    guessed: list[Line] = []
-    if model.expected:
-        guessed = [[(m + "plays the people model predicted", "dim")]]
-        for seat, player in enumerate(game["players"]):
-            if prediction(model, seat) is not None:
-                guessed.append([(m + f"{player['name'][:14]:<14} ", ""), (prediction_text(model, seat), "dim")])
-    chances: list[Line] = []
-    if odds is not None and odds.error:
-        chances = [[(m + odds.error, "error")]]
-    elif odds is None or not odds.win:
-        chances = [[(m + "chance of winning: playing the game out…", "dim")]]
-    else:
-        state = "" if not odds.running else f" (playing out {len(odds.win)} of {len(odds.positions)})"
-        chances = [[(m + f"chance of winning, turn by turn{state}", "dim")]]
-        for seat, player in enumerate(game["players"]):
-            style = "bold" if seat == game["viewer"] else ""
-            line = "".join(SPARKS[max(1, round(min(1.0, max(0.0, row[seat])) * 8))] for row in odds.win)
-            chances.append([(m + f"{player['name'][:14]:<14} ", style), (line, "accent" if style else "dim"), (f" {percent(odds.win[-1][seat])}", style)])
-    return [gap(2), (2, "top", scores), gap(1), (3, "top", chances), gap(1), (4, "top", guessed)]
 
 
 # ---- The app: threads post events, the screen loop applies them ----------------------------
@@ -1527,6 +1644,7 @@ class App:
         self.inbox: queue.Queue[tuple] = queue.Queue()
         self.stops: dict[str, threading.Event] = {}  # one per running worker role
         self.asked: str | None = None  # the key of the question being streamed
+        self.space_at = -math.inf  # when SPACE last came, to tell repeats from presses
         self.ticket = 0  # counts streams started, so a stopped one's late lines are dropped
         if review is not None:
             self.model.phase = "review"
@@ -1540,38 +1658,56 @@ class App:
 
     def run(self, screen) -> None:
         curses.curs_set(0)
+        curses.start_color()
         curses.use_default_colors()
-        styles = screen_styles()
-        screen.timeout(int(TICK_S * 1000))
+        styles = Styles()
+        screen.keypad(False)  # sequences come as they are, for ``parse_keys``
         drawn: list[Line] = []
         size = (0, 0)
+        typed = ""
         last = time.monotonic()
+        print(KEYS_ON, end="", flush=True)
         while True:
             self.drain()
-            key = screen.getch()
-            if key != -1 and not self.key(key):
+            codes = self.read_codes(screen)
+            events, typed = parse_keys(typed + "".join(chr(code) for code in codes if code < 256))
+            if not all(self.key(*event) for event in events):
                 return
             tick = time.monotonic()
             ease_model(self.model, tick - last)
             last = tick
-            if screen.getmaxyx() != size or key == curses.KEY_RESIZE:
+            if styles.use(screen, board_shown(self.model)) or screen.getmaxyx() != size or curses.KEY_RESIZE in codes:
                 size = screen.getmaxyx()
                 screen.clear()
                 drawn = []
             height, width = size
             lines = render(self.model, width, height, time.time())
-            paint(screen, lines, drawn, styles, width, height)
+            paint(screen, lines, drawn, styles.attributes, width, height)
             drawn = lines
 
-    def key(self, key: int) -> bool:
-        """Handle one key; False quits."""
-        char = chr(key) if 0 <= key < 256 else ""
+    @staticmethod
+    def read_codes(screen) -> list[int]:
+        """What was typed: waits up to a tick for the first code, then takes
+        the rest of what is there."""
+        screen.timeout(int(TICK_S * 1000))
+        codes = [screen.getch()]
+        screen.timeout(0)
+        while codes[-1] != -1 and len(codes) < KEYS_READ_MAX:
+            codes.append(screen.getch())
+        return [code for code in codes if code != -1]
+
+    def key(self, kind: str, char: str) -> bool:
+        """Handle one key event (``parse_keys``); False quits."""
         model = self.model
-        if char == "q":
+        if kind == RELEASES:
+            model.holds = True
+        elif char == " ":
+            self.space(kind == "press", time.monotonic())
+        if kind != "press":
+            return True
+        if char in ("q", "\x03"):
             return False
-        if char == "a":
-            model.show_all = not model.show_all
-        elif char == "s":
+        if char == "s":
             self.stop("ask")  # its end event marks the search stopped
         elif char == "r":
             self.asked = None  # asks again, even the same question
@@ -1586,6 +1722,17 @@ class App:
             if 0 <= index < len(model.tables):
                 self.follow(model.tables[index])
         return True
+
+    def space(self, down: bool, now: float) -> None:
+        """Show every number while SPACE is held; where the terminal does
+        not report releases, each press switches, and a held key's repeats
+        count as one press."""
+        if self.model.holds:
+            self.model.details = down
+        elif down:
+            if now - self.space_at > SPACE_REPEAT_S:
+                self.model.details = not self.model.details
+            self.space_at = now
 
     # ---- Events ----
 
@@ -1627,7 +1774,10 @@ class App:
             model.state_error = state["error"]["message"] if "error" in state else None
             model.synced_at, model.sync_error = now, None
             if model.state_error is None:
-                self.rate_plays(game)
+                if not choosing:  # until then the boards' sides are placeholders
+                    self.rate_plays(game)
+        elif kind == "chances":
+            model.history.setdefault(event[1], event[2])  # a search's own number stands
         elif kind == "rated" and event[1] == model.rated_turns:
             _, _, step, ratings, error = event
             if error is not None:
@@ -1670,6 +1820,8 @@ class App:
             elif model.search is not None:
                 search_progress(model.search, event, now)
                 model.chances = event["results"][pick(model.search)]["seats"]
+                if model.view is not None and model.game is not None and model.view["next"] == "turn":
+                    model.history[len(model.game["steps"])] = model.chances
         elif endpoint == "sides" and model.sides is not None:
             if event["type"] == "start":
                 model.sides.board, model.sides.asked = event["board"], event["worlds"]
@@ -1693,11 +1845,8 @@ class App:
         if turns == model.rated_turns:
             return
         model.rated_turns, model.ratings, model.ratings_error = turns, {}, None
-        if turns == 0:
-            return
-
-        last = indices[-1]
-        missing = [last] + [i for i in reversed(indices[:-1]) if i not in model.expected]
+        over = model.view is not None and model.view["next"] == "game_over"
+        missing = indices[-1:] + [i for i in reversed(indices[:-1]) if i not in model.expected]
 
         def ask(stop: threading.Event) -> None:
             for step in missing:
@@ -1708,8 +1857,26 @@ class App:
                 except (ServerError, ServerDown, OSError) as error:
                     self.post("rated", turns, step, [], f"could not rate the plays: {error}")
                     return
+            if not over:  # the end screen asks for every turn itself
+                self.read_chances(game, indices, stop)
 
         self.spawn("rate", ask)
+
+    def read_chances(self, game: dict, indices: list[int], stop: threading.Event) -> None:
+        """Every seat's chance at the start of each turn no search told, for the
+        chart: the network's play-outs, as at the end of the game."""
+        after = next((i for i in [*indices, len(game["steps"])] if i not in self.model.history), None)
+        if after is None:
+            return
+        positions: list[int] = []
+        try:
+            for event in self.client.stream("/api/odds", {"game": {**game, "hand": None}, "after": after}, stop):
+                if event["type"] == "start":
+                    positions = event["positions"]
+                else:
+                    self.post("chances", positions[event["index"]], event["win"])
+        except (ServerError, ServerDown, OSError, ValueError) as error:
+            self.post("rated", len(indices), 0, [], f"could not play out the last turns: {error}")
 
     def end_stream(self, endpoint: str, key: str, error: str | None, stopped: bool) -> None:
         model = self.model
@@ -1767,7 +1934,7 @@ class App:
     def follow(self, table: Table, me: str | None = None) -> None:
         model = self.model
         model.phase, model.table = "following", table
-        model.chances, model.ratings, model.rated_turns, model.expected = None, {}, 0, {}
+        model.chances, model.ratings, model.rated_turns, model.expected, model.history = None, {}, -1, {}, {}
         me = me or model.me
         if me is not None:
             # Labelled before anything reads the table's moves (see bga_own);
@@ -1834,11 +2001,11 @@ class App:
             return False
         playable = [table for table in lobby.open if rejection(table) is None]
         table = choose(lobby.open, refused)
-        detail = f"{len(lobby.open)} open · {len(playable)} the engine plays"
+        detail = f"{len(lobby.open)} open, {len(playable)} the engine plays"
         if table is None:
             self.post("seek", {"read": True, "doing": "no table to join yet", "detail": detail})
             return False
-        self.post("seek", {"read": True, "doing": f"joining a {table.seats}-player table ({table.filled} of {table.seats} seated)…", "detail": detail, "join_error": None})
+        self.post("seek", {"read": True, "doing": f"joining a {table.seats}-player table ({table.filled} of {table.seats} seated) ...", "detail": detail, "join_error": None})
         try:
             join_table(table.id)
         except bga_table.TableError as error:
@@ -1875,7 +2042,7 @@ class App:
                 self.post("seek", {"doing": "the table you joined is gone (cancelled, or you left it)", "over": True})
                 return
             if row is not None:
-                self.post("seek", {"read": True, "doing": f"{row.filled} of {row.seats} seated · {row.status}"})
+                self.post("seek", {"read": True, "doing": f"{row.filled} of {row.seats} seated, {row.status}"})
             stop.wait(interval)
         if not stop.is_set():
             self.post("seek", {"doing": "the table did not start in 12 hours", "over": True})
@@ -1931,19 +2098,105 @@ class App:
             return f"could not show the table in Ardia: {error}"
 
 
-def screen_styles() -> dict[str, int]:
-    """Curses attributes per style. Without colours: dim and faint are both
-    A_DIM; the pick is bold."""
-    styles = {"": curses.A_NORMAL, "bold": curses.A_BOLD, "dim": curses.A_DIM, "faint": curses.A_DIM, "accent": curses.A_BOLD, "soft": curses.A_NORMAL, "error": curses.A_BOLD, "banner": curses.A_REVERSE | curses.A_BOLD}
-    if curses.has_colors():
-        curses.init_pair(1, curses.COLOR_GREEN, -1)
-        curses.init_pair(2, curses.COLOR_RED, -1)
-        styles["accent"] = curses.color_pair(1) | curses.A_BOLD
-        styles["soft"] = curses.color_pair(1) | curses.A_DIM
-        styles["error"] = curses.color_pair(2)
-        curses.init_pair(3, curses.COLOR_BLACK, curses.COLOR_GREEN)
-        styles["banner"] = curses.color_pair(3) | curses.A_BOLD
-    return styles
+# ---- The terminal: keys that can be held, and colours -----------------------------------
+#
+# Terminals with the kitty keyboard protocol (Ghostty, kitty, WezTerm ...) also
+# report when a key is let go. Elsewhere SPACE switches the numbers on and off.
+
+KEYS_ON = "\x1b[>3u\x1b[?u"  # tell keys apart, report releases; then ask whether it took
+KEYS_OFF = "\x1b[<u"
+KEY_SEQUENCE = re.compile(r"\x1b\[([?<>]?)([0-9:;]*)([A-Za-z~])")
+KEY_SEQUENCE_START = re.compile(r"\x1b(\[[?<>]?[0-9:;]*)?$")
+KEYS_READ_MAX = 256  # codes read in one go: a paste must not hold up the screen
+SPACE_REPEAT_S = 0.7  # a held key repeats faster than this where releases go unreported
+RELEASES = "releases"  # the event that says this terminal reports releases
+
+
+def parse_keys(typed: str) -> tuple[list[tuple[str, str]], str]:
+    """The ("press" | "release", character) events in what the terminal
+    sent, with (``RELEASES``, "") for its answer to ``KEYS_ON``, and the
+    start of a sequence whose end has not come yet. Ctrl+C is "\\x03"."""
+    events: list[tuple[str, str]] = []
+    at = 0
+    while at < len(typed):
+        if typed[at] != "\x1b":
+            events.append(("press", typed[at]))
+            at += 1
+            continue
+        found = KEY_SEQUENCE.match(typed, at)
+        if found is None:
+            if KEY_SEQUENCE_START.match(typed, at):
+                return events, typed[at:]
+            at += 1  # a lone escape: no key of ours
+            continue
+        at = found.end()
+        private, fields, final = found.groups()
+        if final != "u":
+            continue
+        if private == "?":
+            if fields.isdigit() and int(fields) & 2:
+                events.append((RELEASES, ""))
+            continue
+        code, _, rest = fields.partition(";")
+        modifiers, _, kind = rest.partition(";")[0].partition(":")
+        code = code.partition(":")[0]
+        if not code or int(code) > 0x10FFFF:
+            continue
+        held = int(modifiers) - 1 if modifiers else 0
+        char = "\x03" if held & 4 and code == "99" else chr(int(code))
+        events.append(("release" if kind == "3" else "press", char))
+    return events, ""
+
+
+COLOUR_FIRST = 64  # colour numbers from here on are ours while the tracker runs
+BASIC = {"accent": 2, "rival": 6, "loss": 1, "gold": 3, "band": 2}  # the usual eight colours
+
+
+class Styles:
+    """Curses attributes per style name, in one board's colours. A terminal
+    whose colours cannot be set gets the usual eight, and the scene in
+    shades of its own."""
+
+    def __init__(self):
+        self.board: tuple[str, str] | None = None
+        self.attributes: dict[str, int] = {}
+        self.own = curses.has_colors() and curses.can_change_color() and curses.COLORS >= 256 and curses.COLOR_PAIRS >= 256
+
+    def use(self, screen, board: tuple[str, str]) -> bool:
+        """Switch to ``board``'s colours; True if that changed them."""
+        if board == self.board:
+            return False
+        self.board = board
+        colours = wonder_scenes.palette(*board)
+        if self.own:
+            numbers = {}
+            for number, (key, colour) in enumerate(colours.items(), COLOUR_FIRST):
+                red, green, blue = (round(int(colour[i : i + 2], 16) * 1000 / 255) for i in (1, 3, 5))
+                curses.init_color(number, red, green, blue)
+                curses.init_pair(number, number, COLOUR_FIRST + list(colours).index("background"))
+                numbers[key] = curses.color_pair(number)
+            band = COLOUR_FIRST + len(colours)
+            order = list(colours)
+            curses.init_pair(band, COLOUR_FIRST + order.index("background"), COLOUR_FIRST + order.index("accent"))
+            self.attributes = {**numbers, "band": curses.color_pair(band), "": numbers["normal"]}
+            screen.bkgd(" ", numbers["normal"])
+        else:
+            self.attributes = self.basic(colours)
+        return True
+
+    @staticmethod
+    def basic(colours: dict[str, str]) -> dict[str, int]:
+        """Eight colours and dim or bold: ramps end in 0 (dark) to 5 (light)."""
+        shades = {"0": curses.A_DIM, "1": curses.A_DIM, "4": curses.A_BOLD, "5": curses.A_BOLD}
+        attributes = {key: shades.get(key[-1], curses.A_NORMAL) for key in colours}
+        attributes.update({"": curses.A_NORMAL, "bright": curses.A_BOLD, "secondary": curses.A_DIM, "muted": curses.A_DIM, "faint": curses.A_DIM})
+        if curses.has_colors():
+            for number, (key, colour) in enumerate(BASIC.items(), 1):
+                curses.init_pair(number, curses.COLOR_BLACK if key == "band" else colour, colour if key == "band" else -1)
+                attributes[key] = curses.color_pair(number)
+        else:
+            attributes["band"] = curses.A_REVERSE
+        return attributes
 
 
 def paint(screen, lines: list[Line], drawn: list[Line], styles: dict[str, int], width: int, height: int) -> None:

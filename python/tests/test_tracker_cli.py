@@ -10,7 +10,7 @@ import pytest
 import queue
 import threading
 
-from py7wonders_ml import bga_table, tracker_cli
+from py7wonders_ml import bga_table, tracker_cli, wonder_scenes
 from py7wonders_ml.tracker_cli import (
     App,
     Lobby,
@@ -20,25 +20,28 @@ from py7wonders_ml.tracker_cli import (
     Search,
     Seek,
     Table,
-    bar,
     big_title,
     choose,
     confidence,
+    chart_lines,
     ease,
     gated_leader,
     headline,
     parse_lobby,
     parse_tables,
+    parse_keys,
     pick,
     prediction,
     question,
     rejection,
     render,
     row_name,
+    science_counts,
     search_progress,
     search_started,
     seat_state,
     table_tab,
+    turn_ages,
 )
 
 CATALOG = Catalog(
@@ -55,7 +58,7 @@ PLAYERS = [{"name": "Ada", "wonder": 0}, {"name": "Bo", "wonder": 2}, {"name": "
 
 def seat(hand_size: int = 3) -> dict:
     points = {c: 0 for c in ("military", "treasury", "wonder", "civilian", "science", "commercial", "guild")}
-    return {"wonder": 0, "stages_built": 0, "stages_total": 3, "coins": 3, "shields": 0, "hand_size": hand_size, "points": {**points, "total": 1}}
+    return {"wonder": 0, "stages_built": 0, "stages_total": 3, "coins": 3, "shields": 0, "hand_size": hand_size, "cards": [0], "points": {**points, "total": 1}}
 
 
 def table_model(next_: str = "turn", acting=(0, 1, 2), hand=(0, 1, 3), steps=None, choosing=False) -> Model:
@@ -146,17 +149,14 @@ def cells(line) -> str:
     return "".join(t for t, _ in line)
 
 
-def test_a_bar_spans_its_width_and_its_whisker_narrows_with_the_spread():
-    wide = bar(0.5, 0.05, 30, ("", "dim", "faint"))
-    narrow = bar(0.5, 0.01, 30, ("", "dim", "faint"))
-    assert len(cells(wide)) == len(cells(narrow)) == 30
-    assert cells(wide).count("─") > cells(narrow).count("─") > 0
-    solid = lambda line: sum(len(t) for t, style in line if style == "" and "█" in t)  # noqa: E731
-    assert solid(wide) < solid(narrow)  # the solid part reaches the bottom of the interval
-    # The axis ends: a speck at RANK_LOW and below, full at RANK_HIGH and above.
-    assert cells(bar(0.0, 0.0, 10, ("", "", ""))).strip() == "▏"
-    assert cells(bar(0.9, 0.0, 10, ("", "", ""))) == "█" * 10
-    assert "─" not in cells(bar(0.5, 0.05, 30, ("faint", "faint", "")))  # no whisker style: none
+def test_a_chart_writes_every_turn_over_its_column_and_fits():
+    lines = ["".join(t for t, _ in line) for line in chart_lines([25, 100, 0, 60], [1, 1, 2, 2], 60, 10)]
+    top = next(line for line in lines if "100" in line and "#" not in line.split("100")[-1])
+    assert "100" in top
+    assert all(any(f"{value}" in line for line in lines) for value in (25, 60))
+    assert "Age I " in lines[-1] and "Age II" in lines[-1]
+    many = chart_lines([50 + k % 3 for k in range(24)], [1 + k // 8 for k in range(24)], 70, 10)
+    assert all(sum(len(t) for t, _ in line) <= 70 for line in many)
 
 
 def test_easing_starts_bars_at_the_left_and_settles_on_the_goal():
@@ -175,20 +175,15 @@ def test_easing_starts_bars_at_the_left_and_settles_on_the_goal():
 
 
 def test_moves_name_who_is_paid_and_bga_swaps_the_trading_posts():
-    game = {"players": PLAYERS, "viewer": 0, "bga": {}}
+    game = {"players": PLAYERS, "viewer": 0}
     move = {"kind": "build", "card": 2, "left": 2, "right": 1, "free": "paid"}
-    assert headline(CATALOG, move, game) == ("BUILD WEST TRADING POST", "pay 2 coins to Bo · 1 to Cleo")
-    assert row_name(CATALOG, move, game, wide=True) == ("West Trading Post", " · 2 to Bo · 1 to Cleo")
-    assert row_name(CATALOG, move, game, wide=False) == ("West Trading Post", "")
+    assert headline(CATALOG, move, game) == ("build", "East Trading Post", "pay 2 coins to Bo, 1 to Cleo")
+    assert row_name(CATALOG, move, {**game, "bga": {}}) == ("West Trading Post", "2 to Bo, 1 to Cleo")
     wonder = {"kind": "wonder", "card": 1, "stage": 1, "left": 0, "right": 0, "free": "chain"}
-    assert headline(CATALOG, wonder, game) == ("WONDER STAGE 2", "bury Altar · free by chain")
-    assert row_name(CATALOG, wonder, game, wide=False) == ("W2 Altar", "")  # stages told apart by the card
-    title, detail = headline(CATALOG, {**move, "free": "discard"}, {"players": PLAYERS, "viewer": 0})
-    assert title == "BUILD EAST TRADING POST FROM THE PILE" and "yellow card" in detail
-    assert headline(CATALOG, {**move, "kind": "discard"}, game)[0] == "DISCARD WEST TRADING POST"
-
-
-# ---- BGA ----
+    verb, title, detail = headline(CATALOG, wonder, game)
+    assert (verb, title) == ("build", "Wonder 2") and "bury Altar" in detail and "free by chain" in detail
+    assert headline(CATALOG, {"kind": "discard", "card": 1, "left": 0, "right": 0, "free": "paid"}, game) == ("discard", "Altar", "for 3 coins")
+    assert "the age I red card, 1 shields" in headline(CATALOG, {"kind": "build", "card": 3, "left": 0, "right": 0, "free": "discard"}, game)[2]
 
 
 def test_table_list_is_checked_as_page_data():
@@ -350,41 +345,128 @@ def text(lines) -> str:
 def test_the_screen_shows_the_gated_pick_and_fits_any_terminal():
     model = searched_model()
     assert pick(model.search) == 1
-    for width, height in ((100, 30), (60, 16), (40, 8), (30, 4)):
-        lines = render(model, width, height, now=2.0)
-        assert len(lines) == height
-        assert all(sum(len(t) for t, _ in line) <= width for line in lines)
-        assert "BUILD ALTAR" in text(lines)  # the pick survives the smallest screen
+    for width, height in ((140, 60), (108, 50), (89, 49), (100, 30), (60, 16), (40, 8)):
+        for details in (False, True):
+            model.details = details
+            lines = render(model, width, height, now=2.0)
+            assert len(lines) == height
+            assert all(sum(len(t) for t, _ in line) <= width for line in lines)
+            assert text(lines).isascii()
+    model.details = False
+    assert "BUILD ALTAR" in text(render(model, 40, 8, now=2.0))  # the pick survives the smallest screen
     full = text(render(model, 100, 30, now=2.0))
-    assert "70% to win" in full and "Ada" in full and "q quit" in full and "64 of 128 worlds" in full
-    assert "  out" in full  # the third move fell out of the race
+    assert "70% to win" in full and "Ada" in full and "q quit" in full and "64 of 128 games" in full
 
 
-def test_the_pick_is_in_block_letters_where_they_fit():
-    assert text(big_title("BUILD ALTAR", 89, 49)).splitlines()[0].strip().startswith("█▀▄ █ █ █ █")
-    assert len(big_title("BUILD ALTAR", 89, 32)) == 3
-    assert big_title("BUILD ALTAR", 89, 31) == [[("     BUILD ALTAR", "accent")]]  # too short
-    longest = big_title("DISCARD CHAMBER OF COMMERCE", 89, 49)
-    assert len(longest) == 6 and all(len(row) <= 89 for row in text(longest).splitlines())
-    assert len(big_title("BUILD CAFÉ", 89, 49)) == 1  # a letter without blocks
+def test_the_scene_goes_first_then_the_large_letters():
+    model = searched_model()
+    scene = "".join(char for char, _ in wonder_scenes.scene("Alexandria", "day")[8]).strip()
+    large = "".join(t for t, _ in big_title("Altar", 108)[2]).strip()
+    tall, middle, short = (text(render(model, 108, height, now=2.0)) for height in (60, 30, 14))
+    assert scene in tall and large in tall
+    assert scene not in middle and large in middle
+    assert large not in short and "BUILD ALTAR" in short
+    assert all("70% to win" in screen for screen in (tall, middle, short))
 
 
-def test_what_the_pick_costs_is_on_a_label():
+def test_large_letters_wrap_shrink_and_give_up():
+    assert len(big_title("Dispensary", 108)) == 9
+    assert all(sum(len(t) for t, _ in line) <= 89 for line in big_title("Chamber of Commerce", 89))
+    assert 0 < len(big_title("Fortifications", 89)) < 9  # the smaller font
+    assert big_title("Fortifications", 40) is None
+    assert big_title("Caf\u00e9", 108) is None
+
+
+def test_what_the_pick_costs_is_on_the_band():
     model = searched_model()
     model.search.actions[1] = {**model.search.actions[1], "left": 2}
-    for width, height in ((89, 49), (60, 16)):
-        labels = [t for line in render(model, width, height, now=2.0) for t, style in line if style == "banner"]
-        assert labels == [" pay 2 coins to Bo "]
+    for width, height in ((108, 60), (60, 16), (40, 12)):
+        band = " ".join(t for line in render(model, width, height, now=2.0) for t, style in line if style == "band")
+        assert "pay 2 coins to Bo" in band
 
 
-def test_rows_stay_in_the_networks_order_and_the_marker_follows_the_gate():
+def test_held_space_shows_every_number():
     model = searched_model()
-    rows = [line for line in text(render(model, 100, 30, now=2.0)).splitlines() if "%" in line and "█" in line and "to win" not in line]
-    assert [row.split()[1 if row.lstrip().startswith("▸") else 0] for row in rows] == ["Lumber", "Altar", "West"]
-    assert sum("▸" in row for row in rows) == 1 and "▸ Altar" in "\n".join(rows)
-    model.search.results[1] = result(0.6, 0.9, win=0.7)  # no longer past the gate
-    shown = text(render(model, 100, 30, now=2.0))
-    assert "BUILD LUMBER YARD" in shown and "▸ Lumber Yard" in shown
+    model.details = True
+    shown = text(render(model, 108, 60, now=2.0))
+    assert "EVERY MOVE SEARCHED" in shown and "vs best" in shown and "top rival" in shown
+    first = next(line for line in shown.splitlines() if line.strip().startswith("> "))
+    assert "Altar" in first and "70.0%" in first and "best" in first
+    assert "gears" in shown and "any" not in shown.split("EVERY PLAYER")[1].split("points now")[0]
+
+
+def test_science_is_counted_per_symbol():
+    cards = {1: ("A", 1, "green", [{"kind": "science", "n": 1, "names": ["gear"]}]), 2: ("B", 1, "green", [{"kind": "science", "n": 1, "names": ["tablet"]}]), 3: ("C", 3, "purple", [{"kind": "science_any", "n": 1, "names": []}])}
+    assert science_counts(Catalog(cards=cards, boards={}), [1, 1, 2, 3]) == {"gear": 2, "compass": 0, "tablet": 1, "any": 1}
+
+
+def test_a_lone_turn_belongs_to_the_age_it_ends():
+    whole, alone = {"type": "turn", "plays": [{}, {}, {}]}, {"type": "turn", "plays": [{}]}
+    steps = [whole] * 6 + [alone] + [whole] * 6
+    assert turn_ages(steps, [0, 5, 6, 7, 12, 13]) == [1, 1, 1, 2, 2, 3]
+
+
+def test_the_end_says_who_won_by_how_much():
+    model = table_model("game_over", acting=())
+    for seat_, total in zip(model.view["seats"], (62, 43, 43)):
+        seat_["points"]["total"] = total
+    shown = text(render(model, 108, 60, now=2.0))
+    assert "62 points" in shown and "19 ahead of Bo and Cleo" in shown
+    model.view["seats"][1]["points"]["total"] = 70
+    assert "8 behind Bo" in text(render(model, 108, 60, now=2.0))
+    model.view["seats"][1]["points"]["total"] = 62  # coins break the tie
+    model.view["seats"][1]["coins"] = 9
+    assert "level with Bo, fewer coins" in text(render(model, 108, 60, now=2.0))
+
+
+# ---- Keys ----
+
+
+def test_keys_are_told_apart_and_releases_seen():
+    assert parse_keys("q ") == ([("press", "q"), ("press", " ")], "")
+    assert parse_keys("\x1b[32;1:3u") == ([("release", " ")], "")
+    assert parse_keys("\x1b[32;1:2u\x1b[32u") == ([("press", " "), ("press", " ")], "")
+    assert parse_keys("\x1b[?3u") == ([(tracker_cli.RELEASES, "")], "")
+    assert parse_keys("\x1b[?0u") == ([], "")  # understood, but no releases
+    assert parse_keys("\x1b[99;5u") == ([("press", "\x03")], "")  # Ctrl+C
+    assert parse_keys("\x1b[A\x1b[1;1:3A") == ([], "")  # an arrow is no key of ours
+
+
+def test_a_key_sequence_split_between_reads_is_joined():
+    events, rest = parse_keys("s\x1b[32;1")
+    assert events == [("press", "s")]
+    assert parse_keys(rest + ":3u") == ([("release", " ")], "")
+
+
+def test_the_chart_keeps_the_searchs_own_number():
+    app = bare_app()
+    app.model.search = search_started("k", {"type": "start", "value": 0.6, "actions": moves(1.0), "worlds": 64}, started=0.0)
+    app.apply_stream("search", "k", {"type": "progress", "worlds": 64, "results": [result(0.6, 0.0, win=0.7)]}, 1.0)
+    app.apply(("chances", 1, [0.9, 0.05, 0.05]))
+    app.apply(("chances", 0, [0.4, 0.3, 0.3]))
+    assert app.model.history[1][0] == 0.7 and app.model.history[0][0] == 0.4
+
+
+def bare_app() -> App:
+    app = App.__new__(App)
+    app.model, app.stops, app.inbox, app.space_at = table_model(), {}, queue.Queue(), float("-inf")
+    return app
+
+
+def test_space_is_held_where_releases_are_reported_and_switches_elsewhere():
+    app = bare_app()
+    app.key(tracker_cli.RELEASES, "")
+    app.space(True, 0.0)
+    app.space(True, 0.5)
+    assert app.model.details
+    app.space(False, 0.6)
+    assert not app.model.details
+    app = bare_app()
+    for now in (0.0, 0.5, 0.55, 0.6):  # one long press: the key repeats
+        app.space(True, now)
+    assert app.model.details
+    app.space(True, 2.0)
+    assert not app.model.details
 
 
 def test_seats_show_their_chances_and_how_their_last_plays_rate():
@@ -394,16 +476,17 @@ def test_seats_show_their_chances_and_how_their_last_plays_rate():
         1: {"seat": 1, "kind": "build", "card": 1, "rating": 1.0, "place": 1, "best": {"kind": "build", "card": 1}, "people": {"probability": 0.62, "predicted": True, "likeliest": {"kind": "build", "card": 1, "probability": 0.62}}},
         2: {"seat": 2, "kind": "discard", "card": None, "rating": 0.1, "place": 4, "best": {"kind": "build", "card": 3}, "people": {"probability": 0.08, "predicted": False, "likeliest": {"kind": "wonder", "card": None, "probability": 0.5}}},
     }
-    rows = text(render(model, 100, 30, now=2.0)).splitlines()
+    model.details = True
+    model.expected = {}
+    rows = text(render(model, 108, 60, now=2.0)).splitlines()
     (bo, bo_play), (cleo, cleo_play) = ([row for row in rows if name in row] for name in ("Bo", "Cleo"))
     assert "35%" in bo and "15%" in cleo
-    assert bo_play.split() == "Bo Altar its pick 62% · predicted it".split()
-    assert cleo_play.split() == "Cleo discard 10% · prefers Barracks 8% · expected wonder stage".split()
+    assert bo_play.split() == "Bo Altar the same 62% the same -".split()
+    assert cleo_play.split() == "Cleo discard Barracks 8% wonder stage -".split()
 
 
 def test_plays_are_rated_once_a_turn_and_late_ratings_are_dropped():
-    app = App.__new__(App)
-    app.model, app.stops, app.inbox = table_model(), {}, queue.Queue()
+    app = bare_app()
     asked = []
     app.spawn = lambda role, target: asked.append(role)
     app.rate_plays(app.model.game)
@@ -423,9 +506,9 @@ def test_predictions_add_up_over_the_game_without_forced_plays():
     model.expected = {0: {1: people(0.6, True)}, 1: {1: people(0.2, False)}, 2: {1: people(1.0, True, options=1)}}
     assert prediction(model, 1) == (1, 2, pytest.approx(0.4))
     assert prediction(model, 2) is None
-    assert "1 of 2 · 40% avg" in text(render(model, 89, 49, now=2.0))
-    model.view["next"] = "game_over"
-    assert "1 of 2 · 40% avg" in text(render(model, 89, 49, now=2.0))
+    model.view["next"], model.details = "game_over", True
+    row = next(line for line in text(render(model, 89, 49, now=2.0)).splitlines() if "1 of 2" in line)
+    assert "Bo" in row and "40%" in row
 
 
 def test_the_waiting_screens_say_what_is_going_on():
@@ -434,6 +517,6 @@ def test_the_waiting_screens_say_what_is_going_on():
     model = Model(CATALOG, phase="choosing", tables=[Table("1", "1", False, 3), Table("2", "1", True, 4)])
     shown = text(render(model, 100, 30, now=0.0))
     assert "2 tables" in shown and "turn-based" in shown
-    model = Model(CATALOG, phase="seeking", seek=Seek(doing="no table to join yet", detail="12 open · 3 the engine plays", read_at=9.0))
+    model = Model(CATALOG, phase="seeking", seek=Seek(doing="no table to join yet", detail="12 open, 3 the engine plays", read_at=9.0))
     shown = text(render(model, 60, 16, now=10.0))
     assert "no table to join yet" in shown and "3 the engine plays" in shown

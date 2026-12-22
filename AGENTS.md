@@ -265,7 +265,12 @@ A terminal version, `tracker_cli`, is a client of the same server: it
 finds the BGA table the user sits at, brings its tab forward in Ardia and
 follows it; `--seek` first joins the smallest open base-game table (3 to
 7 seats, any sides or speed; expansions and unknown options are skipped).
-It never plays a move on BGA.
+It never plays a move on BGA. It draws in printable ASCII only: the scene
+and colours of the user's wonder and side (`wonder_scenes`, baked by
+`wonder_scenes_engrave`), large FIGlet letters (`figlet_letters`), then plain
+numbers; holding SPACE shows every number (kitty keyboard protocol; elsewhere
+SPACE switches). Below about 108x50 the scene goes first, then the letters.
+`--saved ID [--step N | --end]` shows a saved game without a live table.
 
 The user's own BGA games stay out of every dataset built from BGA: their
 moves there follow the app's advice. Following a table records the user's

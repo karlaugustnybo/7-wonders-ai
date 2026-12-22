@@ -30,7 +30,7 @@ editing the log. Endpoints (JSON):
                                   seats' plays on one drafting turn (a log
                                   index; the last without ``step``), and
                                   what the people model expected
-    POST /api/odds    {game, model, worlds}   JSON lines: the positions, then
+    POST /api/odds    {game, model, worlds, after}   JSON lines: the positions, then
                                   every seat's chance of winning at each
                                   drafting turn, as the network plays it out
     POST /api/games   {game}      the saved games, newest first, and which
@@ -731,6 +731,7 @@ class Advisor:
         """Yield every seat's chance of winning as the network sees it, at
         the start of each drafting turn in the log and at the table now:
         first the positions, then one position's chances at a time.
+        ``after`` leaves out the turns before that log index.
 
         A position's chance is the share of ``worlds`` determinized worlds
         (the viewer's view: the others' hands and later deals resampled)
@@ -753,6 +754,8 @@ class Advisor:
         indices = [i for i, step in enumerate(steps) if step.get("type") == "turn"]
         if table["next"] == "turn":
             indices.append(len(steps))
+        after = checked_int(body.get("after", 0), "after", 0, len(steps))
+        indices = [i for i in indices if i >= after]
         positions = [*indices, len(steps)] if over else indices
         yield {"type": "start", "worlds": worlds, "positions": positions}
         seed = int(np.random.default_rng().integers(2**40))
