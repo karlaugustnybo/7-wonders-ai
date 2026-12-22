@@ -3506,6 +3506,19 @@ field) and sm (`--soft-margin 2.3`). Kill a treatment below +2 strength
 pooled over 3p and 4p. A survivor is confirmed at 640+ tables per count
 and then on the val tables (held ruler) before the app changes.
 
+**Results** (paired with sp67-ctl on the same 320 deals per count):
+
+| run | 3p | paired | 4p | paired | pooled strength |
+|---|---|---|---|---|---|
+| sp67-ctl | 76.1, 62.5% / 58.9 | | 69.0, 45.6% / 58.1, 1729 | | |
+| bz | 76.6, 63.7% / 58.5 | +0.5 ± 4.3, points -0.4 ± 0.9 | 67.3, 44.1% / 57.8, 1716 | -1.7 ± 4.1, points -0.3 ± 0.9 | -0.6 |
+| sm | 76.7, 65.0% / 59.5 | +0.6 ± 4.1, points +0.6 ± 0.8 | 68.5, 45.9% / 58.9, 1725 | -0.5 ± 4.1, points +0.8 ± 0.9 | 0.0 |
+
+- Both are killed: the bar was +2 pooled. The pooled interval is about
+  ±3, so a gain of 2 is not excluded, only not seen.
+- sm's average points rose at both counts, but points were not the test
+  and its strength did not follow.
+
 ## 2026-12-22: Does the search mis-value some kinds of move? (train-B, local)
 
 Outside review #5's third idea, read off tr-roll-base (B-ref, 4 x 64,
