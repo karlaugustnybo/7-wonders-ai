@@ -37,7 +37,7 @@ VAL_BUCKET_END = 90  # [80, 90) are validation, [90, 100) test
 SPLITS = ("train", "val", "test")
 # Games per split for each variant's first dataset (docs/roadmap.md,
 # "Each dataset has a round size after filtering").
-COUNTS = {"base": {"train": 10_000, "val": 1_000, "test": 1_000}, "leaders": {"train": 1_400, "val": 180, "test": 180}}
+COUNTS = {"base": {"train": 10_000, "val": 1_000, "test": 1_000}, "leaders": {"train": 1_400, "val": 180, "test": 160}}
 # The tables a dataset's variant takes, by their own (`variant`): those the
 # engine can replay, so can check. Leaders has too few to split by deck.
 REPLAYABLE = {"base": ("base",), "leaders": ("leaders", "leaders-expert")}
