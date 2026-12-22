@@ -120,6 +120,9 @@ TIME_ALLOTTED_OPTION = "204"  # time per player at a fixed time limit: any clock
 
 # The search's gate and race, as the web app's Advice.tsx draws them.
 SEARCH_Z = 1.0  # the network's top move stands unless another beats it at z > this
+LEADER_STEPS = ("draft", "recruit", "leader_power")
+STEP_NAMES = {"discard_build": "discard build", "draft": "leader draft", "recruit": "recruit leaders", "leader_power": "leader power"}
+LEADER_KINDS = {"keep": "from this draft hand", "recruit": "into your city", "entomb": "in your wonder"}  # and the words beside each
 SPREADS = 2  # a move is out once its score + this many spreads is below the leader's floor
 EASE_S = 0.25  # time constant of the bars' easing toward the latest chunk
 SLIP = 0.25  # below this share of the network's favourite, a play reads as a slip (as Review.tsx)
@@ -319,22 +322,27 @@ def error_message(error: urllib.error.HTTPError) -> str:
 
 @dataclass(frozen=True)
 class Catalog:
-    """Card and board names. ``cards`` maps a card id to (name, age, colour, effects)."""
+    """Card, board and leader names. ``cards`` maps a card id to (name, age, colour, effects)."""
 
     cards: dict[int, tuple[str, int, str, list[dict]]]
     boards: dict[int, tuple[str, str]]
+    leaders: dict[int, str] = field(default_factory=dict)
 
     @classmethod
     def from_reply(cls, reply: dict) -> Catalog:
         cards = {int(c["id"]): (str(c["name"]), int(c["age"]), str(c["colour"]), list(c["effects"])) for c in reply["cards"]}
-        boards = {int(w["id"]): (str(w["name"]), str(w["side"])) for w in reply["wonders"]}
-        return cls(cards, boards)
+        boards = {int(w["id"]): (str(w["name"]), str(w["side"])) for w in [*reply["wonders"], *reply["leaderWonders"]]}
+        return cls(cards, boards, {int(leader["id"]): str(leader["name"]) for leader in reply["leaders"]})
 
     def card_name(self, card: int, bga: bool) -> str:
         """BGA's West Trading Post is the engine's East one and the other way
         round (``bga_games.BGA_CARD_TYPES``): a BGA game shows BGA's name."""
         name = self.cards[card][0]
         return TRADING_POSTS.get(name, name) if bga else name
+
+    def played_name(self, move: dict, bga: bool) -> str:
+        """The leader a move on a leader step plays, else its card."""
+        return self.card_name(move["card"], bga) if move.get("leader") is None else self.leaders[move["leader"]]
 
 
 def review_game(client: Client, saved: str, step: int | None, end: bool = False) -> dict:
@@ -881,8 +889,10 @@ def question(model: Model) -> tuple[str, str, dict] | None:
         return "odds", json.dumps(["odds", game["steps"]]), {"game": {**game, "hand": None}}
     if viewer not in view["acting"]:
         return None
-    if view["next"] == "discard_build":
-        # The pile is public: no hand.
+    if view["next"] == "draft" and len(game.get("leaderHand") or []) != len(view["leader_draft"]):
+        return None  # the hand you pick from is not known yet
+    if view["next"] in ("discard_build", *LEADER_STEPS):
+        # The pile is public, and the game carries the leaders you hold: no hand.
         asked = {**game, "hand": None}
         return "search", json.dumps(["search", asked]), {"game": asked}
     hand = model.hand
@@ -1040,7 +1050,9 @@ def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
     """The pick as a verb, a title and what comes with it: ("build",
     "Caravansery", "pay 2 coins to Bo"), ("build", "Wonder 2", "bury Altar,
     free by chain")."""
-    card = catalog.card_name(move["card"], "bga" in game)
+    card = catalog.played_name(move, "bga" in game)
+    if move["kind"] in LEADER_KINDS:
+        return move["kind"], card, LEADER_KINDS[move["kind"]]
     if move["kind"] == "discard":
         return "discard", card, "for 3 coins"
     if move["free"] == "discard":
@@ -1054,9 +1066,9 @@ def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
 def row_name(catalog: Catalog, move: dict, game: dict) -> tuple[str, str]:
     """A move's row label and how it is made: ("Caravansery", "2 to Bo"),
     ("Wonder 2", "bury Altar")."""
-    card = catalog.card_name(move["card"], "bga" in game)
-    if move["kind"] == "discard":
-        return card, "discard"
+    card = catalog.played_name(move, "bga" in game)
+    if move["kind"] == "discard" or move["kind"] in LEADER_KINDS:
+        return card, move["kind"]
     if move["free"] == "discard":
         place = pile_place(move["card"], game.get("pile"))
         return card, f"{place} in the pile" if place else "from the pile"
@@ -1593,7 +1605,7 @@ def move_lines(model: Model, search: Search, lead: int, width: int, now: float) 
     seen = set()
     for i in ranked_moves(search, lead):
         move = search.actions[i]
-        kind = "wonder" if move["kind"] == "wonder" else (move["kind"], move["card"])
+        kind = "wonder" if move["kind"] == "wonder" else (move["kind"], move["card"], move.get("leader"))
         if kind not in seen and len(shown) < MOVES_SHOWN and (not search.results or search.results[i] is not None):
             seen.add(kind)
             shown.append(i)
@@ -1729,7 +1741,7 @@ def detail_sections(model: Model, width: int, now: float) -> list[Section]:
         head = [title.upper(), *band.split(BAND_SEP), *about]
         sections = [(1, chance_table(model, width)), GAP, (2, score_table(model, width)), GAP, (3, prediction_table(model, width))]
     else:
-        when = "discard build" if view["next"] == "discard_build" else f"turn {view['turn']} of {TURNS_PER_AGE}"
+        when = STEP_NAMES.get(view["next"]) or f"turn {view['turn']} of {TURNS_PER_AGE}"
         head = ["", f"Age {ROMAN[view['age']]}, {when}", *about]
         sections = []
         if question(model) is not None and model.search is not None and model.search.actions:
@@ -2399,7 +2411,7 @@ class App:
             try:
                 reply = self.client.post("/api/bga", address, BGA_S_MAX)
                 address = reply["bga"]
-                game = {**reply["game"], "bga": reply["bga"]}
+                game = {**reply["game"], "bga": reply["bga"], "leaderHand": reply["leaderHand"]}
                 self.post("told", bool(reply.get("yourTurn")), reply.get("trouble"))
                 if self.read_state(game, stop, reply["hand"], reply["choosingSide"]):
                     return

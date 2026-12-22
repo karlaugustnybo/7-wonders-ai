@@ -78,6 +78,29 @@ def moves(*probabilities: float) -> list[dict]:
 # ---- What to ask ----
 
 
+def test_every_leader_step_asks_once_your_leaders_are_known():
+    model = table_model("draft")
+    model.view["leader_draft"] = [1, 2]
+    assert question(model) is None
+    model.game["leaderHand"] = [1]
+    assert question(model) is None
+    model.game["leaderHand"] = [1, 2]
+    assert question(model)[2]["game"]["leaderHand"] == [1, 2]
+    for step in ("recruit", "leader_power"):
+        assert question(table_model(step))[0] == "search"
+        assert question(table_model(step, acting=(1,))) is None
+
+
+def test_leader_moves_are_named_by_the_leader():
+    catalog = Catalog(CATALOG.cards, CATALOG.boards, {7: "Midas"})
+    game = {"players": [{"name": "You"}, {"name": "Bo"}, {"name": "Cleo"}], "viewer": 0}
+    move = {"card": None, "leader": 7, "left": 0, "right": 0, "free": "paid"}
+    assert headline(catalog, {**move, "kind": "keep"}, game)[:2] == ("keep", "Midas")
+    assert headline(catalog, {**move, "kind": "discard"}, game) == ("discard", "Midas", "for 3 coins")
+    assert row_name(catalog, {**move, "kind": "recruit"}, game) == ("Midas", "recruit")
+    assert row_name(catalog, {**move, "kind": "wonder", "stage": 1, "left": 2}, game) == ("Wonder 2", "bury Midas, 2 to Bo")
+
+
 def test_a_full_hand_on_your_turn_asks_a_search_with_it():
     endpoint, _, body = question(table_model())
     assert endpoint == "search"
