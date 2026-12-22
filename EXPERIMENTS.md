@@ -4085,3 +4085,50 @@ the committed and mixed fields, paired with st and dm; (2) judge about
 1,000 of the 4,300 train-B tables not used here, and read the frozen
 correction on them once. Ship only if direct play shows no harm and the
 fresh tables agree.
+
+## 2026-12-22: Who gets the coins, and face-down cards live (local)
+
+The two of Astra's ideas the user picked. A B-ref seat (the network's top
+move) among people-network seats, random sides; nothing changed in the app.
+
+**Equal-cost payments: the rule is worth replacing.** `canonical_payments`
+pays the neighbour with more points. A free choice of neighbour comes up
+2.2-2.3 times a game at 4p (1.5 at 3p, 2.5 at 5p), with 2.3 coins at
+stake. Each is played out twice in the same worlds with the same luck, the
+coins to one neighbour or the other. Strength per game over today's rule:
+
+| players | pay the one behind | let the rollouts choose | the same, scored by the other people network |
+|---|---|---|---|
+| 3 | +0.94 (+0.62 ± 0.47 per tie) | +1.55 (+1.02 ± 0.33) | +1.27 (+0.82 ± 0.35) |
+| 4 | +0.88 (+0.39 ± 0.26) | +1.61 (+0.71 ± 0.21) | +0.91 (+0.42 ± 0.22) |
+| 5 | +0.87 (+0.35 ± 0.25) | +1.28 (+0.51 ± 0.21) | +0.83 (+0.34 ± 0.14) |
+| 7 | +0.10 (+0.05 ± 0.24) | +0.23 (+0.10 ± 0.21) | not run |
+
+- 680, 457, 505 and 220 ties; the last column is fresh games, 568, 340
+  and 315 ties. There the plain rule "pay the one behind" gives +0.12 at
+  4p, +0.82 at 3p, +0.78 at 5p: less sure than choosing by rollouts.
+- Own points do not move: the gain is all in what the rival does not get.
+- About +0.9 strength a game at 3-5p, some 10 Elo. The arena would need
+  thousands of tables to see it; shared luck makes it visible here.
+- The interface has to follow: the choice belongs after the search, on
+  its chosen move, and the app has to say whom to pay.
+
+**Face-down cards live: nothing to gain.** The app rebuilds its table from
+the log with one guess of the face-down cards (lowest id first) and
+searches that. At 187 decisions (3p and 4p, top 6 x 96 worlds) of games
+seen as the app sees them, against the same search on eight random guesses
+and on the true cards, each pick scored on the real table:
+
+| | picks that differ from one guess | typical change in a move's value | strength per decision |
+|---|---|---|---|
+| the same guess, other luck | 27% | 5.0 | -0.61 ± 0.42 |
+| eight guesses | 21% | 4.8 | -0.09 ± 0.28 |
+| the true cards | 20% | 5.2 | -0.07 ± 0.36 |
+
+- The guess matters no more than the luck of the rollouts does, and
+  taking that luck away (1,024 worlds for 256) gained nothing before.
+  Closed. The strength column alone is too wide to exclude a few points a
+  game; its first row should be zero and is not quite.
+- A first run showed +9 to +15 a decision: the test's own bug. A rebuilt
+  hand lists its cards in another order, so moves must be matched by what
+  they are. The app does (it lists moves from its own rebuilt table).
