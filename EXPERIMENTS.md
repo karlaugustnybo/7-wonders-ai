@@ -3534,3 +3534,20 @@ wonder-best transfers less than build-best, pooled over the three ages
 (weighted by inverse variance), by more than 0.1 with a 95% interval
 excluding zero. Then the search would shrink a wonder stage's edge by the
 ratio, screened in the arena like bz and sm. Otherwise idea 3 is closed.
+
+**Val (1000 tables, 4151 seats, the wide judge's main ruler):**
+
+| search's best | age I | age II | age III |
+|---|---|---|---|
+| build | 0.11 ± 0.02 | 0.39 ± 0.03 | 0.55 ± 0.03 |
+| wonder stage | 0.10 ± 0.06 | 0.33 ± 0.04 | 0.35 ± 0.05 |
+| discard | 0.04 ± 0.07 | 0.29 ± 0.12 | 0.96 ± 0.24 |
+
+- Build minus wonder, pooled: +0.08 [+0.02, +0.15], under the 0.1 bar.
+  Idea 3 is closed. Age I's zero for wonder stages did not replicate
+  (0.10 here); only age III's gap held on both splits (0.20, 0.20), and
+  age III's wonder regret is about 1 point per seat-game, so a
+  correction there is worth little.
+- The age gradient replicates (0.1, 0.4, 0.55): the search's age-I
+  preferences barely move real points. That is the overconfidence sm
+  targets.
