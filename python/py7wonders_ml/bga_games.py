@@ -500,21 +500,11 @@ def babylon_last(steps: list[dict], wonders: list[int]) -> list[dict]:
     turn; BGA logs them the other way round."""
     out = list(steps)
     for i in range(len(out) - 1):
-        if babylon_extra(out[i], wonders) and out[i + 1]["type"] == "discard_build":
-            out[i], out[i + 1] = out[i + 1], out[i]
+        first, second = out[i], out[i + 1]
+        lone_turn = first["type"] == "turn" and len(first["plays"]) == 1
+        if lone_turn and second["type"] == "discard_build" and wonders[first["plays"][0]["seat"]] == BOARDS[9]:
+            out[i], out[i + 1] = second, first
     return out
-
-
-def babylon_extra(step: dict, wonders: list[int]) -> bool:
-    """Whether a step is Babylon (Night)'s extra turn, played alone."""
-    return step["type"] == "turn" and len(step["plays"]) == 1 and wonders[step["plays"][0]["seat"]] == BOARDS[9]
-
-
-def without_early_babylon(steps: list[dict], wonders: list[int]) -> list[dict]:
-    """The log while a seat is still picking from the discard pile: Babylon's
-    extra turn, which BGA has already logged, waits until that build is
-    logged too and ``babylon_last`` can put it after it."""
-    return steps[:-1] if steps and babylon_extra(steps[-1], wonders) else steps
 
 
 def neighbour_side(payer: int, payee: int, count: int) -> str:

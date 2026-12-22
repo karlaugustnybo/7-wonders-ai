@@ -254,6 +254,12 @@ shows a followed game's posts under BGA's names (`bgaCatalog`).
 Other seats' discards are face down in BGA's log, but while the user builds
 from the pile BGA's state 36 lists all of it: the app passes it as the game's
 `pile`, and the tracker pins the face-down discards to it (`Log.pile`).
+At an age's end BGA has Babylon (Night) play its last card before
+Halikarnassos picks from the pile, and so may add to it; the official rules,
+and the engine, have the pick first. Only the tracker follows BGA there
+(`Log.last_card_first`, a game's `lastCardFirst`): do not "fix" the engine,
+which training uses. A pick someone declines is a `discard_build` with card
+null.
 
 While a followed table's seats pick their sides, the app advises Day or
 Night (`/api/sides`): both sides played out in the same 2048 worlds dealt
@@ -282,15 +288,6 @@ player id and the table in `data/bga-own/own.json` (`bga_own`, gitignored),
 and every reader of `bga_watch` records (`people_label`, `bga_live`,
 `bga_games`) skips a listed table or one the user sits at. A new reader must
 do the same.
-
-## Known gaps (remind the user until fixed)
-
-- **Babylon's discarded extra card.** With Halikarnassos picking from the
-  discard pile and Babylon (Night) at the table, BGA plays Babylon's extra
-  card first, so a card it discards can be picked. The engine runs the
-  discard build first, so the tracker's advice never lists that card. Fixing
-  it changes the engine's turn order (Rust and `gpu_engine.py` together);
-  check the official rulebook first. Remove this entry once fixed.
 
 ## Workspace Layout
 

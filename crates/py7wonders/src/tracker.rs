@@ -47,11 +47,12 @@ type LeaderPlayTuple = (u8, String, Option<u32>, u16, u16);
 /// no game fits the log. With `before`, the table just before that step,
 /// its hidden cards still guessed from the whole log (`tracker::track_before`).
 /// With `fill_seed`, the hidden cards are a seeded uniform guess in place of
-/// the lowest ids (`Log::fill_seed`).
+/// the lowest ids (`Log::fill_seed`). `last_card_first` is BGA's order at an
+/// age's end (`Log::last_card_first`).
 // Python passes each of these by name, so their count does not hurt the call sites.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None, fill_seed=None))]
+#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None, fill_seed=None, last_card_first=false))]
 pub fn track(
     wonders: Vec<u8>,
     viewer: u8,
@@ -62,6 +63,7 @@ pub fn track(
     before: Option<usize>,
     pile: Option<Vec<u32>>,
     fill_seed: Option<u64>,
+    last_card_first: bool,
 ) -> PyResult<PyGameState> {
     if steps.len() > tracker::STEPS_MAX {
         return Err(PyValueError::new_err((
@@ -86,6 +88,7 @@ pub fn track(
         leader_hand: leader_hand.map(leader_ids),
         pile: pile.map(cards),
         fill_seed,
+        last_card_first,
     };
     check_ids(&log, content.cards.len(), content.wonders.count())?;
     match before {

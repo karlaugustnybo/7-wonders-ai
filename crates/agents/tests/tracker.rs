@@ -1,7 +1,9 @@
 //! The tracker rebuilds engine games from one seat's log: at every step the
 //! rebuilt world must look the same to that seat as the real one.
 
-use agents::tracker::{LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step, track, track_before};
+use agents::tracker::{
+    LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step, open_last_card, track, track_before,
+};
 use agents::{Agent, HeuristicAgent};
 use content::BaseContent;
 use engine::actions::{
@@ -370,6 +372,7 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
         leader_hand: None,
         pile: None,
         fill_seed: None,
+        last_card_first: false,
     };
     let mut agent = HeuristicAgent::tuned();
     let mut seen = Seen::default();
@@ -578,6 +581,7 @@ fn rebuilds_games_with_declined_discard_builds() {
             leader_hand: None,
             pile: None,
             fill_seed: None,
+            last_card_first: false,
         };
         let mut agent = HeuristicAgent::tuned();
         for step in 0..200 {
@@ -614,6 +618,71 @@ fn rebuilds_games_with_declined_discard_builds() {
     assert!(declined > 0, "nobody could decline");
 }
 
+/// BGA has Babylon (Night) play its last card before Halikarnassos picks from
+/// the pile, so a card it discards can be picked.
+#[test]
+fn rebuilds_games_in_bgas_order_at_an_ages_end() {
+    let (mut reordered, mut picked) = (0, 0);
+    for seed in 10..60 {
+        let mut state = new_game(7, WonderSidePolicy::Night, seed);
+        let mut log = Log {
+            wonders: state.players.iter().map(|p| p.wonder).collect(),
+            viewer: (seed % 7) as PlayerId,
+            steps: Vec::new(),
+            hand: None,
+            leaders: false,
+            leader_hand: None,
+            pile: None,
+            fill_seed: None,
+            last_card_first: true,
+        };
+        let mut agent = HeuristicAgent::tuned();
+        let mut last_discard = None;
+        for step in 0..200 {
+            if state.phase == GamePhase::GameOver {
+                break;
+            }
+            let picks = matches!(state.phase, GamePhase::DiscardBuild { .. });
+            open_last_card(&mut state);
+            let moved = picks && matches!(state.phase, GamePhase::Drafting { .. });
+            reordered += usize::from(moved);
+            let context = format!("BGA's order, seed {seed} step {step}");
+            // Mid-age, whoever builds from the pile has not seen its next hand.
+            let unseen_hand = matches!(state.phase, GamePhase::DiscardBuild { .. })
+                && !state.hands[log.viewer as usize].is_empty();
+            let acting = set_pending(&state, &mut log).filter(|_| !unseen_hand);
+            let rebuilt = rebuild(&state, &log, &context);
+            if !hidden_fork(&state, &rebuilt) {
+                assert_same_view(&state, &rebuilt, acting, &context);
+            }
+            if let Some(card) = last_discard.take() {
+                // The card just discarded is on offer unless its name is built.
+                let builder = (0..7)
+                    .find(|&seat| !legal_actions(&state, seat).is_empty())
+                    .unwrap();
+                let offered = legal_actions(&state, builder)
+                    .iter()
+                    .any(|action| card_of(action) == card);
+                let built = state
+                    .player(builder)
+                    .has_built_name(state.card_def(card).name);
+                assert!(offered || built, "{context}: the last card is not offered");
+                picked += usize::from(offered);
+            }
+            let pile = state.discarded.len();
+            let logged = play_step(&mut state, &mut agent, log.viewer, None);
+            let opened = matches!(state.phase, GamePhase::DiscardBuild { .. });
+            if moved && opened && state.discarded.len() > pile {
+                last_discard = state.discarded.last().copied();
+            }
+            log.steps.push(logged);
+        }
+        assert_eq!(state.phase, GamePhase::GameOver);
+    }
+    assert!(reordered > 0, "no age ended with both powers");
+    assert!(picked > 0, "Babylon's discard was never on offer");
+}
+
 /// Rating a past turn needs the table just before it: every seat's play on
 /// that turn must be legal there, which only a guess made from the whole
 /// log promises. Asking past the log's end, or with a pending hand, fails.
@@ -629,6 +698,7 @@ fn rebuilds_the_table_before_a_step() {
         leader_hand: None,
         pile: None,
         fill_seed: None,
+        last_card_first: false,
     };
     let mut agent = HeuristicAgent::tuned();
     for _ in 0..200 {
@@ -708,6 +778,7 @@ fn first_turn_log(state: &GameState, hand: Vec<CardId>, plays: Vec<Play>) -> Log
         leader_hand: None,
         pile: None,
         fill_seed: None,
+        last_card_first: false,
     }
 }
 
@@ -903,6 +974,7 @@ fn drafted_log() -> (GameState, Log) {
         leader_hand: None,
         pile: None,
         fill_seed: None,
+        last_card_first: false,
     };
     let mut agent = HeuristicAgent::tuned();
     while let GamePhase::LeaderDraft { .. } = state.phase {
@@ -1012,6 +1084,7 @@ fn rebuilds_spectator_logs_with_babylon_and_halikarnassos() {
             leader_hand: None,
             pile: None,
             fill_seed: None,
+            last_card_first: false,
         };
         let mut agent = HeuristicAgent::tuned();
         let rushes = |seat: PlayerId| seat == 1 || seat == 3;

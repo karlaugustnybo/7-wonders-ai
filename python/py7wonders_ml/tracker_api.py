@@ -318,6 +318,8 @@ def track(game, before: int | None = None) -> py7wonders.GameState:
             leader_hand=leader_list(leader_hand, len(steps)) if leader_hand is not None else None,
             before=before,
             pile=card_list(pile, len(steps)) if pile is not None else None,
+            # BGA's order at an age's end; games typed in follow the rules.
+            last_card_first=game.get("lastCardFirst") is True,
         )
     except ValueError as error:
         if len(error.args) == 2 and isinstance(error.args[0], int):

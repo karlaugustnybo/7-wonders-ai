@@ -50,6 +50,8 @@ export interface Game {
   bga?: BgaTable;
   /** The whole discard pile while you build from it on BGA, which shows it then. */
   pile?: number[] | null;
+  /** BGA's order at an age's end: Babylon's last card before a pick from the pile. */
+  lastCardFirst?: boolean;
 }
 
 export interface BgaTable {

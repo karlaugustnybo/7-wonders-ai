@@ -45,7 +45,7 @@ use engine::edifice::EdificeRegistry;
 use engine::leaders::LeaderRegistry;
 use engine::payment::FreeReason;
 use engine::rng::RngState;
-use engine::rules::{advance, decline_discard_build, setup_with_leaders};
+use engine::rules::{TURNS_PER_AGE, advance, decline_discard_build, setup_with_leaders};
 use engine::state::{GameConfig, GamePhase, GameState};
 use engine::types::{Age, CardColor, CardId, Direction, LeaderId, PlayerId, Seed, WonderId};
 use engine::wonders::WonderRegistry;
@@ -160,6 +160,10 @@ pub struct Log {
     /// the unseen Age III guilds, with this seed. `None` gives them out
     /// lowest id first.
     pub fill_seed: Option<u64>,
+    /// Played on BGA, where Babylon (Night) plays its last card before
+    /// Halikarnassos picks from the discard pile at an age's end, and so may
+    /// add to it. The official rules, and the engine, have the pick first.
+    pub last_card_first: bool,
 }
 
 /// Why a log cannot be a real game, and the step that shows it (`steps.len()`
@@ -420,6 +424,10 @@ struct Sighting {
     step: usize,
 }
 
+/// Spots tried for the claimed discards of an age before giving up; a real
+/// game needs a handful.
+const CLAIM_TRIES_MAX: usize = 20_000;
+
 /// A discard build of `card` after turn `turn` (`usize::MAX`: in a later
 /// age), from step `step`.
 struct Claim {
@@ -632,6 +640,7 @@ fn sight(
 
 /// Cards to share among free positions: every `required` card goes to one,
 /// and `optional_take` of the `optional` cards (Age III's unseen guilds).
+#[derive(Clone)]
 struct Bin {
     required: Vec<u8>,
     optional: Vec<u8>,
@@ -901,7 +910,7 @@ fn claim_discards(
     // Cards of this age reach the pile only in this age, so it starts empty.
     let mut pile = vec![0u8; start.cards.len()];
     let mut known_added = vec![[false; HAND_SIZE]; chain_logs.len()];
-    let mut claimed = vec![[false; HAND_SIZE]; chain_logs.len()];
+    let mut hidden = Vec::new();
     for claim in claims {
         // Add every logged discard made by now.
         for (chain, chain_log) in chain_logs.iter().enumerate() {
@@ -921,47 +930,93 @@ fn claim_discards(
         let id = claim.card.0 as usize;
         if pile[id] > 0 {
             pile[id] -= 1;
-            continue;
+        } else {
+            hidden.push(claim);
         }
-        let spot = free_discard(chain_logs, claim, bins, &claimed);
-        let Some((bin, chain, position)) = spot else {
-            return Err(TrackError {
-                step: claim.step,
-                message: format!(
-                    "{} cannot be in the discard pile here",
-                    start.card_def(claim.card).name
-                ),
-            });
-        };
-        bins[bin].take(claim.card);
-        bins[bin].free.retain(|&spot| spot != (chain, position));
-        chains[chain][position] = claim.card;
-        claimed[chain][position] = true;
     }
-    Ok(())
+    let mut search = ClaimSearch {
+        chain_logs,
+        claims: &hidden,
+        tries_left: CLAIM_TRIES_MAX,
+        deepest: 0,
+    };
+    if search.place(0, bins, chains) {
+        return Ok(());
+    }
+    let claim = hidden[search.deepest];
+    Err(TrackError {
+        step: claim.step,
+        message: format!(
+            "{} cannot be in the discard pile here",
+            start.card_def(claim.card).name
+        ),
+    })
 }
 
-/// A face-down discard made by `claim`'s turn whose bin holds its card:
-/// `(bin, chain, position)`.
-fn free_discard(
-    chain_logs: &[ChainLog],
-    claim: &Claim,
-    bins: &[Bin],
-    claimed: &[[bool; HAND_SIZE]],
-) -> Option<(usize, usize, usize)> {
-    for (index, bin) in bins.iter().enumerate() {
-        if !bin.holds(claim.card) {
-            continue;
-        }
-        for &(chain, position) in &bin.free {
-            let made =
-                chain_logs[chain].discarded_after[position].is_some_and(|turn| turn <= claim.turn);
-            if made && !claimed[chain][position] {
-                return Some((index, chain, position));
+/// Finds a face-down discard for every claimed card. Two copies of a card can
+/// lie in different bins, and taking the wrong one leaves a later claim
+/// without a spot, so a claim that fails sends the one before it elsewhere.
+struct ClaimSearch<'a> {
+    chain_logs: &'a [ChainLog],
+    /// In log order, so the discards made by each are among the next one's.
+    claims: &'a [&'a Claim],
+    tries_left: usize,
+    /// The first claim no attempt got past, to report.
+    deepest: usize,
+}
+
+impl ClaimSearch<'_> {
+    /// Place the claims from `index` on; on failure `bins` and `chains` are
+    /// as they were. As deep as there are claims, at most a pile's cards.
+    fn place(&mut self, index: usize, bins: &mut [Bin], chains: &mut Chains) -> bool {
+        let Some(claim) = self.claims.get(index) else {
+            return true;
+        };
+        self.deepest = self.deepest.max(index);
+        for bin in 0..bins.len() {
+            if self.tries_left == 0 {
+                return false;
             }
+            if !bins[bin].holds(claim.card) {
+                continue;
+            }
+            // Any discard made by then does: later claims can use it as well.
+            let made = |&(chain, position): &(usize, usize)| {
+                self.chain_logs[chain].discarded_after[position]
+                    .is_some_and(|turn| turn <= claim.turn)
+            };
+            let Some(place) = bins[bin].free.iter().position(made) else {
+                continue;
+            };
+            self.tries_left -= 1;
+            let saved = bins[bin].clone();
+            let (chain, position) = bins[bin].free.remove(place);
+            bins[bin].take(claim.card);
+            let before = std::mem::replace(&mut chains[chain][position], claim.card);
+            if self.place(index + 1, bins, chains) {
+                return true;
+            }
+            chains[chain][position] = before;
+            bins[bin] = saved;
         }
+        false
     }
-    None
+}
+
+/// At an age's end with both owed, put Babylon (Night)'s extra turn before the
+/// builds from the discard pile, which stay owed until it is played
+/// ([`Log::last_card_first`]). Any other state is left alone.
+pub fn open_last_card(state: &mut GameState) {
+    let GamePhase::DiscardBuild { age, turn } = state.phase else {
+        return;
+    };
+    if turn == TURNS_PER_AGE && state.hands.iter().any(|hand| !hand.is_empty()) {
+        state.turn = turn + 1;
+        state.phase = GamePhase::Drafting {
+            age,
+            turn: turn + 1,
+        };
+    }
 }
 
 /// Play the age's logged steps `window` on `state`, whose hands are
@@ -997,6 +1052,9 @@ fn replay(
                 leaders::power(state, log, index, plays).map_err(fail)?;
             }
             Step::Draft { .. } | Step::Recruit { .. } => return Err(fail(expected_step(state))),
+        }
+        if log.last_card_first {
+            open_last_card(state);
         }
     }
     Ok(())

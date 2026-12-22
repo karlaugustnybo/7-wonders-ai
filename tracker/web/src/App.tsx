@@ -97,7 +97,7 @@ export function App() {
             setHand(null);
             setSuggested(NO_SUGGESTION);
           } else if (JSON.stringify(current.steps) !== JSON.stringify(reply.game.steps)) {
-            setGame({ ...current, steps: reply.game.steps, pile: reply.game.pile ?? null });
+            setGame({ ...current, steps: reply.game.steps, pile: reply.game.pile ?? null, lastCardFirst: reply.game.lastCardFirst });
             setHand(null);
             setSuggested(NO_SUGGESTION);
           } else if (JSON.stringify(current.pile ?? null) !== JSON.stringify(reply.game.pile ?? null)) {
