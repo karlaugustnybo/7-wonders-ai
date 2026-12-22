@@ -230,6 +230,12 @@ impl PyVecEnv {
         self.config.players as usize
     }
 
+    /// Whether the tables play the Leaders expansion.
+    #[getter]
+    fn leaders(&self) -> bool {
+        self.config.expansions.leaders
+    }
+
     #[getter]
     fn observation_size(&self) -> usize {
         self.widths().observation
@@ -258,12 +264,7 @@ impl PyVecEnv {
     /// GPU engine (`crate::gpu_export` has the layout), which continues the
     /// games, RNG stream included, exactly as this env would.
     fn export_states<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        if self.config.expansions.leaders {
-            return Err(PyValueError::new_err(
-                "the GPU engine does not play Leaders yet",
-            ));
-        }
-        let words = crate::gpu_export::state_words(self.players());
+        let words = crate::gpu_export::state_words(self.players(), self.config.expansions.leaders);
         let mut out = vec![0i32; self.envs.len() * words];
         for ((env, &retired), chunk) in self
             .envs

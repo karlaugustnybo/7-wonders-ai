@@ -204,7 +204,9 @@ Leaders expansion: `VecEnv(leaders=...)` makes the leader draft and every
 recruitment ordinary steps, and appends `engine::schema_leaders`' columns to
 the base game's. `action_net.fit_to_tables` grows a base-game checkpoint to
 them with zero weights, so `--init` takes one. The strength check then plays
-`--eval-opponent` at Leaders tables. The GPU engine plays the base game only.
+`--eval-opponent` at Leaders tables. `gpu_leaders.py` plays Leaders on the GPU
+engine, so `--rollout-device gpu` works there too (`gpu_diff --leaders random`
+checks it against Rust; run it after any change to a leader's rule).
 
 `VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
 GIL while stepping, and re-deals finished tables. `observe` returns actions

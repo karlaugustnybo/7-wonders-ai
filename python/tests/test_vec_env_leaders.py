@@ -123,5 +123,3 @@ def test_options_that_do_not_fit_together_are_refused():
         make(leaders="yes")
     with pytest.raises(ValueError, match="pass_gain"):
         make(pass_gain=True)
-    with pytest.raises(ValueError, match="GPU engine"):
-        make().export_states()

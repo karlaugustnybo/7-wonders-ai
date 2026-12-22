@@ -21,9 +21,7 @@ import py7wonders
 from . import gpu_rollout, trainer
 from .gpu_rollout import GreedyPolicy
 from .gpu_engine import (
-    ACTION_FEATURES,
     ENGINE_MODES,
-    OBSERVATION_SIZE,
     PHASE_DISCARD_BUILD,
     SIDES,
     SLOTS,
@@ -31,6 +29,7 @@ from .gpu_engine import (
     Engine,
     State,
 )
+from .gpu_leaders import PHASE_POWER, LeadersContent, LeadersEngine
 
 STEPS_MAX = 100_000_000  # a guard on the play loop, far above any run
 
@@ -38,7 +37,7 @@ STEPS_MAX = 100_000_000  # a guard on the play loop, far above any run
 def packed_actions(engine: Engine, state: State):
     """The GPU's legal actions packed as `VecEnv.observe(None)` packs them.
 
-    Returns (counts [T*N], obs [rows, 309], features [actions, 46],
+    Returns (counts [T*N], obs [rows, D], features [actions, F],
     ids [actions], slot of each action [actions]) with rows and actions in
     table, seat, slot order.
     """
@@ -50,35 +49,30 @@ def packed_actions(engine: Engine, state: State):
     feat, ids = engine.features(state, d, legal)
     mask = legal.mask.reshape(t * n, SLOTS)
     counts = mask.sum(1)
-    db_tables = (
-        ((state.phase == PHASE_DISCARD_BUILD) & ~state.retired).nonzero().squeeze(1)
-    )
-    db_rows = db_feat = db_ids = db_mask = None
-    if db_tables.numel():
-        builder, db_mask = engine.discard_builds(state, d, db_tables)
-        db_feat, db_ids = engine.discard_build_features(state, d, db_tables, builder)
-        db_rows = db_tables * n + builder
-        counts[db_rows] = db_mask.sum(1)
+    blocks = engine.special_rows(state, d, legal)
+    for rows, _, _, special in blocks:
+        counts[rows] = special.sum(1)
     offsets = counts.cumsum(0) - counts
     total = int(counts.sum())
-    out_feat = torch.zeros((total, ACTION_FEATURES), device=dev)
+    width = feat.shape[3]
+    out_feat = torch.zeros((total, width), device=dev)
     out_ids = torch.zeros(total, dtype=torch.int64, device=dev)
     out_slot = torch.zeros(total, dtype=torch.int64, device=dev)
     rank = mask.long().cumsum(1) - 1
     row, slot = mask.nonzero(as_tuple=True)
     at = offsets[row] + rank[row, slot]
-    out_feat[at] = feat.reshape(t * n, SLOTS, ACTION_FEATURES)[row, slot]
+    out_feat[at] = feat.reshape(t * n, SLOTS, width)[row, slot]
     out_ids[at] = ids.reshape(t * n, SLOTS)[row, slot]
     out_slot[at] = slot
-    if db_rows is not None:
-        rank = db_mask.long().cumsum(1) - 1
-        k, pos = db_mask.nonzero(as_tuple=True)
-        at = offsets[db_rows[k]] + rank[k, pos]
-        out_feat[at] = db_feat[k, pos]
-        out_ids[at] = db_ids[k, pos]
+    for rows, block_feat, block_ids, special in blocks:
+        rank = special.long().cumsum(1) - 1
+        k, pos = special.nonzero(as_tuple=True)
+        at = offsets[rows[k]] + rank[k, pos]
+        out_feat[at] = block_feat[k, pos]
+        out_ids[at] = block_ids[k, pos]
         out_slot[at] = pos
     acting = counts > 0
-    out_obs = obs.reshape(t * n, OBSERVATION_SIZE)[acting]
+    out_obs = obs.reshape(t * n, -1)[acting]
     return counts, out_obs, out_feat, out_ids, out_slot, (d, legal)
 
 
@@ -101,10 +95,12 @@ def _compare(name, rust, gpu, rows=None):
         ulps = np.abs(rust.view(np.int32).astype(np.int64) - gpu.astype(np.float32).view(np.int32).astype(np.int64))[~same]
         columns = np.unique(where[:, -1]) if rust.ndim > 1 else []
         detail = f", max {int(ulps.max())} ulp, columns {list(columns[:20])}"
+    # The first differing row's columns, rather than the whole row.
+    here = where[where[:, 0] == first[0]][:12]
+    values = ", ".join(f"[{', '.join(map(str, at[1:]))}] {rust[tuple(at)]} vs {gpu[tuple(at)]}" for at in here)
     raise AssertionError(
-        f"{name}: {len(where)} differences{detail}, first at {first}: "
-        f"Rust {rust[first[0]]} vs GPU {gpu[first[0]]}"
-        + (f" (row {rows[first[0]]})" if rows is not None else "")
+        f"{name}: {len(where)} differences{detail}, first in row {first[0]}, Rust vs GPU at {values}"
+        + (f" (table seat {rows[first[0]]})" if rows is not None else "")
     )
 
 
@@ -118,6 +114,7 @@ def lockstep(
     content: Content | None = None,
     model=None,
     mode: str = "eager",
+    leaders: str = "off",
 ) -> dict:
     """Play `games` finished games in lockstep; raise on the first difference.
 
@@ -125,22 +122,30 @@ def lockstep(
     `trainer.greedy_act`'s on Rust's rows. Then `gpu_rollout.GreedyPolicy`
     also picks on the GPU's rows, and the stats count the decisions where it
     picked differently (a float near-tie); both engines play Rust's pick.
+    With `leaders` (`VecEnv`'s decks) both play Leaders, dealt by Rust.
     """
     assert sides in SIDES
-    content = content or Content(device)
-    engine = Engine(content, players, sides, mode)
+    content = content or (Content(device) if leaders == "off" else LeadersContent(device))
+    engine = (Engine if leaders == "off" else LeadersEngine)(content, players, sides, mode)
     venv = py7wonders.VecEnv(
         num_envs=num_envs,
         players=players,
         seed=seed,
         wonder_sides=sides,
         canonical_payments=True,
+        leaders=leaders,
     )
-    state = engine.setup(list(range(seed, seed + num_envs)))
+
+    def dealt(tables: np.ndarray, seeds: list[int]) -> State:
+        if leaders == "off":
+            return engine.setup(seeds)
+        return engine.from_words(torch.from_numpy(state_words_rust(venv, num_envs)[tables]))
+
+    state = dealt(np.arange(num_envs), list(range(seed, seed + num_envs)))
     next_seed = seed + num_envs
     choice_rng = np.random.default_rng(seed)
     policy = None if model is None else GreedyPolicy(model.to(device), engine.c)
-    finished = steps = decisions = actions_seen = discard_builds = disagreements = 0
+    finished = steps = decisions = actions_seen = discard_builds = leader_powers = disagreements = 0
     words = state_words_rust(venv, num_envs)
     _compare("initial state words", words, engine.to_words(state).cpu().numpy())
     for _ in range(STEPS_MAX):
@@ -180,6 +185,7 @@ def lockstep(
         gpu_choice = np.full(len(counts), -1, np.int64)
         gpu_choice[acting] = slots[offsets[acting] + pick[acting]]
         discard_builds += int((state.phase == PHASE_DISCARD_BUILD).sum())
+        leader_powers += int((state.phase == PHASE_POWER).sum())
         done, rank_score, scores = venv.step(choices.tobytes())
         g_done, g_rank, g_scores = engine.step(
             state,
@@ -204,7 +210,7 @@ def lockstep(
             seeds = list(range(next_seed, next_seed + len(finished_tables)))
             next_seed += len(finished_tables)
             index = torch.as_tensor(finished_tables, device=engine.device)
-            state.assign(index, engine.setup(seeds))
+            state.assign(index, dealt(finished_tables, seeds))
         _compare(
             "state words",
             state_words_rust(venv, num_envs),
@@ -222,6 +228,7 @@ def lockstep(
         "decisions": decisions,
         "actions": actions_seen,
         "discard_build_steps": discard_builds,
+        "leader_power_steps": leader_powers,
         "policy_disagreements": disagreements,
     }
 
@@ -245,10 +252,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--players", type=int, nargs="*", default=[3, 4, 5, 6, 7])
     parser.add_argument("--sides", nargs="*", default=list(SIDES))
+    parser.add_argument("--leaders", choices=("off", "standard", "expert", "random"), default="off")
     parser.add_argument("--model", help="checkpoint whose greedy moves both engines play")
     parser.add_argument("--engine", choices=list(ENGINE_MODES), default="eager", help="gpu_engine.ENGINE_MODES")
     args = parser.parse_args(argv)
-    content = Content(args.device)
+    content = Content(args.device) if args.leaders == "off" else LeadersContent(args.device)
     model = None
     if args.model:
         from . import action_net
@@ -269,6 +277,7 @@ def main(argv: list[str] | None = None) -> None:
             content,
             model,
             args.engine,
+            args.leaders,
         )
         total += stats["games"]
         print(f"[gpu_diff] {stats}  {time.time() - start:.0f}s", flush=True)

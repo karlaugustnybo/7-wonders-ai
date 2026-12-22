@@ -147,7 +147,7 @@ pub fn encode_action(
 
 /// A leader's effect as card effects, for the gain summary; one that has no
 /// such form counts as a special effect there.
-fn gains(effect: &LeaderEffect) -> Vec<Effect> {
+pub fn gains(effect: &LeaderEffect) -> Vec<Effect> {
     match effect {
         LeaderEffect::Standard(effects) => effects.clone(),
         LeaderEffect::Science(symbol) => vec![Effect::Science(*symbol)],
