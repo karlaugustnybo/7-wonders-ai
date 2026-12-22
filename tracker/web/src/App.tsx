@@ -253,7 +253,7 @@ export function App() {
           {ready && view.next === "game_over" && (
             <>
               <Scores catalog={cards} game={game} view={view} />
-              {game.leaders !== true && <Odds game={game} over />}
+              <Odds game={game} over />
             </>
           )}
           {ready && view.next !== "game_over" && (
@@ -267,17 +267,19 @@ export function App() {
                   onStop={() => setGame({ ...game, bga: undefined })}
                 />
               )}
-              {game.bga !== undefined && bgaChoosing && game.steps.length === 0 && game.leaders !== true && <Sides catalog={catalog} game={game} />}
-              {game.leaders === true && view.next === "turn" && hand !== null && <p className="status hint">Advice does not cover Leaders games yet.</p>}
-              {game.leaders !== true && hand !== null && view.next === "turn" && (
-                <Advice catalog={cards} game={{ ...game, hand }} onSuggest={onSuggest} />
+              {game.bga !== undefined && bgaChoosing && game.steps.length === 0 && <Sides catalog={catalog} game={game} />}
+              {hand !== null && view.next === "turn" && <Advice catalog={cards} game={{ ...game, hand }} onSuggest={onSuggest} />}
+              {hand !== null && view.next === "draft" && <Advice catalog={cards} game={{ ...game, hand: null, leaderHand: hand }} onSuggest={onSuggest} />}
+              {/* The log knows the leaders you hold after the draft. */}
+              {(view.next === "recruit" || view.next === "leader_power") && view.acting.includes(game.viewer) && (
+                <Advice catalog={cards} game={{ ...game, hand: null }} onSuggest={onSuggest} />
               )}
               {/* A build from the discard pile needs no hand: the pile is public. */}
-              {game.leaders !== true && view.next === "discard_build" && view.acting.includes(game.viewer) && (
+              {view.next === "discard_build" && view.acting.includes(game.viewer) && (
                 <Advice catalog={cards} game={{ ...game, hand: null }} onSuggest={onSuggest} />
               )}
               {leaderStep ? (
-                <LeaderEntry key={`${game.steps.length}-${view.age}-${view.turn}-${view.next}`} catalog={cards} game={game} view={view} onCommit={record} />
+                <LeaderEntry key={`${game.steps.length}-${view.age}-${view.turn}-${view.next}`} catalog={cards} game={game} view={view} onHand={onHand} onCommit={record} />
               ) : (
                 <Entry
                   key={`${game.steps.length}-${view.age}-${view.turn}-${view.next}-${dealtHand?.join(",") ?? ""}`}
@@ -294,7 +296,7 @@ export function App() {
                   onCommit={record}
                 />
               )}
-              {game.leaders !== true && game.steps.some((step) => step.type === "turn") && <Review catalog={cards} game={game} />}
+              {game.steps.some((step) => step.type === "turn") && <Review catalog={cards} game={game} />}
             </>
           )}
           {game.steps.length > 0 && (
@@ -310,7 +312,7 @@ export function App() {
       {tab === "table" && view && <TableView catalog={cards} game={game} view={view} onRename={rename} onWonder={changeWonder} />}
       {tab === "history" && (
         <>
-          {ready && game.leaders !== true && game.steps.some((step) => step.type === "turn") && <Odds game={game} over={view.next === "game_over"} />}
+          {ready && game.steps.some((step) => step.type === "turn") && <Odds game={game} over={view.next === "game_over"} />}
           <History catalog={cards} game={game} error={error} onSteps={setSteps} />
         </>
       )}

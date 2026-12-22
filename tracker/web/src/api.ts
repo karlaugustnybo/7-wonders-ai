@@ -46,6 +46,8 @@ export interface Game {
   hand: number[] | null;
   /** Played with the Leaders expansion. */
   leaders?: boolean;
+  /** The leaders the viewer picks from on the draft round being entered. */
+  leaderHand?: number[] | null;
   /** The BGA table the log follows, when it came from one. */
   bga?: BgaTable;
   /** The whole discard pile while you build from it on BGA, which shows it then. */
@@ -132,9 +134,22 @@ export interface LeaderOption {
   right: number;
 }
 
-export interface Move {
+/** A move plays a card or, on a leader step, a `leader` (its card is null). */
+export type Move = CardMove | LeaderMove;
+
+export interface CardMove extends MoveBase {
   kind: Kind;
   card: number;
+  leader?: undefined;
+}
+
+export interface LeaderMove extends MoveBase {
+  kind: LeaderKind | "keep";
+  card: null;
+  leader: number;
+}
+
+interface MoveBase {
   left: number;
   right: number;
   free: Free | "discard";

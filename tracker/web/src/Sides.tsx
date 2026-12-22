@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Catalog, type Game, type SearchResult } from "./api";
 import { percent } from "./Advice";
+import { allWonders } from "./game";
 
 /** The pick stands as sure past this paired z-score, as the move search's gate does. */
 const SURE_Z = 1;
@@ -20,8 +21,8 @@ export function Sides({ catalog, game }: Props) {
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   // The board's name and the seats are the question; a side placeholder or a rename is not.
-  const board = catalog.wonders.find((w) => w.id === game.players[game.viewer]?.wonder)?.name ?? "your board";
-  const key = JSON.stringify([game.players.map((p) => catalog.wonders.find((w) => w.id === p.wonder)?.name), game.viewer]);
+  const board = allWonders(catalog).find((w) => w.id === game.players[game.viewer]?.wonder)?.name ?? "your board";
+  const key = JSON.stringify([game.players.map((p) => allWonders(catalog).find((w) => w.id === p.wonder)?.name), game.viewer]);
 
   useEffect(() => {
     const controller = new AbortController();

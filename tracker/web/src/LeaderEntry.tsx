@@ -24,6 +24,8 @@ interface Props {
   /** Records the step; resolves to an error message when no game fits it. */
   onCommit: (step: Step) => Promise<string | null>;
   onCancel?: () => void;
+  /** The draft hand once it is complete, null while it is not. */
+  onHand?: (hand: number[] | null) => void;
 }
 
 const WONDER_ITEM: Item = { key: "wonder", label: "wonder stage", colour: "face", hint: "face down", first: true };
@@ -37,13 +39,13 @@ export function leaderItem(catalog: Catalog, id: number): Item {
 /** Enter one leader step the way a turn is entered: in the draft your hand
  * and the leader you kept; at a recruitment or leader power what each seat
  * did, going left from you, then the leaders you drew if you built Roma's stage. */
-export function LeaderEntry({ catalog, game, view, initial, onCommit, onCancel }: Props) {
+export function LeaderEntry({ catalog, game, view, initial, onCommit, onCancel, onHand }: Props) {
   const names = game.players.map((p) => p.name);
   const viewer = game.viewer;
   const questions = questionsFor(view, viewer, names.length);
   const handSize = view.leader_draft.length;
 
-  const [hand, setHand] = useState<number[]>(initial?.type === "draft" ? initial.hand : []);
+  const [hand, setHandState] = useState<number[]>(initial?.type === "draft" ? initial.hand : []);
   const [keep, setKeep] = useState<number | null>(initial?.type === "draft" ? initial.keep : null);
   const [plays, setPlays] = useState<Record<number, LeaderPlay>>(() =>
     initial?.type === "recruit" || initial?.type === "leader_power" ? Object.fromEntries(initial.plays.map((p) => [p.seat, p])) : {},
@@ -60,6 +62,11 @@ export function LeaderEntry({ catalog, game, view, initial, onCommit, onCancel }
   const item = (id: number) => leaderItem(catalog, id);
   // You draw leaders only when your play builds the stage that draws them.
   const draws = (nextPlays: Record<number, LeaderPlay>) => nextPlays[viewer]?.kind === "wonder";
+
+  function setHand(next: number[]) {
+    setHandState(next);
+    onHand?.(next.length === handSize ? next : null);
+  }
 
   function go(next: number) {
     setChoosing(null);

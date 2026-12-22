@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type Advice as AdviceReply, type Catalog, type CatalogCard, type Game, type Move, type PaymentEvent, type Play, type SearchResult } from "./api";
-import { cardById, paymentText } from "./game";
+import { api, ApiError, type Advice as AdviceReply, type Catalog, type CardMove, type CatalogCard, type Game, type Move, type PaymentEvent, type Play, type SearchResult } from "./api";
+import { cardById, leaderById, paymentText } from "./game";
 import { CardSymbols } from "./Symbols";
 
 const ROWS_SHOWN = 6;
@@ -21,11 +21,11 @@ const SURE = 0.85;
 
 interface Props {
   catalog: Catalog;
-  /** The log with the viewer's complete hand for this turn. */
+  /** The log with the viewer's complete hand for this step. */
   game: Game;
   /** The move to suggest: the search's leader once it ran, else the network's.
    * `final` once nothing will change it: the network has answered and the
-   * search has run to the end. */
+   * search has run to the end. Null on a leader step: only cards are played for you. */
   onSuggest: (play: Play | null, final: boolean) => void;
 }
 
@@ -86,7 +86,7 @@ export function Advice({ catalog, game, onSuggest }: Props) {
   const best = moves[lead] ?? null;
 
   // Keyed by content: a new move object with the same play suggests nothing new.
-  const suggestion = best === null ? "" : JSON.stringify(toPlay(best, game.viewer));
+  const suggestion = best === null || best.leader !== undefined ? "" : JSON.stringify(toPlay(best, game.viewer));
   const final = current !== null && finished === key;
   useEffect(() => {
     onSuggest(suggestion === "" ? null : (JSON.parse(suggestion) as Play), final);
@@ -145,7 +145,7 @@ export function Advice({ catalog, game, onSuggest }: Props) {
         <>
           <div className="headline">
             <div className="big">{moveText(catalog, best, game.viewer, names)}</div>
-            {best.free === "discard" && <DiscardLook card={cardById(catalog, best.card)} />}
+            {best.leader === undefined && best.free === "discard" && <DiscardLook card={cardById(catalog, best.card)} />}
             <div className="small">
               {leading
                 ? `${percent(leading.win)} to win · ${leading.points.toFixed(1)} pts avg · beats ${percent(leading.rank)} of the table`
@@ -228,12 +228,12 @@ function Board({ catalog, game, moves, shown, search, lead }: BoardProps) {
         const sums = search.sums[i];
         return (
           <div
-            key={`${move.kind}-${move.card}-${move.left}-${move.right}-${move.free}`}
+            key={`${move.kind}-${move.leader ?? move.card}-${move.left}-${move.right}-${move.free}`}
             role="row"
             className={`board-row ${i === lead ? "lead" : ""} ${out !== null || result === null ? "out" : ""}`}
             title={result ? `win ${percent(result.win)} · ${result.points.toFixed(1)} pts · beats ${percent(result.rank)} ± ${percent(SPREADS * result.spread)}` : "not searched"}
           >
-            <span role="cell" className={`name chip ${cardById(catalog, move.card).colour}`}>
+            <span role="cell" className={`name chip ${move.leader === undefined ? cardById(catalog, move.card).colour : "leader"}`}>
               <span>{moveText(catalog, move, game.viewer, names)}</span>
             </span>
             <span role="cell" className="cells" aria-hidden="true">
@@ -354,7 +354,7 @@ function normalCdf(z: number): number {
   return z >= 0 ? (1 + erf) / 2 : (1 - erf) / 2;
 }
 
-function toPlay(move: Move, seat: number): Play {
+function toPlay(move: CardMove, seat: number): Play {
   return { seat, kind: move.kind, card: move.card, left: move.left, right: move.right, olympia: move.free === "wonder" };
 }
 
@@ -372,7 +372,10 @@ function DiscardLook({ card }: { card: CatalogCard }) {
 }
 
 export function moveText(catalog: Catalog, move: Move, seat: number, names: string[]): string {
-  const card = cardById(catalog, move.card).name;
+  const card = move.leader === undefined ? cardById(catalog, move.card).name : leaderById(catalog, move.leader).name;
+  if (move.kind === "keep") return `Keep ${card}`;
+  if (move.kind === "recruit") return `Recruit ${card}`;
+  if (move.kind === "entomb") return `Entomb ${card}`;
   if (move.kind === "discard") return `Discard ${card}`;
   if (move.free === "discard") return `Build ${card} from the discard pile`;
   const paid = paymentText({ kind: move.kind, left: move.left, right: move.right, free: move.free }, seat, names);
