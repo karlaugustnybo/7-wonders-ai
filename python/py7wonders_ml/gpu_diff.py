@@ -24,7 +24,6 @@ from .gpu_engine import (
     ENGINE_MODES,
     PHASE_DISCARD_BUILD,
     SIDES,
-    SLOTS,
     Content,
     Engine,
     State,
@@ -47,7 +46,7 @@ def packed_actions(engine: Engine, state: State):
     legal = engine.legal(state, d)
     obs = engine.observe(state, d)
     feat, ids = engine.features(state, d, legal)
-    mask = legal.mask.reshape(t * n, SLOTS)
+    mask = legal.mask.reshape(t * n, engine.c.slots)
     counts = mask.sum(1)
     blocks = engine.special_rows(state, d, legal)
     for rows, _, _, special in blocks:
@@ -61,8 +60,8 @@ def packed_actions(engine: Engine, state: State):
     rank = mask.long().cumsum(1) - 1
     row, slot = mask.nonzero(as_tuple=True)
     at = offsets[row] + rank[row, slot]
-    out_feat[at] = feat.reshape(t * n, SLOTS, width)[row, slot]
-    out_ids[at] = ids.reshape(t * n, SLOTS)[row, slot]
+    out_feat[at] = feat.reshape(t * n, engine.c.slots, width)[row, slot]
+    out_ids[at] = ids.reshape(t * n, engine.c.slots)[row, slot]
     out_slot[at] = slot
     for rows, block_feat, block_ids, special in blocks:
         rank = special.long().cumsum(1) - 1
@@ -115,6 +114,7 @@ def lockstep(
     model=None,
     mode: str = "eager",
     leaders: str = "off",
+    additional_wonders: bool = False,
 ) -> dict:
     """Play `games` finished games in lockstep; raise on the first difference.
 
@@ -122,10 +122,13 @@ def lockstep(
     `trainer.greedy_act`'s on Rust's rows. Then `gpu_rollout.GreedyPolicy`
     also picks on the GPU's rows, and the stats count the decisions where it
     picked differently (a float near-tie); both engines play Rust's pick.
-    With `leaders` (`VecEnv`'s decks) both play Leaders, dealt by Rust.
+    With `leaders` (`VecEnv`'s decks) both play Leaders, dealt by Rust, and
+    with `additional_wonders` Carthage is among the boards; a `content` given
+    must then deal it too.
     """
     assert sides in SIDES
-    content = content or (Content(device) if leaders == "off" else LeadersContent(device))
+    content = content or (Content if leaders == "off" else LeadersContent)(device, additional_wonders)
+    assert content.additional_wonders == additional_wonders, "the content deals the same boards as Rust"
     engine = (Engine if leaders == "off" else LeadersEngine)(content, players, sides, mode)
     venv = py7wonders.VecEnv(
         num_envs=num_envs,
@@ -134,6 +137,7 @@ def lockstep(
         wonder_sides=sides,
         canonical_payments=True,
         leaders=leaders,
+        additional_wonders=additional_wonders,
     )
 
     def dealt(tables: np.ndarray, seeds: list[int]) -> State:
@@ -145,7 +149,7 @@ def lockstep(
     next_seed = seed + num_envs
     choice_rng = np.random.default_rng(seed)
     policy = None if model is None else GreedyPolicy(model.to(device), engine.c)
-    finished = steps = decisions = actions_seen = discard_builds = leader_powers = disagreements = 0
+    finished = steps = decisions = actions_seen = discard_builds = leader_powers = second_effects = disagreements = 0
     words = state_words_rust(venv, num_envs)
     _compare("initial state words", words, engine.to_words(state).cpu().numpy())
     for _ in range(STEPS_MAX):
@@ -206,6 +210,7 @@ def lockstep(
             g_scores.flatten().cpu().numpy(),
         )
         finished_tables = np.flatnonzero(done)
+        second_effects += int((engine.c.board_second_mask[state.wonder[torch.as_tensor(finished_tables, device=engine.device)]] > 0).sum())
         if len(finished_tables):
             seeds = list(range(next_seed, next_seed + len(finished_tables)))
             next_seed += len(finished_tables)
@@ -229,6 +234,7 @@ def lockstep(
         "actions": actions_seen,
         "discard_build_steps": discard_builds,
         "leader_power_steps": leader_powers,
+        "second_effect_seats": second_effects,
         "policy_disagreements": disagreements,
     }
 
@@ -253,10 +259,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--players", type=int, nargs="*", default=[3, 4, 5, 6, 7])
     parser.add_argument("--sides", nargs="*", default=list(SIDES))
     parser.add_argument("--leaders", choices=("off", "standard", "expert", "random"), default="off")
+    parser.add_argument("--additional-wonders", action="store_true", help="deal BGA's additional wonders (Carthage) too")
     parser.add_argument("--model", help="checkpoint whose greedy moves both engines play")
     parser.add_argument("--engine", choices=list(ENGINE_MODES), default="eager", help="gpu_engine.ENGINE_MODES")
     args = parser.parse_args(argv)
-    content = Content(args.device) if args.leaders == "off" else LeadersContent(args.device)
+    content = (Content if args.leaders == "off" else LeadersContent)(args.device, args.additional_wonders)
     model = None
     if args.model:
         from . import action_net
@@ -278,6 +285,7 @@ def main(argv: list[str] | None = None) -> None:
             model,
             args.engine,
             args.leaders,
+            args.additional_wonders,
         )
         total += stats["games"]
         print(f"[gpu_diff] {stats}  {time.time() - start:.0f}s", flush=True)

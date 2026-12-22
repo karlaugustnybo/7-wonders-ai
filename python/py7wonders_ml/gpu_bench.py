@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--model", required=True, help="persona checkpoint (ActionScoringNet)")
     parser.add_argument("--players", type=int, nargs="*", default=[4, 7])
     parser.add_argument("--sides", default="random")
+    parser.add_argument("--additional-wonders", action="store_true", help="deal BGA's additional wonders (Carthage) too")
     parser.add_argument(
         "--leaders",
         choices=("off", "standard", "expert", "random"),
@@ -83,14 +84,14 @@ def main(argv: list[str] | None = None) -> None:
     assert 1 <= args.copies <= BRANCH_COPIES_MAX
     torch.backends.cuda.matmul.allow_tf32 = False  # exact float32 matmuls, as on the CPU
     model = action_net.load(args.model).to(args.device).eval()
-    content = Content(args.device) if args.leaders == "off" else LeadersContent(args.device)
+    content = (Content if args.leaders == "off" else LeadersContent)(args.device, args.additional_wonders)
     policies = {dtype: GreedyPolicy(model, content, getattr(torch, dtype)) for dtype in args.dtype}
     log(f"device {describe(args.device)}, model {args.model}, dtypes {args.dtype}, cpu threads {args.cpu_threads}")
     diff_games = per_mode(args.engine, args.diff_games)
     diff_model_games = per_mode(args.engine, args.diff_model_games)
     results = []
     for mode in args.engine:
-        flags = ["--engine", mode, "--leaders", args.leaders]
+        flags = ["--engine", mode, "--leaders", args.leaders, *(["--additional-wonders"] if args.additional_wonders else [])]
         log(f"engine {mode}")
         # Any difference raises: no throughput is reported for an engine that is wrong.
         if diff_games[mode]:
@@ -252,6 +253,7 @@ def mid_game(args, model, players: int) -> tuple[py7wonders.VecEnv, np.ndarray]:
         canonical_payments=True,
         threads=args.cpu_threads,
         leaders=args.leaders,
+        additional_wonders=args.additional_wonders,
     )
     for _ in range(args.mid_steps):
         rows, index = trainer.observe_rows(venv, None, half=False)
@@ -463,6 +465,7 @@ def engine_only(args, engine: Engine) -> dict:
         wonder_sides=args.sides,
         canonical_payments=True,
         threads=args.cpu_threads,
+        additional_wonders=args.additional_wonders,
     )
     # Exact copies (oracle + future) never re-deal, so each plays one game.
     # Copies of one deal share it, then part at the first random pick.

@@ -25,7 +25,8 @@ use content::BaseContent;
 pub const HEADER_WORDS: usize = 16;
 /// Words per seat: wonder id, stages built, coins, victory tokens (3),
 /// defeat tokens, built a card this age, discard builds owed, hand length,
-/// hand (`HAND_MAX`), built count, built card ids (`BUILT_MAX`), padding.
+/// hand (`HAND_MAX`), built count, built card ids (`BUILT_MAX`), the
+/// stages built with their second effect (a bit each), padding.
 pub const SEAT_WORDS: usize = 48;
 pub const HAND_MAX: usize = 7;
 pub const BUILT_MAX: usize = 28;
@@ -128,6 +129,7 @@ pub fn encode_state(state: &GameState, retired: bool, out: &mut [i32]) -> PyResu
         for (slot, card) in built.iter().enumerate() {
             seat[11 + HAND_MAX + slot] = card.0 as i32;
         }
+        seat[11 + HAND_MAX + BUILT_MAX] = i32::from(stages.second_mask);
     }
     let pile = &mut out[HEADER_WORDS + players * SEAT_WORDS..];
     for (slot, card) in state.discarded.iter().enumerate() {
@@ -187,8 +189,9 @@ fn list_words(leaders: &[LeaderId], out: &mut [i32]) -> PyResult<()> {
 /// `effects`, `chain_sources` (ids whose building makes this card free),
 /// `chains_to` (how many cards this one makes free),
 /// `copies` and `expansion`; each Wonder side has `id`, `name`, `night`,
-/// `expansion`, `base_resource` (-1 for none), `stages` (cost, effects) and
-/// `power`. Effects are tuples `(kind, a, b, c)`; kinds outside the base
+/// `expansion`, `base_resource` (-1 for none), `stages` (cost, effects),
+/// `second_effects` (per stage, what its builder may take instead; empty for
+/// an ordinary stage) and `power`. Effects are tuples `(kind, a, b, c)`; kinds outside the base
 /// game come back as `("other", ...)` for the caller to reject.
 #[pyfunction]
 pub fn base_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -234,9 +237,17 @@ pub fn base_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
         let stages: Vec<(Vec<i32>, Vec<EffectWords>)> = def
             .stages
             .iter()
-            .map(|s| (cost_words(&s.cost), effects_to_py(&s.effects)))
+            .enumerate()
+            .map(|(i, s)| (cost_words(&s.cost), effects_to_py(def.stage_effects(i, 0))))
             .collect();
         wonder.set_item("stages", stages)?;
+        let second: Vec<Vec<EffectWords>> = (0..def.num_stages())
+            .map(|i| match def.stage_options(i) {
+                1 => Vec::new(),
+                _ => effects_to_py(def.stage_effects(i, 1)),
+            })
+            .collect();
+        wonder.set_item("second_effects", second)?;
         wonder.set_item("power", effects_to_py(&def.power))?;
         wonder.set_item("chains_to", def.chains_to.to_vec())?;
         wonders.append(wonder)?;

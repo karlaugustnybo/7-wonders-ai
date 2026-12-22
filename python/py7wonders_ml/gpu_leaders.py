@@ -5,11 +5,13 @@ Rust stays the reference; `tests/test_gpu_leaders.py` plays both in lockstep. A
 card step is the base engine's, with hooks where a leader or its board adds
 something. The leader phases (draft, recruitment, a board's leader power)
 are rare, so their tables are cut out, stepped and put back; their actions
-are `special_rows` of 21 columns:
+are `special_rows` of as many columns as a card step has slots, 21 (28 with
+the additional wonders):
 
 - draft: keep the leader at hand position 0-3;
 - recruitment: recruit position 0-6, then per position sell it (7 + 2i) or
-  bury it under the next Wonder stage (8 + 2i);
+  bury it under the next Wonder stage (8 + 2i; with the additional wonders
+  every third column, the last for the stage's second effect);
 - power: entomb recruited leader 0-6, else recruit hand position 0-6.
 
 Turn 0 stands for the steps a recruitment opens before the Age's first turn.
@@ -37,7 +39,7 @@ from .gpu_engine import (
     KEY_SCALE,
     PHASE_DISCARD_BUILD,
     STAGES_MAX,
-    VERB_WONDER,
+    VERB_WONDER_SECOND,
     Content,
     Derived,
     Engine,
@@ -59,7 +61,6 @@ PHASE_LEADER_DRAFT, PHASE_RECRUIT, PHASE_POWER = 3, 4, 5
 LEADERS = 55
 HELD_MAX = 7  # leaders in a hand, or face up in a city (gpu_export's slots)
 DRAFT_MAX = 4
-COLUMNS = 3 * HELD_MAX  # of a leader row
 SEAT_WORDS = 3 + 2 * HELD_MAX + DRAFT_MAX + 5
 LEADER_FEATURES = 6  # action columns after the base game's
 SEAT_COLUMNS = LEADERS + 4
@@ -77,8 +78,8 @@ class LeadersContent(Content):
     EXPANSIONS = ("", "leaders")
     STAGE_POWERS = ("draw_leaders", "recruit_leader", "entomb_leader")
 
-    def __init__(self, device: torch.device | str = "cpu"):
-        super().__init__(device)
+    def __init__(self, device: torch.device | str = "cpu", additional_wonders: bool = False):
+        super().__init__(device, additional_wonders)
         data = py7wonders.leader_content()
         leaders = data["leaders"]
         assert [leader["id"] for leader in leaders] == list(range(LEADERS)), "a column per leader"
@@ -133,22 +134,22 @@ class LeadersContent(Content):
         return sorted(priced)
 
     def _boards(self, t) -> None:
-        """Board powers per Wonder side and leader effects per stage."""
+        """Board powers per board row and leader effects per stage."""
         wonders = self._wonders
         free, own, neighbours = (np.zeros(len(wonders), np.int64) for _ in range(3))
         draws, recruits, entombs = (np.zeros((len(wonders), STAGES_MAX + 1), np.int64) for _ in range(3))
         for w in wonders:
             for kind, x, y, _ in w["power"]:
                 if kind == "free_leaders":
-                    free[w["id"]] = 1
+                    free[w["row"]] = 1
                 else:
                     assert kind == "leader_discount", f"board power {kind}"
-                    own[w["id"]], neighbours[w["id"]] = x, y
+                    own[w["row"]], neighbours[w["row"]] = x, y
             for s, (_, effects) in enumerate(w["stages"]):
                 for kind, x, _, _ in effects:
-                    draws[w["id"], s] += x if kind == "draw_leaders" else 0
-                    recruits[w["id"], s] += kind == "recruit_leader"
-                    entombs[w["id"], s] += kind == "entomb_leader"
+                    draws[w["row"], s] += x if kind == "draw_leaders" else 0
+                    recruits[w["row"], s] += kind == "recruit_leader"
+                    entombs[w["row"], s] += kind == "entomb_leader"
         assert (draws > 0).any(1).sum() <= 1, "one board draws leaders, so draws need no seat order"
         self.board_free = t(free, torch.bool)
         self.board_discount = t(own)
@@ -444,9 +445,13 @@ class LeadersEngine(Engine):
         drafting = (state.phase == PHASE_LEADER_DRAFT).view(t, 1, 1)
         recruiting = (state.phase == PHASE_RECRUIT).view(t, 1, 1)
         entombing = ((state.phase == PHASE_POWER).unsqueeze(1) & (state.entombs_owed > 0)).unsqueeze(2)
-        column = torch.arange(COLUMNS, device=self.device)
+        columns = self.c.slots
+        column = torch.arange(columns, device=self.device)
         early = column < HELD_MAX
-        position = torch.where(early, column, (column - HELD_MAX) // 2).expand(t, n, COLUMNS)
+        # Past the recruitments each position has a column to sell it and one per effect of the stage.
+        ways = self.c.verbs - 1
+        position = torch.where(early, column, (column - HELD_MAX) // ways).expand(t, n, columns)
+        way = (column - HELD_MAX) % ways
         draft = torch.nn.functional.pad(state.draft, (0, HELD_MAX - DRAFT_MAX), value=-1)
         leader = torch.where(drafting, draft.gather(2, position), torch.where(entombing, state.crew.gather(2, position), state.held.gather(2, position)))
         late = recruiting & ~early
@@ -455,15 +460,16 @@ class LeadersEngine(Engine):
             position=position,
             keep=drafting & early,
             recruit=~drafting & ~entombing & early,
-            sell=late & (column % 2 == 1),
-            stage=late & (column % 2 == 0),
+            sell=late & (way == 0),
+            stage=late & (way > 0),
+            second=late & (way == 2),
             entomb=entombing & early,
         )
 
     def _leader_rows(self, state: LeadersState, d: LeadersDerived, legal: Legal):
-        """Features [T, N, COLUMNS, F], ids and mask of tables in a leader phase."""
+        """Features [T, N, columns, F], ids and mask of tables in a leader phase."""
         c = self.c
-        t, n = state.tables, state.players
+        t, n, columns = state.tables, state.players, self.c.slots
         moves = self._moves(state)
         leader = moves.leader.clamp(min=0)
         cost = self.leader_cost(state, d).gather(2, leader)
@@ -475,28 +481,31 @@ class LeadersEngine(Engine):
             | (moves.recruit & (cost <= state.coins.unsqueeze(2)) & owed.unsqueeze(2))
             | (moves.stage & legal.can_stage.unsqueeze(2))
         )
-        mask = may & (moves.leader >= 0)
+        mask = may & (moves.leader >= 0) & (~moves.second | self._has_second(state).unsqueeze(2))
 
         f = torch.float32
-        out = torch.zeros((t, n, COLUMNS, ACTION_FEATURES_V3 + LEADER_FEATURES), dtype=f, device=self.device)
+        out = torch.zeros((t, n, columns, ACTION_FEATURES_V3 + LEADER_FEATURES), dtype=f, device=self.device)
         out[..., 0] = moves.recruit.to(f)
         out[..., 1] = moves.stage.to(f)
         out[..., 2] = moves.sell.to(f)
         out[..., GAIN] = c.leader_gain[leader] * (moves.keep | moves.recruit).unsqueeze(3)
         out[..., GAIN.start] += _ratio(c.leader_entomb_points[leader], 5) * moves.entomb
         stage = state.stages.clamp(max=STAGES_MAX)
-        buried = c.stage_feat[state.wonder, stage].clone()  # [T, N, 46]
         # The gains and payment of a stage are the same whatever goes under it.
-        dynamic = self.action_dynamic(state, d, legal)[:, :, VERB_WONDER]
-        buried[..., COL_VP_CONDITIONAL] = dynamic[..., 0]
-        buried[..., COL_COINS] = dynamic[..., 1]
-        buried[..., COL_PAYMENT : COL_PAYMENT + 3] = _ratio(legal.stage_pay[..., [1, 2, 0]], 5)
-        buried[..., COL_PAYMENT + 3] = 1.0  # FreeReason::Paid
+        all_dynamic = self.action_dynamic(state, d, legal)
         assert COL_STAGE == GAIN.start - 1
-        out[..., COL_STAGE:ACTION_FEATURES_V3] += buried[..., COL_STAGE:].unsqueeze(2) * moves.stage.unsqueeze(3)
+        for verb, wonder in self._stage_rows(state):
+            buried = c.stage_feat[wonder, stage].clone()  # [T, N, 46]
+            dynamic = all_dynamic[:, :, verb]
+            buried[..., COL_VP_CONDITIONAL] = dynamic[..., 0]
+            buried[..., COL_COINS] = dynamic[..., 1]
+            buried[..., COL_PAYMENT : COL_PAYMENT + 3] = _ratio(legal.stage_pay[..., [1, 2, 0]], 5)
+            buried[..., COL_PAYMENT + 3] = 1.0  # FreeReason::Paid
+            here = moves.stage & (moves.second == (verb == VERB_WONDER_SECOND))
+            out[..., COL_STAGE:ACTION_FEATURES_V3] += buried[..., COL_STAGE:].unsqueeze(2) * here.unsqueeze(3)
         extra = [torch.ones_like(cost, dtype=f), moves.keep.to(f), moves.recruit.to(f), moves.entomb.to(f)]
         extra += [_ratio(cost, 5), _ratio(self._points_now(state, d, leader), 5)]
-        out[..., ACTION_FEATURES_V3:] = torch.stack([x.expand(t, n, COLUMNS) for x in extra], 3)
+        out[..., ACTION_FEATURES_V3:] = torch.stack([x.expand(t, n, columns) for x in extra], 3)
         return out * mask.unsqueeze(3), (c.first_leader_id + leader) * mask, mask
 
     # -- features ------------------------------------------------------------
@@ -643,9 +652,9 @@ class LeadersEngine(Engine):
         moves = self._moves(state)
         leader = torch.where(acting, moves.leader.gather(2, column).squeeze(2), 0)
         position = moves.position.gather(2, column).squeeze(2)
-        keep, recruit, sell, stage, entomb = (
-            move.expand(t, n, COLUMNS).gather(2, column).squeeze(2) & acting
-            for move in (moves.keep, moves.recruit, moves.sell, moves.stage, moves.entomb)
+        keep, recruit, sell, stage, second, entomb = (
+            move.expand(t, n, c.slots).gather(2, column).squeeze(2) & acting
+            for move in (moves.keep, moves.recruit, moves.sell, moves.stage, moves.second, moves.entomb)
         )
         cost = self.leader_cost(state, d).gather(2, leader.unsqueeze(2)).squeeze(2)
         power = (state.phase == PHASE_POWER).unsqueeze(1)
@@ -666,6 +675,7 @@ class LeadersEngine(Engine):
         # Effects.
         solomon = recruit & (leader == c.power["solomon"][0])
         old_stage = state.stages.clamp(max=STAGES_MAX)
+        state.wonder = torch.where(second, self._second_row(state), state.wonder)
         state.owed = state.owed | SOLOMON * solomon | c.stage_owe[state.wonder, old_stage] * stage
         state.stages = state.stages + stage
         gained_token = self._tokens_now(state, leader, recruit, age)
@@ -723,7 +733,7 @@ class LeadersEngine(Engine):
 
 @dataclass
 class Moves:
-    """The columns of a leader row, all [T, N, COLUMNS] or broadcast to it."""
+    """The columns of a leader row, all [T, N, columns] or broadcast to it."""
 
     leader: torch.Tensor  # -1 for an empty position
     position: torch.Tensor  # in the hand, draft hand or crew it is taken from
@@ -731,6 +741,7 @@ class Moves:
     recruit: torch.Tensor
     sell: torch.Tensor
     stage: torch.Tensor
+    second: torch.Tensor  # those of `stage` that take its second effect
     entomb: torch.Tensor
 
 

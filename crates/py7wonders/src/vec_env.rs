@@ -244,6 +244,12 @@ impl PyVecEnv {
         self.config.expansions.leaders
     }
 
+    /// Whether BGA's additional wonders are among the boards dealt.
+    #[getter]
+    fn additional_wonders(&self) -> bool {
+        self.config.expansions.additional_wonders
+    }
+
     #[getter]
     fn observation_size(&self) -> usize {
         self.widths().observation

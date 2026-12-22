@@ -214,8 +214,8 @@ labelled by `people_label` like the base game's.
 wonders, which is Carthage, to the boards dealt, at base and Leaders tables
 alike. Some of its stages offer two effects: the second is a move of its own
 (option 1 in the engine, play kind `wonder_second` in logs and labels). The GPU
-engine does not play it yet. `split build --variant additional-wonders` and
-`leaders-all` freeze datasets of those tables.
+engine plays it too (`gpu_diff --additional-wonders`). `split build --variant
+additional-wonders` and `leaders-all` freeze datasets of those tables.
 
 `VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
 GIL while stepping, and re-deals finished tables. `observe` returns actions

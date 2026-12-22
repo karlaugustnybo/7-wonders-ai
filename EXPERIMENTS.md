@@ -4263,3 +4263,33 @@ iteration). Compared locally, greedy, one seat against a table of the other,
   arena did not widen a rollout's base-game network to the Leaders inputs,
   fixed), and ls2-greedy-4 lost its result to a failed last upload (`hub_sync`
   now retries it).
+- **The long runs at their end** (strength at 3p / 4p / 7p, one seat at the
+  other's table, 2,048 greedy tables each, ± 1.5):
+
+  | seat | table | strength | points | the table's points |
+  |---|---|---|---|---|
+  | ld2-self | ld1-self | 51.3 / 51.1 / 51.8 | 67.4 / 65.6 / 67.2 | 66.9 / 65.2 / 66.4 |
+  | ld1-self | ld2-self | 44.8 / 48.2 / 45.2 | | |
+  | ld2-b | ld1-self | 51.9 / 52.0 / 51.7 | 67.5 / 65.8 / 66.9 | 67.0 / 65.1 / 66.4 |
+  | ld2-b | ld2-self | 48.6 / 51.6 / 48.5 | 67.3 / 66.3 / 67.2 | 67.8 / 65.9 / 67.7 |
+  | ld2-self | ld2-b | 49.3 / 48.8 / 49.9 | | |
+
+  Both lineages beat ld1-self and tie each other, so both go on to the fork
+  recipe (wave 3).
+
+## 2026-12-22: BGA's additional wonders, groundwork (local)
+
+BGA's option adds one board to a base game, Carthage: Ur needs Edifice, and
+Roma and Abu Simbel come with Leaders. Three of its stages offer a choice of two effects,
+so each is two moves.
+
+- **The rules match BGA's.** Of the 1,349 train and val tables of the option
+  alone, 1,294 replay to the end, and no score mismatch comes from Carthage.
+- **The live tracker follows them.** Of 595 recorded tables, 1 needed the game
+  page.
+- **The GPU engine equals Rust** on 9,000 base and 6,000 Leaders games dealt
+  with Carthage, and ordinary tables cost what they did before (79 ms against
+  79 ms, one CPU thread).
+- **B-ref plays Carthage without training on it**: the network reads what a
+  stage gives, never which board it is. What training adds is what `aw1-forks`
+  measures, against B-ref itself.

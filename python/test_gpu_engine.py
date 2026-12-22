@@ -31,6 +31,13 @@ def test_lockstep_matches_rust(content, players, sides):
     assert stats["games"] >= 96
 
 
+@pytest.mark.parametrize("players", [3, 5, 7])
+def test_lockstep_matches_rust_with_carthage(players):
+    stats = lockstep(players, "random", games=128, num_envs=64, seed=players * 1000, device="cpu", additional_wonders=True)
+    assert stats["games"] >= 128
+    assert stats["second_effect_seats"] > 0
+
+
 @pytest.mark.parametrize("divisor", [2, 3, 4, 5, 6, 7, 10, 20, 50])
 def test_ratio_rounds_as_rust(divisor):
     """Schema-v3 divides small integers and halves; Rust rounds the f32
@@ -51,8 +58,8 @@ def test_ratio_rounds_as_rust(divisor):
         assert ((x * (np.float32(1) / np.float32(divisor))) != rust).any()
 
 
-@pytest.mark.parametrize("players", [3, 7])
-def test_search_rollouts_match_cpu(players):
+@pytest.mark.parametrize(("players", "additional_wonders"), [(3, False), (7, False), (3, True), (7, True)])
+def test_search_rollouts_match_cpu(players, additional_wonders):
     """`--rollout-device gpu` values the same worlds as the VecEnv path:
     random roots and forced moves at several depths into Age I and II."""
     from types import SimpleNamespace
@@ -67,7 +74,7 @@ def test_search_rollouts_match_cpu(players):
     torch.manual_seed(players)
     model = ActionScoringNet(309, 46, 150, canonical_payments=True).eval()
     rng = np.random.default_rng(players)
-    venv = py7wonders.VecEnv(num_envs=8, players=players, seed=players, wonder_sides="random", canonical_payments=True)
+    venv = py7wonders.VecEnv(num_envs=8, players=players, seed=players, wonder_sides="random", canonical_payments=True, additional_wonders=additional_wonders)
     args = SimpleNamespace(rollout="network", rollout_depth=0, value_model=None, rollout_sample=False, rollout_opponent_temperature=0.0)
     for _ in range(9):
         counts = np.frombuffer(venv.observe(None)[0], np.int32)
