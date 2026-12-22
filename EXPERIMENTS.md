@@ -3789,3 +3789,30 @@ one run). Direct play, 320 tables per count, that field rated 1500:
   difference +2 [-23, +29]**. The bar was 30 with zero inside.
 - So the estimator is read once on val, next, and that number stands
   whatever it is.
+
+**Val, read once: the app 1867 [1849, 1886]** (1000 tables, 4151 seats;
+3p 1915, 4p 1883, 5p 1871, 6p 1817, 7p 1791; people as they played 1532).
+Regret 14.5 points per seat-game, slope 0.71 [0.67, 0.75], gain 10.2.
+
+**Attacks on it, after the fact** (60 bootstrap draws):
+
+| variant | val | pikl@0.1 (direct 1690) | people net (direct 1952) |
+|---|---|---|---|
+| as frozen | 1867 [1851, 1881] | 1691 | 1893 |
+| relative Elo held fixed when fitting the slope | 1843 [1828, 1856] | - | - |
+| a slope per age | 1867 (0.62, 0.73, 0.77) | 1688 | 1895 |
+| no table loss | 1823 [1808, 1837] | 1652 | 1850 |
+| relative Elo held fixed and no table loss | 1796 [1781, 1809] | - | - |
+
+- Holding Elo fixed matters: 100 points of rating are worth 1.4 real
+  points beyond the act, so strong people do win in ways the act misses,
+  and the frozen slope takes some of that as credit.
+- The three known fields could not show this: each had one kind of player
+  and one rating. Real tables mix them. **Until a mixed field is passed,
+  1867 is a reading, not a claim.**
+- It disagrees with the planning arena, which put the app near 1729 (4p)
+  by rating that field 1590. On this reading that field would be about
+  1738, well above the average BGA player: its seats lose 3.6 points per
+  game to the search where people lose 14.5, and score 54.4 at 4p where
+  real tables score about 51. The 1590 was anchored on the app and on the
+  user's own games, so it never was independent.
