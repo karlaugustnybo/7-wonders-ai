@@ -10,7 +10,7 @@ import pytest
 import queue
 import threading
 
-from py7wonders_ml import bga_table, tracker_cli, wonder_scenes
+from py7wonders_ml import bga_table, scene_motion, tracker_cli, wonder_scenes
 from py7wonders_ml.tracker_cli import (
     App,
     Lobby,
@@ -332,6 +332,7 @@ def test_no_join_while_you_sit_at_a_table(monkeypatch):
 
 def searched_model() -> Model:
     model = table_model()
+    model.still = True
     _, key, _ = question(model)
     model.search = search_started(key, {"type": "start", "value": 0.6, "actions": moves(0.6, 0.3, 0.1), "worlds": 128}, started=0.0)
     search_progress(model.search, {"type": "progress", "worlds": 64, "results": [result(0.5, 0.0), result(0.6, 2.5, win=0.7), result(0.3, -3.0)]}, now=1.5)
@@ -517,10 +518,72 @@ def test_the_waiting_screens_say_what_is_going_on():
     assert "next check in 7 s" in text(render(model, 100, 30, now=10.0))
     model = Model(CATALOG, phase="choosing", tables=[Table("1", "1", False, 3), Table("2", "1", True, 4)])
     shown = text(render(model, 100, 30, now=0.0))
-    assert "2 tables" in shown and "turn-based" in shown
+    assert "1  3 players" in shown and "turn-based" in shown
     model = Model(CATALOG, phase="seeking", seek=Seek(doing="no table to join yet", detail="12 open, 3 the engine plays", read_at=9.0))
     shown = text(render(model, 60, 16, now=10.0))
     assert "no table to join yet" in shown and "3 the engine plays" in shown
+
+
+# ---- Motion ----
+
+
+def test_scenes_move_little_and_stay_ascii():
+    for name in wonder_scenes.WONDERS:
+        for side in ("day", "night"):
+            board = (name, side)
+            assert scene_motion.frame(board, None) == [list(row) for row in wonder_scenes.scene(*board)]
+            frames = [scene_motion.frame(board, 20 + k / 10) for k in range(80)]
+            changed = sum(a != b for one, two in zip(frames, frames[1:]) for r, q in zip(one, two) for a, b in zip(r, q))
+            assert 0 < changed / 79 < 0.05 * wonder_scenes.WIDTH * wonder_scenes.HEIGHT
+            colours = wonder_scenes.palette(*board)
+            assert all(char.isascii() and char.isprintable() and (char == " " or key in colours) for row in frames[-1] for char, key in row)
+
+
+def test_the_lighthouse_draws_whole_rows_at_every_angle():
+    colours = wonder_scenes.palette(*scene_motion.LIGHTHOUSE)
+    ships = [scene_motion.Ship(berth, 3 + berth % 5, berth < 3) for berth in range(len(scene_motion.BERTHS))]
+    for mode in ("dark", "turning", "fixed"):
+        for t in [None, *(k / 10 for k in range(75))]:
+            rows = scene_motion.lighthouse(mode, ships, t)
+            assert len(rows) == wonder_scenes.HEIGHT and all(len(row) == wonder_scenes.WIDTH for row in rows)
+            assert all(char.isascii() and (char == " " or key in colours) for row in rows for char, key in row)
+
+
+def test_the_lighthouse_keeps_its_tower():
+    drawn = scene_motion.lighthouse("dark", [], None)
+    painted = wonder_scenes.scene(*scene_motion.LIGHTHOUSE)
+    for y in (0, 1, *range(4, scene_motion.SEA)):
+        assert [drawn[y][x][0] for x in scene_motion.TOWER] == [painted[y][x][0] for x in scene_motion.TOWER]
+
+
+def test_the_lamp_flares_only_as_the_beam_passes_you():
+    def flare(t):  # the long ray crosses the lamp's row on both sides
+        row = scene_motion.lighthouse("turning", [], t)[2]
+        return row[scene_motion.LAMP[0] - 8][0] in "-=" and row[scene_motion.LAMP[0] + 8][0] in "-="
+
+    assert flare(scene_motion.TURN_S / 4)
+    assert not any(flare(scene_motion.TURN_S * share) for share in (0, 0.1, 0.5, 0.75))
+
+
+def test_a_table_keeps_its_ship_while_it_is_open():
+    first = tracker_cli.berths({}, [("a", 3, True), ("b", 4, False)])
+    second = tracker_cli.berths(first, [("c", 3, True), ("b", 4, False)])
+    assert second["b"] == first["b"] and second["c"] == first["a"]
+    many = [(str(i), 3, i == 30) for i in range(31)]
+    assert "30" in tracker_cli.berths({}, many) and len(tracker_cli.berths({}, many)) == len(scene_motion.BERTHS)
+
+
+def test_new_advice_settles_and_the_band_never_waits():
+    model = searched_model()
+    model.still = False
+    tracker_cli.watch_title(model, 100.0)
+    settled = text(render(model, 108, 60, now=101.5))
+    fresh = text(render(model, 108, 60, now=100.2))
+    letters = "".join(t for t, _ in big_title("Altar", 108)[2]).strip()
+    assert letters in settled and letters not in fresh
+    assert "70% to win" in fresh
+    tracker_cli.watch_title(model, 102.0)
+    assert model.title_since == 100.0  # the same move: nothing settles again
 
 
 # ---- When to look for a table ----

@@ -27,7 +27,8 @@ torch. Requests carry only the game: the server picks the search settings.
 
 ``--saved ID --step N`` shows the advice for one turn of a saved game
 instead (``tracker_games --list`` lists the ids), to check the screen
-without a live table. ``--end`` shows its end. Keys: hold SPACE for every
+without a live table. ``--end`` shows its end,
+``--still`` stops the scenes' motion. Keys: hold SPACE for every
 number, q quits, r searches again, s stops the search, f shows the table's
 tab again, 1-9 pick a table, ENTER looks for a table to join and s stops
 looking.
@@ -56,7 +57,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bga_own, bga_table, bga_watch, figlet_letters, wonder_scenes
+from . import bga_own, bga_table, bga_watch, figlet_letters, scene_motion, wonder_scenes
 
 SERVER_DEFAULT = "http://127.0.0.1:8765"
 SERVER_LOG = Path(tempfile.gettempdir()) / "7wonders-tracker-server.log"  # of a server started here
@@ -141,6 +142,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--seek", action="store_true", help="join an open BGA table first, when you press ENTER: the fewest seats, any the engine plays")
     ap.add_argument("--saved", help="a saved game's id: show one of its turns instead of following BGA")
     ap.add_argument("--step", type=int, help="with --saved: the log index of the turn (default: the last turn you played)")
+    ap.add_argument("--still", action="store_true", help="no motion in the scenes")
     ap.add_argument("--end", action="store_true", help="with --saved: the end of the game")
     args = ap.parse_args(argv)
     if args.end and (args.saved is None or args.step is not None):
@@ -158,7 +160,7 @@ def main(argv: list[str] | None = None) -> None:
             server = start_server(client)
         catalog = Catalog.from_reply(client.get("/api/catalog"))
         review = review_game(client, args.saved, args.step, args.end) if args.saved else None
-        show(App(client, catalog, review, seek=args.seek))
+        show(App(client, catalog, review, seek=args.seek, still=args.still))
     except ServerDown as error:
         sys.exit(f"No tracker server at {args.server}: {error}")
     except ServerError as error:
@@ -730,6 +732,9 @@ class Seek:
     next_at: float | None = None  # when a failed read is tried again
     read_at: float | None = None
     over: bool = False  # not looking: ENTER starts
+    tables: list[tuple[str, int, bool]] = field(default_factory=list)  # open tables: id, seats, whether the engine plays it
+    berths: dict[str, int] = field(default_factory=dict)  # table id -> its ship's place on the screen, kept while it is open
+    seated: tuple[int, int] | None = None  # once joined: seats taken, of how many
 
 
 @dataclass
@@ -763,6 +768,9 @@ class Model:
     history: dict[int, list[float]] = field(default_factory=dict)  # log index of a turn -> every seat's chance at its start
     details: bool = False  # SPACE is held: show every number
     holds: bool = False  # the terminal reports a key let go
+    still: bool = False  # no motion
+    title: str = ""  # the advice in large letters now, and since when
+    title_since: float = -math.inf
 
 
 def question(model: Model) -> tuple[str, str, dict] | None:
@@ -1074,12 +1082,12 @@ def big_title(title: str, width: int) -> list[Line] | None:
     return None
 
 
-def scene_lines(board: tuple[str, str], width: int) -> list[Line]:
-    """The wonder's scene, centred; a narrower window loses its edges."""
+def scene_lines(rows: scene_motion.Rows, width: int) -> list[Line]:
+    """A scene, centred; a narrower window loses its edges."""
     left = max(0, (width - wonder_scenes.WIDTH) // 2)
     first = max(0, (wonder_scenes.WIDTH - width) // 2)
     lines: list[Line] = []
-    for row in wonder_scenes.scene(*board):
+    for row in rows:
         line: Line = [(" " * left, "")]
         for key, cells in itertools.groupby(row[first : first + width], key=lambda cell: cell[1]):
             line.append(("".join(char for char, _ in cells), key))
@@ -1179,7 +1187,9 @@ MARGIN = 2
 SPACING = 9  # the priority of blank lines: the first to go
 Section = tuple[int, list[Line]]
 GAP: Section = (SPACING, [[]])
-LOBBY_BOARD = ("Halikarnassos", "night")  # before a table is found
+LOBBY_BOARD = scene_motion.LIGHTHOUSE  # before a table is found
+MOTION_WRAP_S = 3600.0  # keeps the motion's sines exact however long the clock has run
+SETTLE_S = 1.0  # how long new advice's letters take to settle
 
 
 def render(model: Model, width: int, height: int, now: float) -> list[Line]:
@@ -1232,9 +1242,11 @@ def screen_sections(model: Model, width: int, now: float, scene: bool, large: bo
     if model.details and model.view is not None and model.game is not None and model.state_error is None:
         if asked is None or asked[0] != "sides":
             return detail_sections(model, width, now)
-    top: list[Section] = [(1, scene_lines(board_shown(model), width))] if scene else []
+    seconds = None if model.still else now % MOTION_WRAP_S
     if model.phase not in ("following", "review"):
-        return top + [GAP, (0, lobby_lines(model, width, now))]
+        top = [(1, scene_lines(lobby_scene(model, seconds), width))] if scene else []
+        return top + lobby_sections(model, width, now, large)
+    top = [(1, scene_lines(scene_motion.frame(board_shown(model), seconds), width))] if scene else []
     if model.state_error:
         return top + [GAP, (0, [centred([(model.state_error, "loss")], width)])]
     if model.game is None or model.view is None:
@@ -1244,6 +1256,15 @@ def screen_sections(model: Model, width: int, now: float, scene: bool, large: bo
     if model.view["next"] == "game_over":
         return top + end_sections(model, width, large)
     return top + advice_sections(model, width, now, large) + [GAP, (3, seat_lines(model, width))]
+
+
+def berths(kept: dict[str, int], tables: list[tuple[str, int, bool]]) -> dict[str, int]:
+    """A place at sea for each open table, the joinable ones first where
+    there are more tables than places. A table keeps its place."""
+    shown = [table for table, _, _ in sorted(tables, key=lambda table: not table[2])][: len(scene_motion.BERTHS)]
+    places = {table: kept[table] for table in shown if table in kept}
+    free = (place for place in range(len(scene_motion.BERTHS)) if place not in places.values())
+    return places | {table: next(free) for table in shown if table not in places}
 
 
 def can_seek(model: Model) -> bool:
@@ -1286,37 +1307,96 @@ def trouble_lines(model: Model) -> list[Line]:
     return [[(" " * MARGIN + trouble, "loss")] for trouble in troubles if trouble]
 
 
-def lobby_lines(model: Model, width: int, now: float) -> list[Line]:
+def lobby_scene(model: Model, seconds: float | None) -> scene_motion.Rows:
+    """The lighthouse: its beam turns while a table is looked for or waited
+    for, and stays on your ship once you have a seat."""
+    seek = model.seek
+    if model.phase == "joined":
+        size = seek.seated[1] if seek is not None and seek.seated else 3
+        return scene_motion.lighthouse("fixed", [scene_motion.Ship(0, size, True)], seconds)
+    if model.phase == "choosing" or seek is not None and seek.over:
+        return scene_motion.lighthouse("dark", [], seconds)
+    ships = [scene_motion.Ship(seek.berths[table], seats, joinable) for table, seats, joinable in seek.tables if table in seek.berths] if seek is not None else []
+    return scene_motion.lighthouse("turning", ships, seconds)
+
+
+def lobby_sections(model: Model, width: int, now: float, large: bool) -> list[Section]:
     """Before a table is followed: what is being waited for."""
     seek = model.seek
-    lines: list[Line]
+    title, lines = "Waiting", list[Line]()
     if model.phase == "choosing":
-        lines = [[(f"you sit at {len(model.tables)} tables, which one?", "accent")], []]
+        title = "Which one"
         for index, table in enumerate(model.tables[:9]):
             kind = "turn-based" if table.turn_based else "real-time"
             lines.append([(f"{index + 1}  ", "accent"), (f"{table.players} players, {kind}", "bright"), (f"  table {table.id}", "secondary")])
     elif model.phase == "finding":
-        lines = [[("waiting for a table", "accent")], [], [("Join or create a 7 Wonders table on BGA, and it shows up here.", "normal")]]
+        lines.append([("Join or create a 7 Wonders table on BGA, and it shows up here.", "normal")])
         if model.find_error:
             lines.append([(model.find_error, "loss")])
         elif model.find_next_at is not None:
             lines.append([(f"next check in {ago(now, model.find_next_at)}", "secondary")])
-    else:
-        assert seek is not None or model.phase == "joined"
-        title = "waiting for the table to start" if model.phase == "joined" else "ready when you are" if model.seek is not None and model.seek.over else "looking for a table to join"
-        lines = [[(title, "accent")], []]
-        if seek is not None:
-            lines.append([(seek.doing, "normal")])
-            if seek.detail:
-                lines.append([(seek.detail, "secondary")])
-            if seek.error:
-                wait = f", trying again in {ago(now, seek.next_at)}" if seek.next_at and not seek.over else ""
-                lines.append([(seek.error + wait, "loss")])
-            if seek.join_error:
-                lines.append([(seek.join_error, "loss")])
-            if seek.read_at and not seek.over:
-                lines.append([(f"BGA read {ago(seek.read_at, now)} ago", "secondary")])
-    return [centred(line, width) for line in lines]
+    elif seek is not None:
+        title = "Ready" if seek.over else "Seated" if model.phase == "joined" else "Looking"
+        if model.phase == "joined" and seek.seated and not seek.over:
+            lines += [*seat_marks(*seek.seated), []]
+        lines.append([(seek.doing, "normal")])
+        if seek.detail:
+            lines.append([(seek.detail, "secondary")])
+        if seek.error:
+            wait = f", trying again in {ago(now, seek.next_at)}" if seek.next_at and not seek.over else ""
+            lines.append([(seek.error + wait, "loss")])
+        if seek.join_error:
+            lines.append([(seek.join_error, "loss")])
+        if seek.read_at and not seek.over:
+            lines.append([(f"BGA read {ago(seek.read_at, now)} ago", "secondary")])
+        if seek.berths and model.phase == "seeking" and not seek.over:
+            lines += [[], [("each ship is an open table, the bright ones you can join", "muted")]]
+        if seek.over:
+            lines += [[], [("press ENTER to light the lamp", "accent")]]
+    head = big_title(title, width) if large else None
+    return [GAP, (0, head or [centred([(title.upper(), "accent")], width)]), GAP, (0, [centred(line, width) for line in lines])]
+
+
+def seat_marks(filled: int, seats: int) -> list[Line]:
+    """A table's seats, the taken ones lit."""
+    taken = [seat < filled for seat in range(seats)]
+    lines: list[Line] = []
+    for full, empty in ((".---.", ".---."), ("( @ )", "(   )"), ("'---'", "'---'")):
+        line: Line = []
+        for seat, on in enumerate(taken):
+            line.append((("   " if seat else "") + (full if on else empty), "accent" if on else "muted"))
+        lines.append(line)
+    return lines
+
+
+def watch_title(model: Model, now: float) -> None:
+    """Note when the advice names another move, for ``settling``."""
+    title = ""
+    asked = question(model)
+    if asked is not None and asked[0] == "search" and model.search is not None and model.search.actions and model.game is not None:
+        verb, name, _ = headline(model.catalog, model.search.actions[pick(model.search)], model.game)
+        title = f"{verb} {name}"
+    if title != model.title:
+        model.title, model.title_since = title, now
+
+
+def settling(lines: list[Line], seconds: float, width: int) -> list[Line]:
+    """Large letters ``seconds`` after they changed: they settle from left to
+    right out of loose dots, then stay as they are."""
+    if seconds >= SETTLE_S:
+        return lines
+    settled: list[Line] = []
+    for y, line in enumerate(lines):
+        chars, column = [], 0
+        for text, style in line:
+            for char in text:
+                grain = (column * 7 + y * 13) % 10 / 10
+                left = 1.6 * seconds / SETTLE_S - 0.9 * column / width - 0.4 * grain  # below 0: not here yet
+                loose = char != " " and left < 0.3
+                chars.append((" " if left < 0 else ".:;+"[int(left / 0.3 * 4)] if loose else char, "secondary" if loose else style))
+                column += 1
+        settled.append([("".join(char for char, _ in group), style) for style, group in ((style, list(group)) for style, group in itertools.groupby(chars, key=lambda cell: cell[1]))])
+    return settled
 
 
 def title_sections(verb: str, title: str, band: str, width: int, large: bool) -> list[Section]:
@@ -1354,7 +1434,10 @@ def advice_sections(model: Model, width: int, now: float, large: bool) -> list[S
     if search.results and search.results[lead] is not None:
         win, points = eased(search, lead, "win"), eased(search, lead, "points")
         worth = [f"{percent(win)} to win", f"{points:.0f} points"]
-    return title_sections(verb, title, BAND_SEP.join([*worth, detail]), width, large) + [GAP, (2, move_lines(model, search, lead, width, now))]
+    sections = title_sections(verb, title, BAND_SEP.join([*worth, detail]), width, large)
+    if large and not model.still:
+        sections[0] = (0, settling(sections[0][1], now - model.title_since, width))
+    return sections + [GAP, (2, move_lines(model, search, lead, width, now))]
 
 
 def eased(found: Search | Sides, i: int, name: str) -> float:
@@ -1705,9 +1788,9 @@ class App:
     following one, each question's stream) run in daemon threads and post
     events to ``inbox``; a stopped worker's late events are told apart by key."""
 
-    def __init__(self, client: Client, catalog: Catalog, review: dict | None, seek: bool = False):
+    def __init__(self, client: Client, catalog: Catalog, review: dict | None, seek: bool = False, still: bool = False):
         self.client = client
-        self.model = Model(catalog)
+        self.model = Model(catalog, still=still)
         self.inbox: queue.Queue[tuple] = queue.Queue()
         self.stops: dict[str, threading.Event] = {}  # one per running worker role
         self.asked: str | None = None  # the key of the question being streamed
@@ -1743,6 +1826,7 @@ class App:
                 return
             tick = time.monotonic()
             ease_model(self.model, tick - last)
+            watch_title(self.model, time.time())
             last = tick
             if styles.use(screen, board_shown(self.model)) or screen.getmaxyx() != size or curses.KEY_RESIZE in codes:
                 size = screen.getmaxyx()
@@ -1874,6 +1958,8 @@ class App:
             seek.read_at, seek.error, seek.next_at = now, None, None
         for name, value in change.items():
             setattr(seek, name, value)
+        if "tables" in change:
+            seek.berths = berths(seek.berths, seek.tables)
 
     def watch_joined(self, me: str, table: LobbyTable, show: bool) -> None:
         """Wait for a table the user sits at to start, showing its page in
@@ -2035,7 +2121,7 @@ class App:
         self.stop_all()
         self.asked = None
         self.ticket += 1  # the last game's streams no longer count
-        self.model = Model(self.model.catalog, phase="seeking", me=self.model.me, seek=Seek(), holds=self.model.holds)
+        self.model = Model(self.model.catalog, phase="seeking", me=self.model.me, seek=Seek(), holds=self.model.holds, still=self.model.still)
         self.spawn("find", self.seek_loop)
 
     def seek_loop(self, stop: threading.Event) -> None:
@@ -2070,15 +2156,16 @@ class App:
             self.post("found", lobby.me, [table.playing() for table in tables])
             return True
         if state == "waiting":
-            self.post("seek", {"read": True, "doing": f"you sit at a {tables[0].seats}-player table"})
+            self.post("seek", {"read": True, "doing": f"you sit at a {tables[0].seats}-player table", "seated": (tables[0].filled, tables[0].seats)})
             self.post("joined", lobby.me, tables[0], False)
             return True
         if state == "blocked":
             self.post("seek", {"read": True, "doing": "you sit at a real-time table of another game: not joining one", "detail": None})
             return False
         playable = [table for table in lobby.open if rejection(table) is None]
+        self.post("seek", {"tables": [(table.id, table.seats, table in playable) for table in lobby.open]})
         table = choose(lobby.open, refused)
-        detail = f"{len(lobby.open)} open, {len(playable)} the engine plays"
+        detail = f"{len(lobby.open)} table{'s' * (len(lobby.open) != 1)} open, {len(playable)} you can join"
         if table is None:
             self.post("seek", {"read": True, "doing": "no table to join yet", "detail": detail})
             return False
@@ -2093,7 +2180,7 @@ class App:
             return False
         # Labelled at once, before anything reads the table (see bga_own).
         bga_own.add(lobby.me, table.id)
-        self.post("seek", {"doing": f"joined a {table.seats}-player table", "detail": None})
+        self.post("seek", {"doing": f"joined a {table.seats}-player table", "detail": None, "seated": (table.filled + 1, table.seats)})
         self.post("joined", lobby.me, table, True)
         return True
 
@@ -2121,7 +2208,7 @@ class App:
                 self.post("seek", {"doing": "the table you joined is gone (cancelled, or you left it)", "over": True})
                 return
             if row is not None:
-                self.post("seek", {"read": True, "doing": f"{row.filled} of {row.seats} seated, {row.status}"})
+                self.post("seek", {"read": True, "doing": f"{row.filled} of {row.seats} at the table", "seated": (row.filled, row.seats)})
             stop.wait(interval)
         if not stop.is_set():
             self.post("seek", {"doing": "the table did not start in 12 hours", "over": True})
