@@ -55,7 +55,7 @@ pub fn check_ids(state: &GameState, log: &Log) -> Result<(), TrackError> {
 fn leaders_of(step: &Step) -> Vec<LeaderId> {
     let named = |plays: &[LeaderPlay]| plays.iter().filter_map(|play| play.leader).collect();
     match step {
-        Step::Draft { hand, keep } => hand.iter().copied().chain([*keep]).collect(),
+        Step::Draft { hand, keep } => hand.iter().copied().chain(*keep).collect(),
         Step::Recruit { hand, plays, drawn } => hand
             .iter()
             .chain(drawn)
@@ -160,12 +160,16 @@ fn read_draft(state: &GameState, log: &Log) -> Result<Vec<Vec<Sighting>>, TrackE
             message: message.into(),
         };
         match step {
-            Step::Draft { hand, keep } if index < DRAFT_ROUNDS => seen.push(Sighting {
-                round: index,
-                leaders: hand.clone(),
-                keep: Some(*keep),
-                step: index,
-            }),
+            Step::Draft { hand, keep } if index < DRAFT_ROUNDS => match keep {
+                Some(keep) => seen.push(Sighting {
+                    round: index,
+                    leaders: hand.clone(),
+                    keep: Some(*keep),
+                    step: index,
+                }),
+                None if log.leaders_unseen && hand.is_empty() => {}
+                None => return Err(fail("which leader did you keep?")),
+            },
             Step::Draft { .. } => return Err(fail("the leader draft has four rounds")),
             _ if index < DRAFT_ROUNDS => {
                 return Err(fail(
@@ -306,7 +310,7 @@ fn owned_leaders(
         .map(|seat| draw_step(state, log, seat))
         .collect();
     for (step, seat, leader) in revealed(log, players) {
-        if seat == log.viewer {
+        if log.sees_leaders_of(seat) {
             continue;
         }
         let name = state.leader_def(leader).name;
@@ -448,13 +452,16 @@ fn recruit_hands(log: &Log) -> impl Iterator<Item = (usize, &[LeaderId])> {
     logged.chain(pending)
 }
 
-/// The leaders of the Leaders deck: the standard ones, without Cities'.
+/// The leaders of the Leaders deck: the standard ones, with the Expert ones
+/// when they are in play, without Cities'.
 fn deck(state: &GameState) -> Vec<LeaderId> {
+    let expert = state.config.expansions.expert_leaders;
+    let in_deck = |expansion: &str| expansion.is_empty() || expert && expansion == "leaders-expert";
     state
         .leaders
         .all()
         .iter()
-        .filter(|def| !def.name.is_empty() && def.expansion.is_empty())
+        .filter(|def| !def.name.is_empty() && in_deck(def.expansion))
         .map(|def| def.id)
         .collect()
 }
@@ -589,7 +596,9 @@ pub fn replay_between(
             let GamePhase::LeaderRecruitment { .. } = state.phase else {
                 return Err(expected_step(state));
             };
-            check_hand(state, log.viewer, hand)?;
+            if log.sees_leaders_of(log.viewer) {
+                check_hand(state, log.viewer, hand)?;
+            }
             leader_step(state, log, index, plays)
         }
         Step::LeaderPower { plays } => power(state, log, index, plays),
@@ -732,7 +741,8 @@ fn swap_affordable(
     let mut spares = spares.into_iter();
     for leader in held.iter().filter(|leader| affordable(leader)) {
         let name = state.leader_def(*leader).name;
-        let spare = match (seat == log.viewer || known.contains(leader), spares.next()) {
+        let seen = log.sees_leaders_of(seat) || known.contains(leader);
+        let spare = match (seen, spares.next()) {
             (false, Some(spare)) => spare,
             _ => {
                 return Err(format!(
@@ -888,7 +898,7 @@ pub fn patch_draws(
             .filter(|leader| !before[seat].contains(leader))
             .copied()
             .collect();
-        let viewer = seat == log.viewer as usize;
+        let viewer = log.sees_leaders_of(seat as PlayerId);
         if viewer && drawn.len() != logged.len() {
             return Err(format!(
                 "you drew {} leaders here, not {}",

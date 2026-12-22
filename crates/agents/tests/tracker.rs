@@ -12,7 +12,8 @@ use engine::actions::{
     legal_actions,
 };
 use engine::rules::{
-    advance, advance_leader_recruitment, decline_discard_build, setup, setup_with_leaders,
+    LEADERS_STARTING_COINS, advance, advance_leader_recruitment, decline_discard_build, setup,
+    setup_with_leaders,
 };
 use engine::schema_v3::{action_tensors_v3, observation_tensor_v3};
 use engine::scoring::score_breakdown;
@@ -33,11 +34,16 @@ fn new_game(players: u8, sides: WonderSidePolicy, seed: u64) -> GameState {
     .unwrap()
 }
 
-/// A Leaders game on the given boards, clockwise from seat 0.
+/// A Leaders game on the given boards, clockwise from seat 0. Odd seeds
+/// shuffle in the Expert leaders.
 fn new_leaders_game(boards: &[(&str, WonderSide)], seed: u64) -> GameState {
     let content = BaseContent::build();
     let mut config = GameConfig::standard(boards.len() as u8);
-    config.expansions = ExpansionSet::LEADERS;
+    config.expansions = ExpansionSet {
+        expert_leaders: seed % 2 == 1,
+        ..ExpansionSet::LEADERS
+    };
+    config.starting_coins = LEADERS_STARTING_COINS;
     let ids = boards
         .iter()
         .map(|&(name, side)| content.wonders.find(name, side).expect("board exists"))
@@ -94,7 +100,7 @@ fn log_leader_step(state: &GameState, viewer: PlayerId, joint: &[LeaderPlayerAct
             .expect("the viewer keeps a leader each draft round");
         return Step::Draft {
             hand: me.leader_draft.clone(),
-            keep,
+            keep: Some(keep),
         };
     }
     let plays = joint
@@ -370,6 +376,8 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
         steps: Vec::new(),
         hand: None,
         leaders,
+        expert_leaders: state.config.expansions.expert_leaders,
+        leaders_unseen: false,
         leader_hand: None,
         pile: None,
         fill_seed: None,
@@ -421,6 +429,17 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
     log.pile = None;
     let context = format!("{label} end");
     assert_same_view(&state, &rebuild(&state, &log, &context), None, &context);
+    if leaders {
+        // What anyone watching knows is enough for the final scores.
+        let watched = rebuild(&state, &from_outside(&log), &format!("{context}, watched"));
+        for seat in 0..state.num_players() as PlayerId {
+            assert_eq!(
+                score_breakdown(&watched, seat),
+                score_breakdown(&state, seat),
+                "{context}: seat {seat} as watched"
+            );
+        }
+    }
     let mut turns = 0;
     for step in &log.steps {
         match step {
@@ -436,6 +455,50 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
     }
     seen.extra_turns = turns - 18;
     seen
+}
+
+/// The log as someone who sits at no seat sees it: no hands, no draft, and
+/// the viewer's face-down plays hidden like everyone's.
+fn from_outside(log: &Log) -> Log {
+    let hide = |plays: &[LeaderPlay]| -> Vec<LeaderPlay> {
+        let face_up = [LeaderPlayKind::Recruit, LeaderPlayKind::Entomb];
+        plays
+            .iter()
+            .map(|play| LeaderPlay {
+                leader: play.leader.filter(|_| face_up.contains(&play.kind)),
+                ..play.clone()
+            })
+            .collect()
+    };
+    let steps = log.steps.iter().map(|step| match step {
+        Step::Turn { plays, .. } => Step::Turn {
+            hand: None,
+            plays: plays
+                .iter()
+                .map(|play| Play {
+                    card: play.card.filter(|_| play.kind == PlayKind::Build),
+                    ..play.clone()
+                })
+                .collect(),
+            drawn: Vec::new(),
+        },
+        Step::Draft { .. } => Step::Draft {
+            hand: Vec::new(),
+            keep: None,
+        },
+        Step::Recruit { plays, .. } => Step::Recruit {
+            hand: Vec::new(),
+            plays: hide(plays),
+            drawn: Vec::new(),
+        },
+        Step::LeaderPower { plays } => Step::LeaderPower { plays: hide(plays) },
+        Step::DiscardBuild { .. } => step.clone(),
+    });
+    Log {
+        steps: steps.collect(),
+        leaders_unseen: true,
+        ..log.clone()
+    }
 }
 
 /// Set the viewer's pending hand for the step about to be played. Returns
@@ -579,6 +642,8 @@ fn rebuilds_games_with_declined_discard_builds() {
             steps: Vec::new(),
             hand: None,
             leaders: false,
+            expert_leaders: false,
+            leaders_unseen: false,
             leader_hand: None,
             pile: None,
             fill_seed: None,
@@ -632,6 +697,8 @@ fn rebuilds_games_in_bgas_order_at_an_ages_end() {
             steps: Vec::new(),
             hand: None,
             leaders: false,
+            expert_leaders: false,
+            leaders_unseen: false,
             leader_hand: None,
             pile: None,
             fill_seed: None,
@@ -786,6 +853,8 @@ fn rebuilds_the_table_before_a_step() {
         steps: Vec::new(),
         hand: None,
         leaders: false,
+        expert_leaders: false,
+        leaders_unseen: false,
         leader_hand: None,
         pile: None,
         fill_seed: None,
@@ -866,6 +935,8 @@ fn first_turn_log(state: &GameState, hand: Vec<CardId>, plays: Vec<Play>) -> Log
         }],
         hand: None,
         leaders: false,
+        expert_leaders: false,
+        leaders_unseen: false,
         leader_hand: None,
         pile: None,
         fill_seed: None,
@@ -1062,6 +1133,8 @@ fn drafted_log() -> (GameState, Log) {
         steps: Vec::new(),
         hand: None,
         leaders: true,
+        expert_leaders: state.config.expansions.expert_leaders,
+        leaders_unseen: false,
         leader_hand: None,
         pile: None,
         fill_seed: None,
@@ -1090,7 +1163,10 @@ fn rejects_leader_logs_no_game_fits() {
         panic!("the draft comes first")
     };
     let first_round = |hand: Vec<LeaderId>, keep: LeaderId| Log {
-        steps: vec![Step::Draft { hand, keep }],
+        steps: vec![Step::Draft {
+            hand,
+            keep: Some(keep),
+        }],
         ..log.clone()
     };
 
@@ -1112,11 +1188,11 @@ fn rejects_leader_logs_no_game_fits() {
         .map(|seat| LeaderPlay {
             seat,
             kind: LeaderPlayKind::Recruit,
-            leader: Some(if seat == 1 {
+            leader: if seat == 1 {
                 keep
             } else {
-                state.players[seat as usize].leader_hand[0]
-            }),
+                Some(state.players[seat as usize].leader_hand[0])
+            },
             coins_left: 0,
             coins_right: 0,
         })
@@ -1172,6 +1248,8 @@ fn rebuilds_spectator_logs_with_babylon_and_halikarnassos() {
             steps: Vec::new(),
             hand: None,
             leaders: false,
+            expert_leaders: false,
+            leaders_unseen: false,
             leader_hand: None,
             pile: None,
             fill_seed: None,

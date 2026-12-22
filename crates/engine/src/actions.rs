@@ -1119,7 +1119,9 @@ pub(crate) fn apply_payment(state: &mut GameState, player: PlayerId, plan: &Paym
     }
     let p = state.player_mut(player);
     if p.trade_refund {
-        let sellers = u16::from(plan.coins_left > 0) + u16::from(plan.coins_right > 0);
+        // The card says neighbours; BGA also counts the bank (Bilkis).
+        let paid = [plan.coins_left > 0, plan.coins_right > 0, plan.bank > 0];
+        let sellers = paid.into_iter().map(u16::from).sum();
         p.gain_from_bank(sellers);
     }
 }

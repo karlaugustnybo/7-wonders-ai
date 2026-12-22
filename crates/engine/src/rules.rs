@@ -223,6 +223,10 @@ fn deal_wonders(
     boards
 }
 
+/// Coins each player starts a Leaders game with, in place of the base game's
+/// 3 (`GameConfig::starting_coins`).
+pub const LEADERS_STARTING_COINS: u16 = 6;
+
 /// Leaders each player drafts.
 const LEADERS_PER_PLAYER: usize = 4;
 
@@ -461,6 +465,14 @@ pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameE
         }
         GamePhase::DiscardBuild { age, turn } => {
             resolve_discard_build(state, joint)?;
+            if turn == 0 {
+                // Solomon builds before the Age's first turn. The rules do not
+                // say whether that is Olympia (Night)'s first card of the Age;
+                // on BGA it is not, and the power still waits.
+                for p in &mut state.players {
+                    p.built_card_this_age = false;
+                }
+            }
             // A Forging Agency may still be waiting for its build.
             after_step(state, age, turn)
         }
@@ -480,8 +492,9 @@ pub fn advance(state: &mut GameState, joint: &JointAction) -> Result<bool, GameE
     }
 }
 
-/// A new turn (or recruitment) begins: Berenice's extra coin is due again.
-/// The steps a turn opens (powers, discard builds, conflicts) belong to it.
+/// A new turn begins: Berenice's extra coin is due again. The steps a turn
+/// opens (powers, discard builds, conflicts) belong to it, and so, as on
+/// BGA, does the recruitment that follows an Age's last turn.
 fn start_bank_turn(state: &mut GameState) {
     for p in &mut state.players {
         p.bank_bonus_used = false;
@@ -637,7 +650,6 @@ pub fn advance_leader_recruitment(
         _ => return Err(GameError::WrongPhase),
     };
 
-    start_bank_turn(state);
     resolve_leader_actions(state, joint)?;
 
     // Before Age III each player holds 2 leaders and recruits 1; the other

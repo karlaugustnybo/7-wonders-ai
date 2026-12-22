@@ -45,7 +45,9 @@ use engine::edifice::EdificeRegistry;
 use engine::leaders::LeaderRegistry;
 use engine::payment::FreeReason;
 use engine::rng::RngState;
-use engine::rules::{TURNS_PER_AGE, advance, decline_discard_build, setup_with_leaders};
+use engine::rules::{
+    LEADERS_STARTING_COINS, TURNS_PER_AGE, advance, decline_discard_build, setup_with_leaders,
+};
 use engine::state::{GameConfig, GamePhase, GameState};
 use engine::types::{Age, CardColor, CardId, Direction, LeaderId, PlayerId, Seed, WonderId};
 use engine::wonders::WonderRegistry;
@@ -98,8 +100,12 @@ pub enum Step {
         card: Option<CardId>,
     },
     /// A leader draft round: the viewer keeps `keep` from `hand` and passes
-    /// the rest. What the other seats keep is hidden.
-    Draft { hand: Vec<LeaderId>, keep: LeaderId },
+    /// the rest. What the other seats keep is hidden. With
+    /// [`Log::leaders_unseen`] the hand is empty and `keep` None.
+    Draft {
+        hand: Vec<LeaderId>,
+        keep: Option<LeaderId>,
+    },
     /// The recruitment before an age. `hand` is the viewer's leaders before
     /// playing.
     Recruit {
@@ -148,6 +154,11 @@ pub struct Log {
     pub hand: Option<Vec<CardId>>,
     /// Played with the Leaders expansion.
     pub leaders: bool,
+    /// The Expert leaders are shuffled into the Leaders deck.
+    pub expert_leaders: bool,
+    /// Watched from outside: no seat's draft, leader hand or draws are
+    /// logged, the viewer's included.
+    pub leaders_unseen: bool,
     /// The viewer's leaders on the leader step now being played, not yet in
     /// `steps`: the draft hand they pick from, or the leaders they hold at a
     /// recruitment.
@@ -164,6 +175,13 @@ pub struct Log {
     /// Halikarnassos picks from the discard pile at an age's end, and so may
     /// add to it. The official rules, and the engine, have the pick first.
     pub last_card_first: bool,
+}
+
+impl Log {
+    /// Whether the log knows the leaders `seat` holds.
+    fn sees_leaders_of(&self, seat: PlayerId) -> bool {
+        seat == self.viewer && !self.leaders_unseen
+    }
 }
 
 /// Why a log cannot be a real game, and the step that shows it (`steps.len()`
@@ -238,6 +256,10 @@ fn track_until(
     let mut config = GameConfig::standard(players as u8);
     config.forced_wonders = Some(log.wonders.clone());
     config.expansions.leaders = log.leaders;
+    if log.leaders {
+        config.starting_coins = LEADERS_STARTING_COINS;
+    }
+    config.expansions.expert_leaders = log.expert_leaders;
     let mut state = setup_with_leaders(
         config,
         cards,

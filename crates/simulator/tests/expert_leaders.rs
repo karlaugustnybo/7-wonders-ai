@@ -258,3 +258,59 @@ fn science_leaders_score_their_share_of_the_best_assignment() {
     assert_eq!(score("Enheduanna", [3, 1, 1], 0), (18, 7));
     assert_eq!(score("Enheduanna", [0, 0, 0], 0), (0, 0));
 }
+
+/// On BGA the bank counts as a seller too (Bilkis); the card names neighbours.
+#[test]
+fn hatshepsut_pays_back_once_per_seller() {
+    use engine::actions::{Action, PlayerAction, legal_actions};
+    let mut paid_back = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let mut state = game(3, seed, true);
+        while state.phase.is_leader_phase() {
+            let joint = passive(&state);
+            advance_leader_recruitment(&mut state, &joint).expect("leaders");
+        }
+        let p = state.player_mut(0);
+        p.coins = 12;
+        p.trade_refund = true;
+        p.bank_purchase = true;
+        for action in legal_actions(&state, 0) {
+            let Action::BuildCard { card, payment, .. } = &action else {
+                continue;
+            };
+            let effects = &state.card_def(*card).effects;
+            if effects
+                .iter()
+                .any(|e| matches!(e, engine::effects::Effect::Coins(_)))
+            {
+                continue;
+            }
+            let sellers = [
+                payment.coins_left > 0,
+                payment.coins_right > 0,
+                payment.bank > 0,
+            ];
+            let sellers = sellers.into_iter().filter(|&sold| sold).count() as u16;
+            let mut after = state.clone();
+            let others = (1..3).map(|player| PlayerAction {
+                player,
+                action: legal_actions(&state, player)
+                    .into_iter()
+                    .find(|a| matches!(a, Action::Discard { .. }))
+                    .expect("a card can be sold"),
+            });
+            let mut joint = vec![PlayerAction {
+                player: 0,
+                action: action.clone(),
+            }];
+            joint.extend(others);
+            engine::rules::advance(&mut after, &joint).expect("build");
+            assert_eq!(after.player(0).coins, 12 - payment.coins + sellers);
+            paid_back.insert(sellers);
+        }
+    }
+    assert!(
+        paid_back.contains(&0) && paid_back.contains(&1),
+        "{paid_back:?}"
+    );
+}

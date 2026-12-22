@@ -66,6 +66,7 @@ BGA_CARD_TYPES = {
     # either way, mirrored, so this mapping also passes hands the way BGA does.
     19: 19, 20: 18,
 }
+BANK = "0"  # the payee of a resource bought from the bank (Bilkis)
 STATE_PLAY = 35  # seats choose their cards
 STATE_DISCARD_BUILD = 36
 TURNS = 18  # six per age
@@ -192,7 +193,7 @@ def fitted_board(record: dict, notes: list[dict], cycle: list[str], board: dict[
     return fits[0]
 
 
-def replay(game: dict, before: int | None = None, fill_seed: int | None = None):
+def replay(game: dict, before: int | None = None, fill_seed: int | None = None, step_tuple=None, **variant):
     """The engine's state after ``game`` (or just before step ``before``).
     The face-down cards are the tracker's guess: lowest ids first, or a
     uniform draw seeded by ``fill_seed`` (keep it fixed across one game's
@@ -201,11 +202,13 @@ def replay(game: dict, before: int | None = None, fill_seed: int | None = None):
     covers it, else a card that cost nothing: clear the flag the engine
     refuses and try again. Raises ValueError(step, message) when no game fits.
     A whole game must also end on BGA's final scores, which checks the
-    seating, boards and builds the log only implies."""
+    seating, boards and builds the log only implies. An expansion
+    (``bga_leaders``) passes its own ``step_tuple`` and ``track`` flags."""
+    as_tuple = step_tuple or base_step_tuple
     for _ in range(RETRIES_MAX):
         try:
             state = py7wonders.track(
-                game["wonders"], 0, [step_tuple(s) for s in game["steps"]], None, before=before, fill_seed=fill_seed
+                game["wonders"], 0, [as_tuple(s) for s in game["steps"]], None, before=before, fill_seed=fill_seed, **variant
             )
             if before is None:
                 # Both None (no final score from BGA, an unfinished rebuild)
@@ -242,6 +245,9 @@ def step_tuple(step: dict) -> tuple:
         return ("discard_build", step["seat"], step["card"])
     plays = [(p["seat"], p["kind"], p["card"], p["left"], p["right"], p["olympia"]) for p in step["plays"]]
     return ("turn", None, plays, [])
+
+
+base_step_tuple = step_tuple
 
 
 def seat_ring(record: dict, notes: list[dict]) -> list[str]:
@@ -362,6 +368,8 @@ def raw_purchases(args: dict, name_id: dict[str, str]):
     behind a play's coins."""
     trades = ((args.get("with") or {}).get("args") or {}).get("trades")
     for trade in (trades or {}).get("args", {}).values():
+        if "player" not in trade["args"]:
+            continue  # bought from the bank
         icons = re.findall(r"sicon_(\w)", trade["args"]["ress"])
         if icons and set(icons) <= set("WSCO"):
             cost = int(re.match(r"\d+", str(trade["args"]["cost"])).group())
@@ -450,6 +458,8 @@ def turns(notes: list[dict], seat: dict[str, int], declines: bool = False):
             entry["kind"] = "build"
         elif kind == "coinFromTo":
             for transfer in args["list"]:
+                if str(transfer["to"]) == BANK:
+                    continue  # the engine prices the bank's resource itself
                 payer, payee = seat[str(transfer["from"])], seat[str(transfer["to"])]
                 side = neighbour_side(payer, payee, len(seat))
                 entry = plays.setdefault(payer, {})

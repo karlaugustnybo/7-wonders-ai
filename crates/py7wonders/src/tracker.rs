@@ -53,7 +53,7 @@ type LeaderPlayTuple = (u8, String, Option<u32>, u16, u16);
 // Python passes each of these by name, so their count does not hurt the call sites.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None, fill_seed=None, last_card_first=false))]
+#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None, fill_seed=None, last_card_first=false, expert_leaders=false, leaders_unseen=false))]
 pub fn track(
     wonders: Vec<u8>,
     viewer: u8,
@@ -65,6 +65,8 @@ pub fn track(
     pile: Option<Vec<u32>>,
     fill_seed: Option<u64>,
     last_card_first: bool,
+    expert_leaders: bool,
+    leaders_unseen: bool,
 ) -> PyResult<PyGameState> {
     if steps.len() > tracker::STEPS_MAX {
         return Err(PyValueError::new_err((
@@ -86,6 +88,8 @@ pub fn track(
         steps,
         hand: hand.map(cards),
         leaders,
+        expert_leaders,
+        leaders_unseen,
         leader_hand: leader_hand.map(leader_ids),
         pile: pile.map(cards),
         fill_seed,
@@ -194,12 +198,12 @@ fn parse_step(step: &Bound<'_, PyAny>) -> Result<Step, String> {
             })
         }
         "draft" => {
-            let (_, hand, keep): (String, Vec<u32>, u32) = step
+            let (_, hand, keep): (String, Vec<u32>, Option<u32>) = step
                 .extract()
                 .map_err(|e| format!("a draft round is (\"draft\", hand, kept leader): {e}"))?;
             Ok(Step::Draft {
                 hand: leader_ids(hand),
-                keep: LeaderId(keep),
+                keep: keep.map(LeaderId),
             })
         }
         "recruit" => {
@@ -480,13 +484,15 @@ type CatalogLeader = (u32, &'static str, Option<u16>, Vec<EffectTuple>);
 /// Leaders deck as `(id, name, cost, effects)` and its boards (Roma, Abu
 /// Simbel) as `(id, name, side)`, both in id order.
 #[pyfunction]
-pub fn leader_catalog() -> (Vec<CatalogLeader>, Vec<CatalogWonder>) {
+#[pyo3(signature = (expert=false))]
+pub fn leader_catalog(expert: bool) -> (Vec<CatalogLeader>, Vec<CatalogWonder>) {
     let content = BaseContent::build();
+    let dealt = |expansion: &str| expansion.is_empty() || expert && expansion == "leaders-expert";
     let leaders = content
         .leaders
         .all()
         .iter()
-        .filter(|def| !def.name.is_empty() && def.expansion.is_empty())
+        .filter(|def| !def.name.is_empty() && dealt(def.expansion))
         .map(|def| {
             let cost = match def.cost {
                 LeaderCost::Coins(coins) => Some(coins),
@@ -596,6 +602,43 @@ fn leader_effect_tuple(effect: &LeaderEffect) -> EffectTuple {
                 colours.join(", ")
             ))
         }
+        LeaderEffect::VictoryTokenNow => {
+            sentence("A military victory token of the current age.".into())
+        }
+        LeaderEffect::ClearDefeats => sentence(
+            "Discard your military defeats; every other player discards a victory token.".into(),
+        ),
+        LeaderEffect::BankBonus(n) => sentence(format!(
+            "{n} more coin with the first ones you take from the bank each turn."
+        )),
+        LeaderEffect::TradeRefund => {
+            sentence("1 coin back per neighbour you buy from, each turn.".into())
+        }
+        LeaderEffect::DeflectDefeats => {
+            sentence("Your military defeats go to the neighbour who won.".into())
+        }
+        LeaderEffect::ScienceSwap => {
+            sentence("At the end, change one science symbol into another.".into())
+        }
+        LeaderEffect::ScienceMostOwned => {
+            sentence("At the end, one more of the science symbol you have most of.".into())
+        }
+        LeaderEffect::VpWithoutDefeats(n) => {
+            sentence(format!("{n} points without military defeats."))
+        }
+        LeaderEffect::VpIfOnlyLeader(n) => {
+            sentence(format!("{n} points if this is your only leader face up."))
+        }
+        LeaderEffect::VpPerTokenPair => {
+            sentence("The value of one token per pair of equal victory tokens.".into())
+        }
+        LeaderEffect::VpIfRichest(n) => {
+            sentence(format!("{n} points with more coins than each neighbour."))
+        }
+        LeaderEffect::VpIfMostCards { category, points } => sentence(format!(
+            "{points} points with more {} cards than each neighbour.",
+            lower(format!("{category:?}"))
+        )),
         LeaderEffect::VpPerThreeCoins(n) => sentence(format!("{n} more point per 3 coins.")),
         LeaderEffect::BankPurchase => {
             sentence("Once a turn, buy any resource from the bank for 1 coin.".into())

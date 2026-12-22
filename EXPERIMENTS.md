@@ -4142,3 +4142,30 @@ for it. The shipped function, its choice scored by a second run of its own:
 +0.7 a game (61); 7p -0.01 ± 0.09 (24). It switches from the leader in
 39-56% of ties and takes 0.06-0.24 s. The val rating does not count it:
 its judge keeps the listed split.
+
+## 2026-12-22: Leaders, groundwork 1 and 2: the Expert deck and BGA's games (local)
+
+The first of the roadmap's Leaders steps, base models being done.
+
+- **The 15 Expert leaders** are in the engine (`expert_leaders`), from the
+  official effects sheet, names and costs from the play.7wonders-online
+  database.
+- **`bga_leaders` reads BGA's Leaders tables.** Of the 1,788 complete train
+  and val tables of the leaders and leaders-expert variants (2026-12-18
+  snapshot; test not opened), **1,662 (93%) replay to BGA's exact final
+  scores**, all 49 leaders and all four new boards among them. Of tables
+  whose boards BGA names, 1,320 of 1,330 train tables did; the 8 whose
+  scores differ are off by one point of coins. Unread: 44 tables with
+  several unknown boards, 27 without a ring of wars, 26 whose board several
+  fits explain.
+- **Rules the real tables settled,** where the printed ones are silent or
+  BGA departs from them (the engine follows BGA):
+  - a card Solomon builds during recruitment is not Olympia (Night)'s first
+    card of the Age;
+  - Hatshepsut also pays back for a resource bought from the bank;
+  - Berenice pays once per turn, and the recruitment after an Age's last
+    turn still belongs to that turn.
+- **A bug in the app:** the tracker started Leaders games with 3 coins in
+  place of 6. Fixed.
+- More Leaders tables wait in the variants with additional boards (about
+  2,150 complete), once those boards are in.
