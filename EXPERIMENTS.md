@@ -3997,3 +3997,24 @@ the other half, in strength per decision:
   and choosing among plans never pays. The network already commits as far
   as its own rollouts can tell. The limit: colours stand in for plans, and
   the rollouts judge them.
+
+## 2026-12-22: Two reviews: can the app get better? Day/Night first (local)
+
+Two fresh reviewers with one neutral brief (gpt-6.3-astra, Opus 5.6)
+answer alike: yes, a little. Astra +10-25 Elo (0-45), Opus +15 (0-40);
+neither sees more in larger networks, more worlds or more training.
+Their ideas, checked against this file: several fills of the hidden cards
+live (Astra; new for live prefixes, but seeing every hand is worth about
+nothing), equal-cost payments (Astra; on review #4's open list), Day/Night
+advice (both; never tested against results), the search's errors fitted to
+real outcomes on the *act* scale (Opus; a variant of idea 3 of review #5,
+which used the withdrawn regret slope), soft margins with more tables
+(Opus; a retest).
+
+**Day/Night against real results, rule written before it runs.** On the
+4,981 train-B games, per board: points relative to the table on Night,
+with relative rating and player count held fixed, bootstrap over tables.
+Beside it the app's own Night-minus-Day (`/api/sides`' simulation, viewer
+greedy), pooled at the same counts. **Kill:** no board where the real gap
+contradicts the app's pick with a 95% interval excluding zero. Otherwise
+the simulated gap is shrunk to the real one and read once on val.
