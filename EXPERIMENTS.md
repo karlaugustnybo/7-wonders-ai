@@ -4246,7 +4246,20 @@ iteration). Compared locally, greedy, one seat against a table of the other,
 - **The compiled GPU engine plays Leaders exactly as Rust does**: 51,403
   random and 4,432 network games identical. The arena's search runs 3.7x
   faster on it at 4p and 7p, with values that agree with the CPU's.
-- **Search**, 4p, 320 tables against `pikl@0.03` people of the other lineage:
-  ld1-self 72.2 ± 3.7, wins 51.6%, 69.5 points to 61.6. The same with B-ref
-  crashed: the arena did not widen a rollout's base-game network to the
-  Leaders inputs. Fixed; it runs again as ls2-bref-4.
+- **Search**, 4p, the same 320 deals against `pikl@0.03` people of the other
+  lineage (top 8 x 256 worlds, z = 1, people rollouts; ± is 95%):
+
+  | run | plays | strength | wins | points | others |
+  |---|---|---|---|---|---|
+  | ls1-self-4 | ld1-self, searching | 72.2 ± 3.7 | 51.6% | 69.5 | 61.6 |
+  | ls2-bref-4 | B-ref, searching | 71.0 ± 3.5 | 44.7% | 67.2 | 61.7 |
+  | ls3-greedy-4 | ld1-self, no search | 51.7 ± 4.3 | 29.7% | 64.6 | 63.0 |
+
+  Search is worth 20.5 ± 4.7 strength and 5.0 ± 1.2 points. Learning the
+  leaders adds 2.3 ± 1.1 points on top of B-ref's search, but the ranks do not
+  separate the two (1.2 ± 4.2): the search hides most of the 17 strength B-ref
+  gives up without it. B-ref also stood in for its share of the rollouts'
+  people, so this compares the whole setups. The first ls2-bref-4 crashed (the
+  arena did not widen a rollout's base-game network to the Leaders inputs,
+  fixed), and ls2-greedy-4 lost its result to a failed last upload (`hub_sync`
+  now retries it).
