@@ -3923,3 +3923,9 @@ it was.
   30.
 - Fail high: the val number is withdrawn as biased for people with plans.
 - What it cannot show: seats that turn on the leader (adaptive denial).
+
+(x512 under the app's search, nw-x512-47 and -47b, stopped twice at our
+own 14 GB cap per run, not for lack of GPU memory. The cap is now 22% of
+the card, about 21 GB; nw-x512-47c reruns it after the sg runs. Greedy,
+gr-x512-47 against gr-ppo-47: 4p 43.4, 17.5% / 53.5, +1.0 ± 4.7; 7p 46.1,
+9.7% / 54.8, -1.2 ± 3.9: level.)

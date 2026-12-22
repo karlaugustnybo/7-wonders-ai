@@ -50,9 +50,10 @@ STEPS_MAX = 64  # a base game takes 18-24 steps from the start; the bound only g
 PAIRS_MAX = 1 << 18
 # The share of a CUDA device a search arena or labelling run may hold
 # (`share_device`). They share molab's 96 GB GPU with each other and a PPO
-# run; a round of 32768 tables peaks at a few GB, so past this share
+# run, four at once. A round of 32768 tables peaks at a few GB, and at just
+# over 14 GB with a 512-wide root network (nw-x512-47); past this share
 # something is wrong, and failing here beats running the others out of memory.
-GPU_MEMORY_SHARE_MAX = 0.15
+GPU_MEMORY_SHARE_MAX = 0.22
 
 
 class GreedyPolicy:
