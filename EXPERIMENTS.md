@@ -3964,3 +3964,14 @@ Direct 1766 [1753, 1781], ruler 1734 [1716, 1753], **difference -33
   97%). The estimate comes from finished tables and is checked against
   simulated players only, not against people."
 - Unchecked: seats that turn on the leader, and people as such.
+
+**x512 under the app's search (nw-x512-47c), closed.** 320 tables on the
+planning field, paired with nw-ppo-47 (the same recipe at 145k parameters):
+
+| players | x512 | bref1-ppo-a | paired | paired with tk8 (the app) |
+|---|---|---|---|---|
+| 4 | 67.0, 42.5% / 57.5 | 68.9, 45.3% / 57.8 | -1.9 ± 4.1, points -0.3 ± 0.9 | -1.7 ± 4.4 |
+| 7 | 62.0, 22.2% / 59.2 | 59.8, 22.2% / 58.7 | +2.2 ± 3.8, points +0.5 ± 0.9 | +0.1 ± 3.7 |
+
+About +0.2 pooled, under the +2 bar: 15 times the parameters and 2.5
+times the time per iteration buy nothing. No forks stage.
