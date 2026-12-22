@@ -332,7 +332,7 @@ pub fn action_tensor_v1(action: &Action, state: &GameState) -> Vec<f32> {
             out.extend(std::iter::repeat_n(0.0, 18));
         }
         // v1 predates the Armada and Edifice choices.
-        Action::Choose(_) => out.resize(ACTION_FEATURES, 0.0),
+        Action::Choose(_) | Action::Leader(_) => out.resize(ACTION_FEATURES, 0.0),
     }
     debug_assert_eq!(out.len(), ACTION_FEATURES);
     out
@@ -383,7 +383,7 @@ pub fn action_tensor_v2(action: &Action, state: &GameState) -> Vec<f32> {
             out.push(*tile as f32 + 1.0);
             out.extend(std::iter::repeat_n(0.0, 18));
         }
-        Action::Choose(_) => out.resize(ACTION_FEATURES_V2, 0.0),
+        Action::Choose(_) | Action::Leader(_) => out.resize(ACTION_FEATURES_V2, 0.0),
     }
     debug_assert_eq!(out.len(), ACTION_FEATURES_V2);
     out

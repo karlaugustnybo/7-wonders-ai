@@ -11,8 +11,9 @@
 use std::sync::Arc;
 
 use crate::actions::{
-    Action, JointAction, LeaderJointAction, PlayerAction, discard_builder, has_discard_build,
-    has_pick, resolve_actions, resolve_choices, resolve_discard_build, resolve_leader_actions,
+    Action, JointAction, LeaderJointAction, LeaderPlayerAction, PlayerAction, discard_builder,
+    has_discard_build, has_pick, resolve_actions, resolve_choices, resolve_discard_build,
+    resolve_leader_actions,
 };
 use crate::babel::{BabelTileRegistry, GreatProjectRegistry};
 use crate::cards::CardRegistry;
@@ -245,10 +246,10 @@ fn deal_leader_draft(state: &mut GameState) {
         .collect();
     assert!(deck.len() >= LEADERS_PER_PLAYER * state.num_players());
     state.rng.shuffle(&mut deck);
-    for p in 0..state.num_players() {
-        let hand = deck.split_off(deck.len() - LEADERS_PER_PLAYER);
-        state.players[p].leader_draft = hand;
-    }
+    let drafts = (0..state.num_players())
+        .map(|_| deck.split_off(deck.len() - LEADERS_PER_PLAYER))
+        .collect();
+    state.give_leader_drafts(drafts);
     state.leader_box = deck;
 }
 
@@ -680,6 +681,27 @@ pub fn advance_leader_recruitment(
     after_step(state, age, 0)
 }
 
+/// [`advance`] in any phase, for joint actions from
+/// [`crate::actions::decisions_into`].
+pub fn advance_decisions(state: &mut GameState, joint: &JointAction) -> Result<bool, GameError> {
+    if !state.phase.is_leader_phase() {
+        return advance(state, joint);
+    }
+    let plays = joint
+        .iter()
+        .map(|chosen| match &chosen.action {
+            Action::Leader(play) => Ok(LeaderPlayerAction {
+                player: chosen.player,
+                action: play.clone(),
+            }),
+            _ => Err(GameError::IllegalAction {
+                player: chosen.player,
+            }),
+        })
+        .collect::<Result<LeaderJointAction, _>>()?;
+    advance_leader_recruitment(state, &plays)
+}
+
 /// Pass every remaining draft hand to the right.
 fn pass_leader_draft(state: &mut GameState) {
     let mut drafts: Vec<Vec<LeaderId>> = state
@@ -689,9 +711,7 @@ fn pass_leader_draft(state: &mut GameState) {
         .collect();
     // Passing right moves hand i to seat i - 1, as in `rotate_hands`.
     drafts.rotate_left(1);
-    for (p, draft) in state.players.iter_mut().zip(drafts) {
-        p.leader_draft = draft;
-    }
+    state.give_leader_drafts(drafts);
 }
 
 /// Whether `player` owes or may still earn an extra recruitment (Roma Night).

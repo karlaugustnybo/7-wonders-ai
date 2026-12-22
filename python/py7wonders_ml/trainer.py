@@ -76,7 +76,9 @@ BRANCH_TABLES_MAX = 8192  # VecEnv.branch's limit on worlds per call
 # more decisions/s than 8192.
 GPU_SEARCH_TABLES_MAX = 32_768
 FORK_AT_MAX = 18  # --fork-groups forks at a random step below the shortest game
-ROLLOUT_STEPS_MAX = 64  # a base game takes 18-20 steps; the bound only guards a stall
+LEADER_DECKS = ("off", "standard", "expert", "random")  # VecEnv(leaders=...)
+LEADER_STEPS = 7  # a Leaders game adds four draft rounds and three recruitments
+ROLLOUT_STEPS_MAX = 64  # a base game takes 18-20 steps, Leaders up to ~35; the bound only guards a stall
 POINTS_SCALE = 50.0  # aux targets are final points / 50
 STYLE_TERM_SHARE = 0.3  # --styles: chance that a styled seat weighs each term
 STYLE_WEIGHT_MAX = 1.5  # --styles: a weighed term's weight is uniform below this
@@ -228,7 +230,7 @@ def main(argv: list[str] | None = None) -> None:
         last = iteration == args.iterations or time.time() - t0 >= budget_s
         if last or (args.eval_every and iteration % args.eval_every == 0):
             eval_start = time.perf_counter()
-            strength = arena_strength(model, "quick" if args.wonder_sides == "day" else "quick-random")
+            strength = run_strength(args, model)
             meta = {"mode": args.mode, "iteration": iteration, "quick_strength": strength, "args": vars(args)}
             action_net.save(model, out / "latest.pt", **meta)
             note = ""
@@ -337,6 +339,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         default="day",
         help="wonder sides of the training tables (random: a coin flip per board)",
     )
+    ap.add_argument("--leaders", choices=LEADER_DECKS, default="off", help="play the Leaders expansion; random shuffles the Expert leaders into half the deals")
+    ap.add_argument("--eval-opponent", default=str(Path(__file__).resolve().parents[2] / "bench" / "champion.pt"), help="with --leaders: the network the strength check plays against (hf:PATH fetches it)")
     ap.add_argument(
         "--patience",
         type=int,
@@ -583,6 +587,7 @@ def make_venvs(args) -> list[py7wonders.VecEnv]:
                 restart_share=args.restart_share,
                 pass_gain=args.pass_gain,
                 threads=observe_threads(),
+                leaders=args.leaders,
             )
         )
     return venvs
@@ -597,6 +602,7 @@ def observe_threads() -> int:
 def initial_model(args, venv: py7wonders.VecEnv):
     if args.init:
         model = action_net.load(args.init)
+        action_net.fit_to_tables(model, venv)
         action_net.grow_card_vocab(model, venv.card_vocab_size)
         # A model trained on every payment can learn the shorter list; the
         # reverse would offer it plays it never saw, so it must be explicit.
@@ -639,6 +645,7 @@ def initial_opponents(args, venv: py7wonders.VecEnv) -> League:
         else:
             drawn = [personas.Persona(action_net.load(path).to(args.device))]
         for number, member in enumerate(drawn):
+            action_net.fit_to_tables(member.model, venv)
             assert member.model.config["card_vocab"] == venv.card_vocab_size
             assert action_net.plays_canonical(member.model) == args.canonical_payments, f"{path} plays other payments"
             members.append(member)
@@ -1403,7 +1410,7 @@ def play_tables(args, model, venv, games: int, slots: int, on_device: bool, memb
     out = TablesPlayed(played=[], forked=[], games=0, steps=0, learner_rank=[], league_member=[], league_rank=[])
     finishes: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
     # No table finishes before step 18, so the fork always happens.
-    fork_at = rng.integers(FORK_AT_MAX) if args.fork_groups else -1
+    fork_at = rng.integers(FORK_AT_MAX + (LEADER_STEPS if args.leaders != "off" else 0)) if args.fork_groups else -1
     # A table finishes in ~20 steps; the bound only guards against a stall.
     for t in range(100 * games):
         if out.games >= games:
@@ -2973,6 +2980,31 @@ def acting_hand_slots(model) -> int:
 
 
 # ---- Evaluation ---------------------------------------------------------------
+
+
+def run_strength(args, model: ActionScoringNet) -> float:
+    """The quick arena strength that picks a run's ``best.pt``."""
+    if args.leaders != "off":
+        return leaders_strength(model, args.eval_opponent, args.leaders)
+    return arena_strength(model, "quick" if args.wonder_sides == "day" else "quick-random")
+
+
+# Tables per player count of the Leaders check: 3p and 7p, as the quick suites.
+LEADERS_EVAL_TABLES = 1024
+
+
+def leaders_strength(model: ActionScoringNet, opponent: str, leaders: str) -> float:
+    """Greedy strength at Leaders tables on the arena's held-out deals, with
+    the network ``opponent`` in every other seat (50 = parity)."""
+    from . import personas, search_arena  # they import this module
+
+    candidate = copy.deepcopy(model).eval()
+    other = copy.deepcopy(champion(opponent)).to(device_of(model))
+    field = search_arena.Field([personas.Persona(other)], [0], [opponent])
+    greedy = argparse.Namespace(candidates=1, wonder_sides="random", leaders=leaders, tables=LEADERS_EVAL_TABLES, quiet=True)
+    rng = np.random.default_rng(0)
+    ranks = [search_arena.play(greedy, candidate, field, players, rng).rank.mean() for players in (3, 7)]
+    return 100 * float(np.mean(ranks))
 
 
 def arena_strength(model: ActionScoringNet, suite: str = "quick") -> float:

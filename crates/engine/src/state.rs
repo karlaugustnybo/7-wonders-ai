@@ -257,6 +257,10 @@ pub struct PlayerState {
     /// each round.
     pub leader_draft: Vec<crate::types::LeaderId>,
 
+    /// One bit per leader id that was ever in this player's hand or draft
+    /// hand: the ones they know are in play, for imagining what others hold.
+    pub leaders_seen: u64,
+
     /// Coins off every leader this player recruits (Roma Night: 2 for its
     /// owner, 1 for each neighbour).
     pub leader_discount: u16,
@@ -396,6 +400,7 @@ impl PlayerState {
             discard_builds_owed: 0,
             leader_hand: Vec::new(),
             leader_draft: Vec::new(),
+            leaders_seen: 0,
             leader_discount: 0,
             leader_recruits_pending: 0,
             entombs_pending: 0,
@@ -553,6 +558,17 @@ pub struct GameState {
 impl GameState {
     pub fn num_players(&self) -> usize {
         self.players.len()
+    }
+
+    /// Hand each seat its draft hand, which it thereby sees.
+    pub fn give_leader_drafts(&mut self, drafts: Vec<Vec<crate::types::LeaderId>>) {
+        assert_eq!(drafts.len(), self.players.len(), "a draft hand per seat");
+        for (player, draft) in self.players.iter_mut().zip(drafts) {
+            for leader in &draft {
+                player.leaders_seen |= 1 << leader.0;
+            }
+            player.leader_draft = draft;
+        }
     }
 
     pub fn player(&self, p: PlayerId) -> &PlayerState {

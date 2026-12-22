@@ -92,6 +92,7 @@ fn action_to_py(py: Python, action: &Action) -> Py<PyAny> {
             .into_any()
             .unbind(),
         Action::Choose(pick) => pick_to_py(py, pick),
+        Action::Leader(play) => leader_action_to_py(py, play),
         Action::BuildBabelTile { card, tile } => ("babel", card.0, *tile)
             .into_pyobject(py)
             .unwrap()

@@ -295,7 +295,9 @@ fn draw_leaders(state: &mut GameState, player: PlayerId, n: u8) {
         }
         let index = state.rng.range(state.leader_box.len());
         let leader = state.leader_box.swap_remove(index);
-        state.player_mut(player).leader_hand.push(leader);
+        let player = state.player_mut(player);
+        player.leaders_seen |= 1 << leader.0;
+        player.leader_hand.push(leader);
     }
 }
 

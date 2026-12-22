@@ -99,6 +99,7 @@ from .personas import Persona  # noqa: E402
 from .trainer import (  # noqa: E402
     BRANCH_TABLES_MAX,
     GPU_SEARCH_TABLES_MAX,
+    LEADER_DECKS,
     acting_hand_slots,
     observe_threads,
     observe_rows,
@@ -205,6 +206,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--players", default="3,7", help="comma-separated player counts")
     ap.add_argument("--tables", type=int, default=120, help="games per player count")
     ap.add_argument("--wonder-sides", choices=("day", "night", "random"), default="day", help="boards dealt; random flips a coin per board")
+    ap.add_argument("--leaders", choices=LEADER_DECKS, default="off", help="play the Leaders expansion; random shuffles the Expert leaders into half the deals")
     ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
     ap.add_argument("--worlds", type=int, default=256, help="worlds per candidate")
     # The tie probe (x6a): the policy's pick between close moves was right
@@ -316,6 +318,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         assert args.search_worlds_max == 0, "a diagnostic search plays fixed worlds"
     args.search_oracle = args.see != "own"
     args.search_future = args.see == "game"
+    args.quiet = False  # say how far a long arena is
     return args
 
 
@@ -564,7 +567,10 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
         canonical_payments=canonical,
         pass_gain=pass_gain,
         threads=observe_threads(),
+        leaders=args.leaders,
     )
+    for network in networks:
+        action_net.fit_to_tables(network, venv)
     tables = venv.num_envs
     table_index = start + np.arange(tables)
     roles = seat_roles(field, players, table_index, table_index % players)
@@ -583,7 +589,8 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
         if not np.isnan(rank).any():
             break
         # A long arena prints nothing else until it ends; this line shows it is alive.
-        print(f"    turn {turn}  tables finished {tables - np.isnan(rank).sum()}/{tables}  ({time.perf_counter() - started:.0f} s)", flush=True)
+        if not args.quiet:
+            print(f"    turn {turn}  tables finished {tables - np.isnan(rank).sum()}/{tables}  ({time.perf_counter() - started:.0f} s)", flush=True)
         rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
         choices = np.full(tables * players, -1, np.int32)
         mine = searcher[seat_index]

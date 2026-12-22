@@ -171,6 +171,7 @@ fn action_value(state: &GameState, player: PlayerId, action: &Action, w: &Heuris
         Action::DiscardForFleet { .. } => 1.0,
         // Picks settle an earlier action's choice; all score alike.
         Action::Choose(_) => 0.0,
+        Action::Leader(play) => leader_action_value(state, player, play),
         Action::BuildBabelTile { .. } => {
             // Discard a card to build a Babel tile: value is the marginal
             // VP from the next tile built (2 for 1st, 3 for 2nd, 5 for 3rd).
@@ -203,6 +204,31 @@ fn leader_action_value(state: &GameState, player: PlayerId, action: &LeaderRecru
             // Use the same wonder stage value as card actions.
             wonder_stage_value(state, player, *stage, &HeuristicWeights::BASELINE)
         }
+    }
+}
+
+/// What the heuristic agent adds for recruiting a leader in the Age it
+/// serves best.
+fn recruit_bonus(state: &GameState, action: &LeaderRecruitAction) -> f32 {
+    let LeaderRecruitAction::Recruit { leader } = action else {
+        return 0.0;
+    };
+    let best_now: &[&str] = match state.age {
+        Age::I => &["Croesus", "Archimedes", "Bilkis", "Maecenas", "Imhotep"],
+        Age::II => &["Euclid", "Ptolemy", "Pythagoras", "Caesar", "Hannibal"],
+        Age::III => &[
+            "Sappho",
+            "Cleopatra",
+            "Nefertiti",
+            "Zenobia",
+            "Amytis",
+            "Midas",
+        ],
+    };
+    if best_now.contains(&state.leader_def(*leader).name) {
+        2.0
+    } else {
+        0.0
     }
 }
 
@@ -414,6 +440,7 @@ impl HeuristicAgent {
             // Only discard if nothing better; small bonus to keep coins flowing.
             Action::Discard { .. } | Action::DiscardForFleet { .. } => w.discard,
             Action::Choose(_) => 0.0,
+            Action::Leader(play) => recruit_bonus(state, play),
             // Building a Babel tile is valuable — end-game VP + rule modification.
             Action::BuildBabelTile { .. } => 1.5,
         };
@@ -541,31 +568,10 @@ impl Agent for HeuristicAgent {
         player: PlayerId,
         legal: &[LeaderRecruitAction],
     ) -> LeaderRecruitAction {
-        let age = state.age;
         let mut best = &legal[0];
         let mut best_v = f32::NEG_INFINITY;
         for a in legal {
-            let mut v = leader_action_value(state, player, a);
-            // Age-based bonus for recruit actions.
-            if let LeaderRecruitAction::Recruit { leader } = a {
-                let name = state.leader_def(*leader).name;
-                v += match age {
-                    Age::I => match name {
-                        "Croesus" | "Archimedes" | "Bilkis" | "Maecenas" | "Imhotep" => 2.0,
-                        _ => 0.0,
-                    },
-                    Age::II => match name {
-                        "Euclid" | "Ptolemy" | "Pythagoras" | "Caesar" | "Hannibal" => 2.0,
-                        _ => 0.0,
-                    },
-                    Age::III => match name {
-                        "Sappho" | "Cleopatra" | "Nefertiti" | "Zenobia" | "Amytis" | "Midas" => {
-                            2.0
-                        }
-                        _ => 0.0,
-                    },
-                };
-            }
+            let v = leader_action_value(state, player, a) + recruit_bonus(state, a);
             if v > best_v {
                 best_v = v;
                 best = a;

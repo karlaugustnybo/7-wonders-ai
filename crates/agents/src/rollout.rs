@@ -151,7 +151,8 @@ fn coins(action: &Action) -> u16 {
         Action::Discard { .. }
         | Action::DiscardForFleet { .. }
         | Action::BuildBabelTile { .. }
-        | Action::Choose(_) => 0,
+        | Action::Choose(_)
+        | Action::Leader(_) => 0,
     }
 }
 
@@ -232,7 +233,8 @@ pub fn determinize(world: &mut GameState, me: PlayerId, world_seed: u64) {
     let unseen: Vec<bool> = (0..world.num_players())
         .map(|seat| seat != me as usize && !hand_known_v3(world, me, seat))
         .collect();
-    resample(world, &unseen, world_seed);
+    let seen = world.player(me).leaders_seen;
+    resample(world, &unseen, Some(me), seen, world_seed);
 }
 
 /// Turn `world` into one sample of a game nobody has looked at yet: every
@@ -241,12 +243,29 @@ pub fn determinize(world: &mut GameState, me: PlayerId, world_seed: u64) {
 /// seen, such as a board's side; the same `world_seed` gives the same deal.
 pub fn deal_afresh(world: &mut GameState, world_seed: u64) {
     let unseen = vec![true; world.num_players()];
-    resample(world, &unseen, world_seed);
+    for player in &mut world.players {
+        player.leaders_seen = 0;
+    }
+    resample(world, &unseen, None, 0, world_seed);
+    let drafts = world.players.iter_mut();
+    let drafts = drafts
+        .map(|p| std::mem::take(&mut p.leader_draft))
+        .collect();
+    world.give_leader_drafts(drafts);
 }
 
-fn resample(world: &mut GameState, unseen: &[bool], world_seed: u64) {
+fn resample(
+    world: &mut GameState,
+    unseen: &[bool],
+    me: Option<PlayerId>,
+    leaders_seen: u64,
+    world_seed: u64,
+) {
     let mut rng = RngState::from_seed(world_seed);
     resample_hands(world, unseen, &mut rng);
+    if world.config.expansions.leaders {
+        resample_leaders(world, me, leaders_seen, &mut rng);
+    }
     world.rng = RngState::from_seed(rng.next_u64());
 }
 
@@ -268,6 +287,45 @@ fn resample_hands(world: &mut GameState, unseen: &[bool], rng: &mut RngState) {
         cards.next().is_none(),
         "resampled pool must refill hands exactly"
     );
+}
+
+/// Deal the leaders in every hand but `me`'s, and the box, afresh, keeping
+/// every hand's size. The ones `me` saw pass (a bit each in `seen`) go to
+/// other hands before unseen ones do: they were dealt, so not in the box.
+///
+/// Leaders others sold or buried face down stay out of the pool, though
+/// `me` cannot know which those are.
+fn resample_leaders(world: &mut GameState, me: Option<PlayerId>, seen: u64, rng: &mut RngState) {
+    let mut pool = std::mem::take(&mut world.leader_box);
+    // Each hidden leader's place: the seat, and whether in its draft hand.
+    let mut places = Vec::new();
+    for (seat, player) in world.players.iter_mut().enumerate() {
+        if Some(seat as PlayerId) == me {
+            continue;
+        }
+        for (hand, draft) in [
+            (&mut player.leader_hand, false),
+            (&mut player.leader_draft, true),
+        ] {
+            places.resize(places.len() + hand.len(), (seat, draft));
+            pool.append(hand);
+        }
+    }
+    // The pool's order says who held what, so shuffle it before sorting.
+    rng.shuffle(&mut pool);
+    rng.shuffle(&mut places);
+    pool.sort_by_key(|leader| seen & (1 << leader.0) == 0);
+    let boxed = pool.split_off(places.len());
+    for (leader, (seat, draft)) in pool.into_iter().zip(places) {
+        let player = &mut world.players[seat];
+        let hand = if draft {
+            &mut player.leader_draft
+        } else {
+            &mut player.leader_hand
+        };
+        hand.push(leader);
+    }
+    world.leader_box = boxed;
 }
 
 #[cfg(test)]

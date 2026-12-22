@@ -576,9 +576,11 @@ pub fn deal_draft(state: &mut GameState, draft: &Draft) {
         .into_iter()
         .filter(|leader| !dealt.contains(leader))
         .collect();
-    for (player, chain) in state.players.iter_mut().zip(draft) {
-        player.leader_draft = chain.to_vec();
+    // The random deal this replaces was never seen.
+    for player in &mut state.players {
+        player.leaders_seen = 0;
     }
+    state.give_leader_drafts(draft.iter().map(|chain| chain.to_vec()).collect());
     state.leader_box = undealt;
 }
 

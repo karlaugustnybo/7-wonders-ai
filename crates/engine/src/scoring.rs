@@ -16,7 +16,7 @@
 use crate::apply::points_per_value;
 use crate::science::SymbolPowers;
 use crate::state::GameState;
-use crate::types::PlayerId;
+use crate::types::{LeaderId, PlayerId};
 
 /// Per-category score breakdown for one player.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,7 +92,7 @@ pub fn score_breakdown(state: &GameState, player: PlayerId) -> ScoreBreakdown {
     let guild = 0i16;
 
     // Leader end-game VP effects (Phase 17).
-    let leader = leader_score(state, player);
+    let leader = leader_score(state, player, &p.recruited_leaders);
 
     // Cities: debt token penalties (Phase 18).
     let debt = -(p.debt_tokens_1 as i16) - 5 * (p.debt_tokens_5 as i16);
@@ -217,8 +217,19 @@ fn mask_symbols_available(state: &GameState, player: PlayerId) -> [u8; 3] {
     available
 }
 
-/// Compute the total VP from a player's recruited leaders' end-game effects.
-fn leader_score(state: &GameState, player: PlayerId) -> i16 {
+/// What recruiting `leader` would add to `player`'s score if the game ended
+/// now: its end-game effect only, not coins, symbols or flat points.
+pub fn leader_points_now(state: &GameState, player: PlayerId, leader: LeaderId) -> i16 {
+    let held = &state.player(player).recruited_leaders;
+    let mut with: Vec<LeaderId> = held.iter().copied().filter(|&l| l != leader).collect();
+    let without = leader_score(state, player, &with);
+    with.push(leader);
+    leader_score(state, player, &with) - without
+}
+
+/// The total VP of `player`'s end-game leader effects, were `recruited` the
+/// leaders face up in their city.
+fn leader_score(state: &GameState, player: PlayerId, recruited: &[LeaderId]) -> i16 {
     let p = state.player(player);
     let mut total = 0i16;
     let mut set_bonus = 0i16;
@@ -229,7 +240,7 @@ fn leader_score(state: &GameState, player: PlayerId) -> i16 {
             .into_iter()
             .all(|neighbour| count(player) > count(neighbour))
     };
-    for &leader_id in &p.recruited_leaders {
+    for &leader_id in recruited {
         let def = state.leader_def(leader_id);
         match &def.effect {
             crate::leaders::LeaderEffect::VpPerWonderStage(n) => {
@@ -246,11 +257,7 @@ fn leader_score(state: &GameState, player: PlayerId) -> i16 {
             }
             // Entombed leaders lie face down.
             crate::leaders::LeaderEffect::VpIfOnlyLeader(n) => {
-                total += if p.recruited_leaders.len() == 1 {
-                    *n
-                } else {
-                    0
-                };
+                total += if recruited.len() == 1 { *n } else { 0 };
             }
             crate::leaders::LeaderEffect::VpPerTokenPair => {
                 let [one, three, five] = p.victory_tokens.map(|held| i16::from(held / 2));

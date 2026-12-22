@@ -52,6 +52,10 @@ pub enum Action {
     BuildBabelTile { card: CardId, tile: u8 },
     /// Answer the player's first pending [`Decision`].
     Choose(Pick),
+    /// Play a leader in a leader phase ([`GamePhase::is_leader_phase`]). Only
+    /// [`decisions_into`] lists these, and only
+    /// [`crate::rules::advance_decisions`] plays them.
+    Leader(LeaderRecruitAction),
 }
 
 /// An answer to a [`Decision`].
@@ -80,7 +84,15 @@ impl Action {
             | Action::Discard { card }
             | Action::DiscardForFleet { card }
             | Action::BuildBabelTile { card, .. } => Some(*card),
-            Action::Choose(_) => None,
+            Action::Choose(_) | Action::Leader(_) => None,
+        }
+    }
+
+    /// The leader this action plays, if any.
+    pub fn leader(&self) -> Option<LeaderId> {
+        match self {
+            Action::Leader(play) => Some(play.leader()),
+            _ => None,
         }
     }
 }
@@ -123,6 +135,19 @@ pub fn legal_actions_into(state: &GameState, player: PlayerId, out: &mut Vec<Act
             pick_actions(state, player, out)
         }
         _ => {}
+    }
+}
+
+/// Everything `player` can do in any phase, leader phases included, as one
+/// list: what a policy that plays whole games chooses from.
+/// [`crate::rules::advance_decisions`] plays the choices.
+pub fn decisions_into(state: &GameState, player: PlayerId, out: &mut Vec<Action>) {
+    if state.phase.is_leader_phase() {
+        out.clear();
+        let plays = leader_legal_actions(state, player);
+        out.extend(plays.into_iter().map(Action::Leader));
+    } else {
+        legal_actions_into(state, player, out);
     }
 }
 
@@ -225,7 +250,11 @@ const PLAYS_ON_STACK: usize = 64;
 /// How `action` pays; None for a play that costs nothing to anyone.
 pub fn payment_of(action: &Action) -> Option<&PaymentPlan> {
     match action {
-        Action::BuildCard { payment, .. } | Action::BuildWonder { payment, .. } => Some(payment),
+        Action::BuildCard { payment, .. }
+        | Action::BuildWonder { payment, .. }
+        | Action::Leader(LeaderRecruitAction::BuildWonderWithLeader { payment, .. }) => {
+            Some(payment)
+        }
         _ => None,
     }
 }
@@ -259,6 +288,27 @@ pub fn same_play(a: &Action, b: &Action) -> bool {
             },
         ) => {
             card == other_card
+                && stage == other_stage
+                && naval == other_naval
+                && edifice == other_edifice
+        }
+        (
+            Action::Leader(LeaderRecruitAction::BuildWonderWithLeader {
+                leader,
+                stage,
+                naval,
+                edifice,
+                ..
+            }),
+            Action::Leader(LeaderRecruitAction::BuildWonderWithLeader {
+                leader: other_leader,
+                stage: other_stage,
+                naval: other_naval,
+                edifice: other_edifice,
+                ..
+            }),
+        ) => {
+            leader == other_leader
                 && stage == other_stage
                 && naval == other_naval
                 && edifice == other_edifice
@@ -399,7 +449,7 @@ fn is_legal_hand_action(
             STAGE_POOL.set(stages);
             legal
         }
-        Action::Choose(_) => false,
+        Action::Choose(_) | Action::Leader(_) => false,
     }
 }
 
@@ -858,7 +908,7 @@ pub fn resolve_actions(state: &mut GameState, joint: &JointAction) -> Result<(),
                 // Queue the tile for the Babel board (placed after all actions resolve).
                 state.active_babel_tiles.push(*tile);
             }
-            Action::Choose(_) => unreachable!("validated: a hand action"),
+            Action::Choose(_) | Action::Leader(_) => unreachable!("validated: a hand action"),
         }
     }
     let age = state.age;
@@ -1226,6 +1276,19 @@ pub enum LeaderRecruitAction {
     },
     /// Abu Simbel's power: entomb this recruited leader.
     Entomb { leader: LeaderId },
+}
+
+impl LeaderRecruitAction {
+    /// The leader this plays.
+    pub fn leader(&self) -> LeaderId {
+        match self {
+            LeaderRecruitAction::Keep { leader }
+            | LeaderRecruitAction::Recruit { leader }
+            | LeaderRecruitAction::Discard { leader }
+            | LeaderRecruitAction::BuildWonderWithLeader { leader, .. }
+            | LeaderRecruitAction::Entomb { leader } => *leader,
+        }
+    }
 }
 
 /// A player paired with their chosen leader action.

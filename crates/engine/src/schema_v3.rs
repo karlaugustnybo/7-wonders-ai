@@ -264,7 +264,7 @@ pub fn encode_action_v3(state: &GameState, player: PlayerId, action: &Action, ou
         Action::BuildWonder { .. } => 1,
         Action::Discard { .. } | Action::DiscardForFleet { .. } => 2,
         Action::BuildBabelTile { .. } => 3,
-        Action::Choose(_) => unreachable!("a pick plays no card"),
+        Action::Choose(_) | Action::Leader(_) => unreachable!("it plays no card"),
     };
     w.one_hot(kind, 4);
     // The card's identity matters for every type (denying it to a neighbour),
@@ -293,7 +293,10 @@ pub fn encode_action_v3(state: &GameState, player: PlayerId, action: &Action, ou
             encode_gain(&mut w, state, player, effects);
             encode_payment(&mut w, payment);
         }
-        Action::Discard { .. } | Action::DiscardForFleet { .. } | Action::Choose(_) => {}
+        Action::Discard { .. }
+        | Action::DiscardForFleet { .. }
+        | Action::Choose(_)
+        | Action::Leader(_) => {}
         Action::BuildBabelTile { tile, .. } => w.push((*tile as f32 + 1.0) / 10.0),
     }
     debug_assert!(w.at <= ACTION_FEATURES_V3);
@@ -320,7 +323,7 @@ pub fn encode_pass_gain_v3(state: &GameState, player: PlayerId, action: &Action,
 }
 
 /// Write the `GAIN_FEATURES_V3` summary of `effects` as gained by `player` now.
-fn encode_gain(w: &mut Writer, state: &GameState, player: PlayerId, effects: &[Effect]) {
+pub(crate) fn encode_gain(w: &mut Writer, state: &GameState, player: PlayerId, effects: &[Effect]) {
     let start = w.at;
     let mut vp_flat = 0i32;
     let mut vp_conditional = 0i32;
@@ -393,7 +396,7 @@ fn encode_gain(w: &mut Writer, state: &GameState, player: PlayerId, effects: &[E
     debug_assert_eq!(w.at - start, GAIN_FEATURES_V3);
 }
 
-fn encode_payment(w: &mut Writer, payment: &PaymentPlan) {
+pub(crate) fn encode_payment(w: &mut Writer, payment: &PaymentPlan) {
     w.push(payment.coins_left as f32 / 5.0);
     w.push(payment.coins_right as f32 / 5.0);
     w.push(payment.coins as f32 / 5.0);
@@ -413,22 +416,22 @@ fn color_index(color: CardColor) -> usize {
 }
 
 /// Sequential writer over a zeroed slice; overruns panic via slice indexing.
-struct Writer<'a> {
-    out: &'a mut [f32],
-    at: usize,
+pub(crate) struct Writer<'a> {
+    pub(crate) out: &'a mut [f32],
+    pub(crate) at: usize,
 }
 
 impl Writer<'_> {
-    fn push(&mut self, value: f32) {
+    pub(crate) fn push(&mut self, value: f32) {
         self.out[self.at] = value;
         self.at += 1;
     }
 
-    fn flag(&mut self, value: bool) {
+    pub(crate) fn flag(&mut self, value: bool) {
         self.push(if value { 1.0 } else { 0.0 });
     }
 
-    fn one_hot(&mut self, index: usize, width: usize) {
+    pub(crate) fn one_hot(&mut self, index: usize, width: usize) {
         assert!(index < width);
         self.out[self.at + index] = 1.0;
         self.at += width;

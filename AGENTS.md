@@ -199,6 +199,13 @@ Both modes keep `best.pt` by quick-arena strength. Accept a model only after
 the standard suite and `benchmark compare NEW BEST` says `A stronger` (see
 BENCHMARK.md).
 
+`--leaders standard|expert|random` (trainer and `search-arena`) plays the
+Leaders expansion: `VecEnv(leaders=...)` makes the leader draft and every
+recruitment ordinary steps, and appends `engine::schema_leaders`' columns to
+the base game's. `action_net.fit_to_tables` grows a base-game checkpoint to
+them with zero weights, so `--init` takes one. The strength check then plays
+`--eval-opponent` at Leaders tables. The GPU engine plays the base game only.
+
 `VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
 GIL while stepping, and re-deals finished tables. `observe` returns actions
 back to back (no padding) and encodes only the seats a mask selects:

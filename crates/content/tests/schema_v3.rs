@@ -72,7 +72,9 @@ fn whole_games_encode_every_legal_action() {
                         Action::BuildWonder { .. } => 1,
                         Action::Discard { .. } | Action::DiscardForFleet { .. } => 2,
                         Action::BuildBabelTile { .. } => 3,
-                        Action::Choose(_) => unreachable!("the base game has no picks"),
+                        Action::Choose(_) | Action::Leader(_) => {
+                            unreachable!("the base game has no picks or leaders")
+                        }
                     };
                     assert_eq!(row[..4].iter().sum::<f32>(), 1.0);
                     assert_eq!(row[kind], 1.0);

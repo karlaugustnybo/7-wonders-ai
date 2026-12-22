@@ -24,6 +24,7 @@ pub mod resources;
 pub mod rng;
 pub mod rules;
 pub mod schema;
+pub mod schema_leaders;
 pub mod schema_v3;
 pub mod science;
 pub mod scoring;

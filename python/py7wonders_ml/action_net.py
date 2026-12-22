@@ -56,6 +56,7 @@ import py7wonders
 ARCHITECTURE = "action-scoring"
 MASKED_LOGIT = -1e9
 AUX_OUTPUTS = 3  # final points / 50 of the viewer, its left and its right neighbour
+OBSERVATION_FEATURES_V3 = 309  # schema v3's floats per decision
 ACTION_FEATURES_V3 = 46  # schema v3's per-action floats
 PASS_GAIN_FEATURES = 25  # VecEnv(pass_gain=True) appends these: the card's gain to the next holder
 HAND_SEATS = 6  # other seats per hand block, as VecEnv.hands orders them
@@ -375,15 +376,43 @@ def add_pass_gain(model) -> None:
     if uses_pass_gain(model):
         return
     assert model.config["action_size"] == ACTION_FEATURES_V3, "unexpected action width"
-    old = model.action_encoder[0][0]
-    grown = nn.Linear(old.in_features + PASS_GAIN_FEATURES, old.out_features)
+    model.action_encoder[0][0] = _insert_inputs(model.action_encoder[0][0], ACTION_FEATURES_V3, ACTION_FEATURES_V3 + PASS_GAIN_FEATURES)
+    model.config["action_size"] = ACTION_FEATURES_V3 + PASS_GAIN_FEATURES
+
+
+def fit_to_tables(model, venv: py7wonders.VecEnv) -> None:
+    """Widen ``model`` to a Leaders ``venv``'s inputs: the leader columns after
+    the observation's and the actions' own, and the leaders' ids after the
+    cards'. The new weights and embeddings start at zero, so a base-game
+    checkpoint plays cards as before and sees a leader only through what it
+    gives. A ``venv`` without leaders leaves the model as it is."""
+    config = model.config
+    if config["obs_size"] == venv.observation_size or venv.observation_size == OBSERVATION_FEATURES_V3:
+        return
+    assert isinstance(model, ActionScoringNet), "only ActionScoringNet reads leaders"
+    assert config["obs_size"] == OBSERVATION_FEATURES_V3 and config["action_size"] == ACTION_FEATURES_V3, "unexpected input widths"
+    assert model.belief_head is None, "the belief head's outputs are cards"
+    model.state_encoder[0][0] = _insert_inputs(model.state_encoder[0][0], config["obs_size"], venv.observation_size)
+    model.action_encoder[0][0] = _insert_inputs(model.action_encoder[0][0], config["action_size"], venv.action_size)
+    old = model.card_embedding
+    grown = nn.Embedding(venv.card_vocab_size, old.embedding_dim, padding_idx=0).to(old.weight.device)
     with torch.no_grad():
         grown.weight.zero_()
-        grown.weight[:, :ACTION_FEATURES_V3] = old.weight[:, :ACTION_FEATURES_V3]
-        grown.weight[:, ACTION_FEATURES_V3 + PASS_GAIN_FEATURES :] = old.weight[:, ACTION_FEATURES_V3:]
+        grown.weight[: old.num_embeddings] = old.weight
+    model.card_embedding = grown
+    config.update(obs_size=venv.observation_size, action_size=venv.action_size, card_vocab=venv.card_vocab_size)
+
+
+def _insert_inputs(old: nn.Linear, start: int, end: int) -> nn.Linear:
+    """``old`` with new inputs ``start:end``, their weights zero; the inputs
+    it had from ``start`` on follow them."""
+    grown = nn.Linear(old.in_features + end - start, old.out_features).to(old.weight.device)
+    with torch.no_grad():
+        grown.weight.zero_()
+        grown.weight[:, :start] = old.weight[:, :start]
+        grown.weight[:, end:] = old.weight[:, start:]
         grown.bias.copy_(old.bias)
-    model.action_encoder[0][0] = grown
-    model.config["action_size"] = ACTION_FEATURES_V3 + PASS_GAIN_FEATURES
+    return grown
 
 
 def _zero_linear(a: int, b: int) -> nn.Linear:
