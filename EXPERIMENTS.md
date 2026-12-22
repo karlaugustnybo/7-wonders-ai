@@ -3660,3 +3660,21 @@ sp-true-0..2: up to 300 games with the true hands, judged as sv-true.
 - **If it reads low or high by more,** 1696 is withdrawn, and a corrected
   estimator has to reproduce both fields' direct numbers before it is
   read once on val. The slope-on-A row is reported here for both fields.
+
+**Direct test, result.** 6p 92.7, 75.9% / 63.0 to 47.1, 1940 [1901, 1987];
+7p 91.2, 69.7% / 62.1 to 46.7, 1906 [1869, 1947]. Pooled over 3-7p at the
+val mix: 93.1, **1952 [1926, 1982]**. Against it, the estimators on
+sv-true-0..2 (298 games, 1249 seats), minus direct play:
+
+| credit per point of regret | held ruler | main ruler |
+|---|---|---|
+| today's transfer (0.46, 0.50) | 1687, **-265 [-302, -229]** | 1709, -244 [-284, -207] |
+| slope on A (0.81, 0.83) | 1828, -125 [-168, -84] | 1843, -110 [-153, -69] |
+| full credit | 1894, -59 [-95, -18] | 1907, -46 [-82, -4] |
+
+- **The rule fires: the estimator is biased on this field, and no absolute
+  rating is claimed from it for now, 1696 included.** sp-true decides
+  whether it also fails where the seats play like people.
+- The slope on A halves the miss but does not close it. Even full credit
+  is short, as it must be: the other seats' points are held as they were,
+  while in direct play the app also takes points from them.
