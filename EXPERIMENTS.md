@@ -3975,3 +3975,25 @@ planning field, paired with nw-ppo-47 (the same recipe at 145k parameters):
 
 About +0.2 pooled, under the +2 bar: 15 times the parameters and 2.5
 times the time per iteration buy nothing. No forks stage.
+
+## 2026-12-22: Would searching whole plans help? (local diagnostic)
+
+Outside review #6's large idea: search action and plan together, the plan
+steering the root's own play in the rollouts. Before building it (400-700
+lines), its ceiling: at a B-ref seat's decisions (4p, every third turn,
+people-network opponents, 64 worlds) play the network's top move, then go
+on greedy, or with a taste for green, red, blue or yellow cards added to
+its logits. The best of the five is picked on half the worlds and scored on
+the other half, in strength per decision:
+
+| taste, until | moves it changes | best plan | only if z > 1 | each plan alone (green, red, blue, yellow) |
+|---|---|---|---|---|
+| +5, age ends (180 decisions) | 3% | +0.02 ± 0.80 | +0.01 ± 0.57 | |
+| +10, age ends (179) | 6% | -0.11 ± 0.80 | -0.17 ± 0.61 | +0.1, -0.4, -0.1, -0.1 |
+| +20, age ends (172) | 13% | -0.53 ± 0.74 | -0.01 ± 0.50 | -1.2, -1.5, -1.6, -1.2 |
+| +20, game ends (174) | 12% | -1.09 ± 0.70 | -0.31 ± 0.46 | -2.5, -5.3, -3.2, -5.4 |
+
+- **Not built.** A weak taste leaves play as it was, a strong one costs,
+  and choosing among plans never pays. The network already commits as far
+  as its own rollouts can tell. The limit: colours stand in for plans, and
+  the rollouts judge them.
