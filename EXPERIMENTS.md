@@ -3838,3 +3838,45 @@ simulator now leaves such games out and counts them. mx-1b
 reruns that part; nothing of the mixed field has been read. The hidden-card
 check on the planning field, sp-lowest-0..2, 300 games: 1641 [1624, 1666]
 against 1627 direct on the same tie rule, +15 [-12, +46], a pass.)
+
+**The mixed field: the plain reading passes, `--hold-elo` fails** (one run
+each, estimator e82fd46). Direct play, the app against seats drawn a third
+each from 1823, 1762 and 1500, 320 tables per count:
+
+| players | strength | win / points | the others' points |
+|---|---|---|---|
+| 3 | 85.3 | 74.4% / 60.0 | 50.0 |
+| 4 | 81.4 | 58.4% / 59.9 | 49.7 |
+| 5 | 78.4 | 52.8% / 60.7 | 51.0 |
+| 6 | 76.6 | 41.2% / 61.6 | 52.4 |
+| 7 | 76.2 | 33.8% / 61.0 | 51.9 |
+
+| reading (360 tables, 1496 seats, one game left out) | ruler | direct | difference |
+|---|---|---|---|
+| plain | 1967 [1945, 1988] | 1968 [1950, 1988] | **-1 [-30, +28], pass** |
+| relative Elo held fixed | 1920 [1893, 1945] | 1968 | -48 [-86, -18], fail |
+
+- Holding Elo fixed over-corrects: rating stands in for part of the act
+  that the hidden cards blur. Its slope fell from 0.82 to 0.66 here and
+  only from 0.71 to 0.65 on val, so val has less of the problem than a
+  field the plain reading passes.
+- By the rule, **the app's val rating is the plain reading: 1867 [1849,
+  1886]**; 3p 1915 [1876, 1955], 4p 1883, 5p 1871, 6p 1817, 7p 1791
+  [1754, 1830].
+
+**Every check of the frozen estimator against direct play:** built on
+the people network (-59, hidden cards) and the planner at 0.03; then,
+unseen, +2 [-23, +29] at 0.1 and -1 [-30, +28] on the mix; and +15 [-12,
++46] on the planner with hidden cards.
+
+**Against the bars** ("How strong are the top players really?"):
+
+- The best player, shrunk, 1759 ± 36: cleared by the whole interval, by
+  about 108. The top 25 pooled, 1721: cleared.
+- The best player's raw performance, 1842 [1783, 1913]: the app's lower
+  end is just above the point and inside its interval. The best peak
+  rating seen, 1882: inside the app's interval, not cleared.
+- The interval holds the sampling of the 1000 tables, not the estimator's
+  own error, which the checks above only bound to about 30.
+- Still open: every check had networks in the seats. Real people could
+  differ from all of them in a way none shows.
