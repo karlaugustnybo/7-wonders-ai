@@ -82,6 +82,7 @@ TICK_S = 0.1  # the screen's pace: ten frames a second, keys within a tenth
 # second (two small requests through Ardia, about 0.3 s); a failed read
 # waits twice as long as the last, up to 30 s, and success resets it.
 SEEK_S = 1.0
+LOBBY_PATHS = ("/table", "/gamepanel")  # BGA's pages of a table that are not the game
 READY = "ENTER joins the real-time table with the fewest seats"
 SEEK_BACKOFF_S_MAX = 30.0
 SEEK_S_MAX = 3600.0  # an hour without a table: stop, ENTER seeks again
@@ -676,33 +677,46 @@ def table_url(table: Table) -> str:
     return f"https://boardgamearena.com/{table.gameserver}/sevenwonders?table={table.id}"
 
 
-def table_tab(tabs: list[dict], table: Table) -> str | None:
-    """The id of an Ardia tab showing ``table``'s game page, the active one first."""
+def table_tab(tabs: list[dict], table: str) -> tuple[str, bool] | None:
+    """The Ardia tab on a table and whether it shows the game itself, or None.
+    The game goes before the table's lobby page, then the active tab. BGA has
+    several addresses for both, so only the lobby's are named here."""
     found = []
     for tab in tabs:
         url = urllib.parse.urlparse(str(tab.get("url", "")))
-        if not (url.hostname or "").endswith("boardgamearena.com") or "sevenwonders" not in url.path:
+        host = url.hostname or ""
+        if host != "boardgamearena.com" and not host.endswith(".boardgamearena.com"):
             continue
-        if urllib.parse.parse_qs(url.query).get("table") == [table.id]:
-            found.append(tab)
-    found.sort(key=lambda tab: not tab.get("active"))
-    return str(found[0]["id"]) if found else None
+        if urllib.parse.parse_qs(url.query).get("table") == [table]:
+            found.append((url.path.rstrip("/") in LOBBY_PATHS, not tab.get("active"), str(tab["id"])))
+    if not found:
+        return None
+    lobby, _, tab_id = min(found)
+    return tab_id, not lobby
 
 
 def show_table(table: Table) -> str:
-    """Switch Ardia to the table's tab, or open one: the game is played there."""
-    tab = table_tab(ardia_call("list_tabs", {}), table)
-    if tab is None:
+    """Bring up the game in Ardia, in the tab the table already has: one left
+    on its lobby page goes on to the game."""
+    found = table_tab(ardia_call("list_tabs", {}), table.id)
+    if found is None:
         ardia_call("new_tab", {"url": table_url(table)})
         return "opened the table in Ardia"
+    tab, playing = found
+    if not playing:
+        ardia_call("navigate", {"tab": tab, "url": table_url(table)})
     ardia_call("activate_tab", {"tab": tab})
     return "showing the table in Ardia"
 
 
 def show_joined(table: str) -> str:
-    """Open the joined table's lobby page, where BGA shows it filling."""
-    ardia_call("new_tab", {"url": f"https://boardgamearena.com/table?table={table}"})
-    return "opened the table in Ardia"
+    """Bring up the joined table's lobby page, where BGA shows it filling."""
+    found = table_tab(ardia_call("list_tabs", {}), table)
+    if found is None:
+        ardia_call("new_tab", {"url": f"https://boardgamearena.com/table?table={table}"})
+        return "opened the table in Ardia"
+    ardia_call("activate_tab", {"tab": found[0]})
+    return "showing the table in Ardia"
 
 
 def ardia_call(method: str, params: dict):

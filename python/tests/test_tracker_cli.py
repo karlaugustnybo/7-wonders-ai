@@ -195,17 +195,35 @@ def test_table_list_is_checked_as_page_data():
             parse_tables(bad)
 
 
+def tab(id_: str, url: str, active: bool = False) -> dict:
+    return {"id": id_, "url": f"https://boardgamearena.com/{url}", "active": active}
+
+
 def test_the_tables_tab_is_found_by_its_table_id():
+    other, lobby_page, game = tab("a", "tableview?table=9001", True), tab("b", "gamepanel?game=sevenwonders&table=900"), tab("c", "tableview?table=900")
+    assert table_tab([other, lobby_page, game], "900") == ("c", True)
+    assert table_tab([other, lobby_page], "900") == ("b", False)
+    assert table_tab([other], "900") is None
+    assert table_tab([game, tab("d", "7/sevenwonders?table=900", True)], "900") == ("d", True)  # the active one
+    assert table_tab([{"id": "e", "url": "https://notboardgamearena.com/tableview?table=900"}], "900") is None
+
+
+def test_a_started_game_uses_the_tab_the_table_has(monkeypatch):
+    calls: list[tuple] = []
+    tabs: list[dict] = []
+    monkeypatch.setattr(tracker_cli, "ardia_call", lambda method, params: tabs if method == "list_tabs" else calls.append((method, params.get("tab"))))
     table = Table("900", "7", False, 4)
-    tabs = [
-        {"id": "a", "url": "https://boardgamearena.com/7/sevenwonders?table=9001", "active": False},
-        {"id": "b", "url": "https://boardgamearena.com/table?table=900", "active": False},  # the lobby
-        {"id": "c", "url": "https://boardgamearena.com/7/sevenwonders?table=900", "active": False},
-        {"id": "d", "url": "https://en.boardgamearena.com/7/sevenwonders?table=900", "active": True},
-    ]
-    assert table_tab(tabs, table) == "d"
-    assert table_tab(tabs[:3], table) == "c"
-    assert table_tab(tabs[:2], table) is None
+    tabs[:] = [tab("b", "tableview?table=900")]
+    tracker_cli.show_table(table)
+    assert calls == [("activate_tab", "b")]
+    calls.clear()
+    tabs[:] = [tab("b", "table?table=900")]
+    tracker_cli.show_table(table)
+    assert calls == [("navigate", "b"), ("activate_tab", "b")]
+    calls.clear()
+    tabs.clear()
+    tracker_cli.show_table(table)
+    assert calls == [("new_tab", None)]
 
 
 # ---- Seeking: which open table to join ----
