@@ -4217,3 +4217,36 @@ iteration). Compared locally, greedy, one seat against a table of the other,
   table of lpf1-a, ld1-self wins 75.9% / 59.3% / 46.5% (71.4 / 68.2 / 68.4
   points to 57.5 / 56.4 / 56.4), B-ref 56.6% / 41.5% / 30.6%.
 - `gpu-bench --leaders` checks the compiled engine on molab's GPU.
+
+## 2026-12-22: Leaders, wave 2: what helps from ld1-self (molab)
+
+25-minute screens from ld1-self, seed 3, played as in wave 1 (strength at 3p /
+4p / 7p, ± 1.4 to 1.8):
+
+| run | change | its seat at ld2-ctrl's table | ld2-ctrl's seat at its table |
+|---|---|---|---|
+| ld2-ctrl | none | | |
+| ld2-forks | `--fork-groups 128 --fork-size 16` | 48.1 / 49.1 / 50.4 | 48.1 / 51.0 / 49.7 |
+| ld2-lambda1 | `--gae-lambda 1.0` | 47.9 / 47.8 / 49.8 | not played |
+
+- **No screen moves anything**, and 25 more minutes of the plain recipe do not
+  either (ld2-ctrl at ld1-self's table 49.7 / 51.0 / 50.4).
+- **The long run gains slowly.** ld2-self after 8,900 of its iterations scores
+  50.6 / 51.3 / 51.8 at ld1-self's table, and ld1-self 44.3 / 48.1 / 46.6 at
+  its. ld2-b, the held-out lineage from B-ref b, stands about level with it.
+- **The draft is learned.** One seat drafting at random, all else ld2-self,
+  falls from 50 to 40.0 / 42.0 / 42.8 (65.4 / 63.7 / 65.2 points against a
+  table mean of 67.4 / 65.7 / 67.3). With every seat drafting at random at 4p
+  (16,384 tables), the worth of holding each leader ranks them much as the
+  network picks them (rank correlation 0.82): Agrippina (+8.7), Caesar (+8.3)
+  and Midas (+6.1) lead both lists. No leader is badly misjudged, so the draft
+  gets no training of its own.
+- **People fit from ld1-self** (lpf2-a): val log-loss 1.025, top move 59%,
+  no better than lpf1-a's 1.020. The start does not matter; the data does.
+- **The compiled GPU engine plays Leaders exactly as Rust does**: 51,403
+  random and 4,432 network games identical. The arena's search runs 3.7x
+  faster on it at 4p and 7p, with values that agree with the CPU's.
+- **Search**, 4p, 320 tables against `pikl@0.03` people of the other lineage:
+  ld1-self 72.2 ± 3.7, wins 51.6%, 69.5 points to 61.6. The same with B-ref
+  crashed: the arena did not widen a rollout's base-game network to the
+  Leaders inputs. Fixed; it runs again as ls2-bref-4.

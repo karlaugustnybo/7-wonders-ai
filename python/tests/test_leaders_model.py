@@ -69,3 +69,18 @@ def test_a_network_at_parity_with_itself(tmp_path, monkeypatch):
     strength = leaders_strength(model, str(path), "random")
     assert abs(strength - 50) < 12
     assert np.isfinite(strength)
+
+
+def test_a_searcher_may_roll_out_with_a_base_game_network():
+    # No seat plays the rollout's network, so the arena must widen it on its own.
+    from py7wonders_ml.personas import Persona
+    from py7wonders_ml.search_arena import Field, parse_args, play
+
+    args = parse_args(
+        ["--model", "unused", "--opponent", "tuned", "--players", "3", "--tables", "1", "--candidates", "2", "--worlds", "2"]
+        + ["--leaders", "random", "--device", "cpu"]
+    )
+    args.personas = [Persona(base_model())]
+    args.rollout_bury_model = None
+    outcome = play(args, base_model(), Field(["tuned"], [0], ["tuned"]), 3, np.random.default_rng(0))
+    assert np.isfinite(outcome.points).all()

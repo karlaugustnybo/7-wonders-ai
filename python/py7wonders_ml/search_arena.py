@@ -571,6 +571,12 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
     )
     for network in networks:
         action_net.fit_to_tables(network, venv)
+    if args.candidates > 1:
+        # The search's rollouts may play networks no seat does: a base-game one must read these tables too.
+        rollout_only = [network for persona in args.personas or [] for network in persona.networks()]
+        for network in [*rollout_only, args.rollout_self, args.rollout_bury_model]:
+            if network is not None:
+                action_net.fit_to_tables(network, venv)
     tables = venv.num_envs
     table_index = start + np.arange(tables)
     roles = seat_roles(field, players, table_index, table_index % players)
