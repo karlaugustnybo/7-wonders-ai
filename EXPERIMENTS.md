@@ -3740,3 +3740,35 @@ its own games with the **lowest-id** rebuild, exactly as val was judged.
 - It passes if it reads within 30 Elo of direct play and the difference's
   95% interval covers zero. Only then is it run on val, once, and that
   number reported whatever it is. If it fails, val has no rating.
+
+**Where the old estimator lost it.** The field's own points in its own
+games, against what direct play gives the app and the other seats:
+
+| field | app's gain, 3 / 4 / 5p | regret (what the search promises) | each opponent loses, 3 / 4 / 5p |
+|---|---|---|---|
+| people network | 13.6 / 13.9 / 14.5 | 17.6 / 16.9 / 17.1 | 2.7 / 1.6 / 1.2 |
+| planning field | 3.8 / 3.5 / 4.6 | 3.3 / 3.7 / 3.7 | 3.1 / 1.8 / 0.8 |
+
+- Nearly all of the promised gain is real; the old transfer credited 0.45.
+- The app also costs its table about 5 points in all (4.5 and 4.7), the
+  same on both fields, so it is the app's doing and not the field's. The
+  two neighbours lose only 0.4-0.6 more than the seats further away.
+
+**The corrected estimator, frozen here** (`corrected_rating.py`): credit =
+the slope of real points on a seat's act (its move minus a people
+network's average move) times the mean regret; the seat keeps its luck but
+not its own choices; the table loses 5 points. Minus direct play:
+
+| known field | old | corrected |
+|---|---|---|
+| people network, true hands, its own odds | -265 | -57 [-109, -10] |
+| people network, hidden cards, the other people net's odds (as on val) | | -59 [-122, +14] |
+| planning field, true hands, its own odds | -94 | -28 [-57, +1] |
+
+- Mean margins are within 0.5 points of direct play on both (15.3 for
+  15.7, 4.6 for 5.1), their spread within 0.5 (11.4 for 10.9, 12.5 for
+  12.1). Both errors read low, so it is if anything conservative.
+- These are the fields it was built on. d01 against s01 is the test, by
+  the rule above, with pf5-a-bref's odds as val would use. sp-lowest
+  checks the planning field the same way: a policy that does not plan as
+  the baseline for seats that do.
