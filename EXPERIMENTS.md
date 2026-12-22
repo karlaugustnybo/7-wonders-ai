@@ -3475,3 +3475,33 @@ picks does not hold), z 0.5 -0.5 to -4.2, z 2 -3.0 to -3.3.
 
 - **Kill applied: SEARCH_SETTINGS stay top 8 x 256, z = 1.** No rule
   clears +5, and the chosen ones sit inside +-3. Tuning the pick is done.
+
+## 2026-12-22: Outside review #5, and what the search predicts (bz, sm, molab)
+
+Codex (gpt-6.3-astra) read the record after the val result: stop buying
+standalone policy strength (its slope into the search is 0.1-0.15) and
+change what the search predicts. Its three bets, none run before:
+
+1. **Which card people bury.** People nets see only that someone staged
+   or discarded, never the card (BGA hides it), so the rollouts bury
+   whatever the people net guesses. `--rollout-bury NET` keeps each
+   persona's odds of discarding, staging and building and draws the
+   buried card from NET's softmax within that kind (b11ca81).
+2. **Soft margins inside each world.** The search is overconfident (slope
+   0.66 in age I, about 0.8 later). A map after averaging cannot change
+   the move; scoring each world by pairwise wins smoothed with normal
+   margin noise can. `--soft-margin S` uses SD S x sqrt(turns left).
+   S = 2.3 is read off the calibration, not tuned: a slope a means extra
+   noise of about sqrt(1/a^2 - 1) x the rollouts' margin SD, about 10
+   points with 18 turns left in age I and 4 with 3 left in age III, both
+   about 2.3 x sqrt(turns).
+3. Action-dependent search errors, a regression of real points on regret
+   by age and move class. Not yet: observational, lowest confidence.
+
+**Screens, written before any result:** the sp67 control (bref1-ppo-a,
+top 8 x 256, z = 1, half-B rollouts pf5-b-brefb@1^0.05:brefb-forks,
+against the held-out half-A planning field, 320 tables at 3p and at 4p,
+same deals) against bz (`--rollout-bury brefb-forks`, held out from the
+field) and sm (`--soft-margin 2.3`). Kill a treatment below +2 strength
+pooled over 3p and 4p. A survivor is confirmed at 640+ tables per count
+and then on the val tables (held ruler) before the app changes.
