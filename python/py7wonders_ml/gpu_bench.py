@@ -25,8 +25,9 @@ import torch
 import py7wonders
 
 from . import action_net, gpu_diff, resources, trainer
-from .gpu_engine import ENGINE_MODES, PHASE_DISCARD_BUILD, PHASE_DRAFT, PHASE_OVER, Content, Engine
-from .gpu_leaders import LeadersContent, LeadersEngine
+from .gpu_edifice import EdificeEngine
+from .gpu_engine import ENGINE_MODES, PHASE_DISCARD_BUILD, PHASE_DRAFT, PHASE_OVER, Engine
+from .gpu_leaders import LeadersEngine
 from .gpu_rollout import STEPS_MAX, GreedyPolicy, play_out
 
 BRANCH_COPIES_MAX = 8192  # VecEnv.branch's limit
@@ -46,6 +47,11 @@ def main(argv: list[str] | None = None) -> None:
         choices=("off", "standard", "expert", "random"),
         default="off",
         help="Leaders tables, with a --model trained on them; the profile and engine-only timings, which deal on the GPU, are skipped",
+    )
+    parser.add_argument(
+        "--edifice",
+        action="store_true",
+        help="Edifice tables (Carthage and Ur dealt too), with a --model trained on them; the timings that deal on the GPU are skipped",
     )
     parser.add_argument("--copies", type=int, default=BRANCH_COPIES_MAX, help="tables per Rust branch")
     parser.add_argument("--roots", type=int, default=256, help="mid-game positions per branch")
@@ -84,14 +90,14 @@ def main(argv: list[str] | None = None) -> None:
     assert 1 <= args.copies <= BRANCH_COPIES_MAX
     torch.backends.cuda.matmul.allow_tf32 = False  # exact float32 matmuls, as on the CPU
     model = action_net.load(args.model).to(args.device).eval()
-    content = (Content if args.leaders == "off" else LeadersContent)(args.device, args.additional_wonders)
+    content = gpu_diff.make_content(args.device, args.leaders, args.additional_wonders, args.edifice)
     policies = {dtype: GreedyPolicy(model, content, getattr(torch, dtype)) for dtype in args.dtype}
     log(f"device {describe(args.device)}, model {args.model}, dtypes {args.dtype}, cpu threads {args.cpu_threads}")
     diff_games = per_mode(args.engine, args.diff_games)
     diff_model_games = per_mode(args.engine, args.diff_model_games)
     results = []
     for mode in args.engine:
-        flags = ["--engine", mode, "--leaders", args.leaders, *(["--additional-wonders"] if args.additional_wonders else [])]
+        flags = ["--engine", mode, "--leaders", args.leaders, *(["--additional-wonders"] if args.additional_wonders else []), *(["--edifice"] if args.edifice else [])]
         log(f"engine {mode}")
         # Any difference raises: no throughput is reported for an engine that is wrong.
         if diff_games[mode]:
@@ -99,8 +105,8 @@ def main(argv: list[str] | None = None) -> None:
         if diff_model_games[mode]:
             gpu_diff.main(["--games", str(diff_model_games[mode]), "--num-envs", "512", "--device", args.device, "--model", args.model, *flags])
         for players in args.players:
-            engine = (Engine if args.leaders == "off" else LeadersEngine)(content, players, args.sides, mode)
-            dealt_on_gpu = args.leaders == "off"
+            engine = (EdificeEngine if args.edifice else Engine if args.leaders == "off" else LeadersEngine)(content, players, args.sides, mode)
+            dealt_on_gpu = args.leaders == "off" and not args.edifice
             for result in (
                 rollouts(args, model, policies, engine),
                 *(profile(engine, policies[dtype], dtype, max(args.gpu_tables), args.seed) for dtype in policies if dealt_on_gpu),
@@ -254,6 +260,7 @@ def mid_game(args, model, players: int) -> tuple[py7wonders.VecEnv, np.ndarray]:
         threads=args.cpu_threads,
         leaders=args.leaders,
         additional_wonders=args.additional_wonders,
+        edifice=args.edifice,
     )
     for _ in range(args.mid_steps):
         rows, index = trainer.observe_rows(venv, None, half=False)

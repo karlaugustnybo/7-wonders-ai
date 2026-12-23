@@ -4474,3 +4474,29 @@ Written before anything runs:
   there is missing from the number.
 - Carthage's seat alone has few tables (82 and about 110), so its own
   numbers will be wide.
+
+## 2026-12-23: Edifice, the first agent (ed1, epf1, es1, molab)
+
+Groundwork is in: the engine, the network's inputs, the GPU engine and the
+app play Edifice, always with Carthage and Ur among the boards. The dataset
+edifice-v1 has 3,600 train and 420 val tables; its test tables are unread.
+Written before anything runs, with what the earlier waves taught: start from
+the base game's network, self-play alone, no tuned bots.
+
+- **ed1-a** (5 hours): self-play at Edifice tables from aw1-forks, which knows
+  Carthage. **ed1-b** (5 hours): the same from brefb-forks, with another
+  seed. It shares no weights with ed1-a and only sits in the fields.
+- **epf1-a / epf1-b** (15 minutes each): people models, fitted on one half of
+  the train tables each, from pf5-a-bref and pf5-b-brefb. -a plays the other
+  seats in the app's search, -b in the fields. Each must predict val moves
+  better than the model it starts from.
+- **gpu-bench-e1**: the compiled GPU engine against Rust over 50,000 random
+  games and 3,000 of ed1-a's. The arenas only count if it finds no difference.
+- **es1** (arenas): top 8 x 256, z = 1, rollouts epf1-a with a pinch of the
+  searcher, against `pikl@0.03` planners (epf1-b with a pinch of ed1-b).
+  `es1-new-47` has ed1-a and `es1-aw1-47` aw1-forks, the start, at the same
+  320 tables each at 4 and 7p. `es1-new-356` gives ed1-a's other counts.
+- **The rule:** ed1-a advises Edifice games if it beats aw1-forks by more than
+  two standard errors, pooled over 4 and 7p. Otherwise greedy games between
+  the two at 4,096 tables per count decide. A longer run follows only if
+  ed1-a's last hour was still gaining.
