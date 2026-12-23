@@ -81,9 +81,10 @@ const call = (url, kind) => page.evaluate(async ([url, kind]) => {
       else if (ch === '}' && --depth === 0) {
         const data = JSON.parse(text.slice(start, i + 1));
         const players = Object.fromEntries(Object.entries(data.players).map(([id, p]) => [id, {name: p.name, wonder: p.wonder}]));
-        return {body: {players, playerorder: data.playerorder, neighbours: data.neighbours, leaders: data.is_leaders, edifice: data.is_edifice, page: {
+        return {body: {players, playerorder: data.playerorder, neighbours: data.neighbours, leaders: data.is_leaders, edifice: data.is_edifice, edifices: data.edifices, page: {
           players: data.players, tableau: data.tableau, hand: data.hand, age: data.age, discardCount: data.discardCount,
-          gamestate: data.gamestate, cardChosen: data.cardChosen, chosenEffectsSides: data.chosenEffectsSides, leaders: data.leaders, packet: (data.notifications || {}).last_packet_id}}};
+          gamestate: data.gamestate, cardChosen: data.cardChosen, chosenEffectsSides: data.chosenEffectsSides, leaders: data.leaders, edifices: data.edifices,
+          edifice_participation: data.edifice_participation, packet: (data.notifications || {}).last_packet_id}}};
       }
     }
     return {error: 'could not read the game page'};
@@ -140,6 +141,8 @@ def follow(body: dict) -> dict:
         while len(SETUPS) >= SETUPS_MAX:
             del SETUPS[next(iter(SETUPS))]
         SETUPS[table] = {key: value for key, value in setup.items() if key != "page"}
+    if setup.get("leaders") and setup.get("edifice"):
+        raise TableError("tables with both Leaders and Edifice cannot be followed: the tracker knows one at a time")
     me = viewer_id(fetched["packets"], str(fetched.get("me") or ""))
     # Labelled before anything else reads the table: see bga_own.
     bga_own.add(me, table)
@@ -250,6 +253,8 @@ def read_log(setup: dict, packets: list[dict], me: str, page_leaders: dict | Non
             return Reading(game, hand, "BGA waits for you, the log does not")
         if view["next"] == "turn" and len(hand or []) != view["seats"][viewer]["hand_size"]:
             return Reading(game, hand, "the log does not show your hand")
+        if view["next"] == "choose":
+            return Reading(game, hand)
         picks_leader = view["next"] in ("draft", "recruit")
         if picks_leader and len(leaders or []) != len(view["leader_draft"] or view["leader_hand"]):
             return Reading(game, hand, "the log does not show your leaders")
@@ -267,7 +272,7 @@ def replayed(game: dict, hand: list[int] | None = None, leader_hand: list[int] |
         return py7wonders.table_view(bga_leaders_live.tracked(game, hand, leader_hand), game["viewer"])
     wonders = [player["wonder"] for player in game["players"]]
     steps = [bga_games.step_tuple(step) for step in game["steps"]]
-    state = py7wonders.track(wonders, game["viewer"], steps, hand, pile=game.get("pile"), last_card_first=True)
+    state = py7wonders.track(wonders, game["viewer"], steps, hand, pile=game.get("pile"), last_card_first=True, edifices=game.get("edifices"))
     return py7wonders.table_view(state, game["viewer"])
 
 
@@ -280,7 +285,8 @@ def settle(reading: Reading, setup: dict, packets: list[dict], me: str, page: di
     if leaders and state_id in bga_leaders_live.DRAFT_STATES:
         # Nothing lies on the table yet: all the log can miss is a draft hand.
         return reading if reading.trouble is None else read_log(setup, packets, me, page.get("leaders") or None)
-    if reading.trouble is None and state_id in ONE_SEAT_BETWEEN_TURNS and not my_turn(packets, me):
+    others_only = state_id in ONE_SEAT_BETWEEN_TURNS or (state is not None and bga_page.penalty_open(state))
+    if reading.trouble is None and others_only and not my_turn(packets, me):
         return reading  # the page does not show whom the others wait for
     ring, viewer = seat_ring(setup, me)
     age = min(3, int(page.get("age") or 1))
@@ -305,6 +311,8 @@ def settle(reading: Reading, setup: dict, packets: list[dict], me: str, page: di
     players = [{"name": str(names[player]["name"]), "wonder": wonder} for player, wonder in zip(ring, wonders)]
     steps = reading.game["steps"] if reading.game is not None else []
     game = {"players": players, "viewer": viewer, "steps": steps, "hand": None, "leaders": leaders, "lastCardFirst": True, "pile": shown["pile"], "snapshot": shown}
+    if shown["edifices"] is not None:
+        game["edifices"] = shown["edifices"]["cards"]
     if told is None:
         return Reading(game, shown["hands"][viewer] or None, trouble)
     game["expertLeaders"] = told["expert"]
@@ -337,7 +345,7 @@ def my_turn(packets: list[dict], me: str) -> bool:
         return False
     if int(state["id"]) in ACTIVE_PLAYER_STATES:
         return str(state.get("active_player")) == me
-    if int(state["id"]) not in EVERY_SEAT_STATES:
+    if int(state["id"]) not in EVERY_SEAT_STATES and not bga_page.penalty_open(state):
         return False
     waiting = None
     for packet in sorted(packets, key=lambda p: int(p["packet_id"])):
@@ -444,8 +452,6 @@ def game_from(
     """The app's game (players from the viewer's ring, boards, steps with
     the viewer's hands), the hand of the turn in progress, and at a Leaders
     table the leaders the viewer picks from."""
-    if setup.get("edifice"):
-        raise TableError("tables with the Edifice expansion cannot be followed")
     leaders = bool(setup.get("leaders"))
     known_boards = bga_leaders.BOARDS if leaders else bga_games.BOARDS
     ring, viewer = seat_ring(setup, me)
@@ -464,16 +470,22 @@ def game_from(
         raise TableError("a seat's board is not one the tracker knows")
     wonders = [known_boards[int(boards[player])] for player in ring]
     seat = {player: index for index, player in enumerate(ring)}
+    edifices = bga_page.edifice_cards(setup["edifices"]) if setup.get("edifice") else None
     told = None
     try:
         if leaders:
             told = bga_leaders_live.read(notes, seat, viewer)
             if page_leaders is not None:
                 told.own.show_draft(page_leaders)
-        steps, hand = turns_with_hands(notes, seat, viewer, told)
+        steps, hand = turns_with_hands(notes, seat, viewer, told, bga_games.built_cards(notes) if edifices is not None else {})
     except bga_games.Skip as error:
         raise TableError(f"could not read the table's log: {error}") from error
-    steps = olympia_checked(steps, wonders) if told is None else bga_leaders_live.whole_log(told, steps, wonders, viewer)
+    if edifices is not None:
+        steps = bga_games.chosen_pawns(steps, wonders)
+        state = latest_state(packets)
+        if state is not None and bga_page.penalty_open(state):
+            steps, hand = without_open_penalty(steps), None
+    steps = olympia_checked(steps, wonders, edifices) if told is None else bga_leaders_live.whole_log(told, steps, wonders, viewer)
     players = [
         {"name": str(setup["players"][player]["name"]), "wonder": wonder}
         for player, wonder in zip(ring, wonders)
@@ -487,11 +499,21 @@ def game_from(
         # Babylon (Night) plays its last card before a pick from the pile here.
         "lastCardFirst": True,
     }
+    if edifices is not None:
+        game["edifices"] = edifices
     if told is None:
         return game, hand, None
     game["expertLeaders"] = bool(setup.get("expert"))
     bga_leaders_live.flag_free_builds(game)
     return game, hand, told.own.pending()
+
+
+def without_open_penalty(steps: list[dict]) -> list[dict]:
+    """The steps before an Edifice's penalty that some seats still have to
+    choose: the engine takes every seat's pick at once."""
+    if steps and steps[-1]["type"] == "choose" and not bga_games.is_pawn(steps[-1]):
+        return steps[:-1]
+    return steps
 
 
 def choosing_side(packets: list[dict]) -> bool:
@@ -582,7 +604,11 @@ def seat_ring(setup: dict, me: str) -> tuple[list[str], int]:
 
 
 def turns_with_hands(
-    notes: list[dict], seat: dict[str, int], viewer: int, leaders: bga_leaders_live.LeaderNotes | None = None
+    notes: list[dict],
+    seat: dict[str, int],
+    viewer: int,
+    leaders: bga_leaders_live.LeaderNotes | None = None,
+    built: dict[int, int] | None = None,
 ) -> tuple[list[dict], list[int] | None]:
     """``bga_games.turns`` with the viewer's hand on each turn they play
     and their own card under a wonder stage or a discard, then the newest
@@ -595,7 +621,10 @@ def turns_with_hands(
     turn's ``cardChosen`` too. Every card has its own id, so a choice
     belongs to the turn whose hand holds that card.
 
-    A Leaders table's own steps (``leaders``) go in where they were played."""
+    A Leaders table's own steps (``leaders``) go in where they were played.
+    ``built`` is the whole log's ``bga_games.built_cards``, which name the
+    card an Edifice takes many turns later."""
+    built = built or {}
     leader_steps = leaders.steps if leaders is not None else {}
     leader_choices = leaders.choices if leaders is not None else set()
     steps: list[dict] = []
@@ -610,7 +639,7 @@ def turns_with_hands(
         if index in leader_steps:
             if kind == "cardsPlayed":  # a build declined before the new age is still to be told
                 states_and_words = [told for told in notes[start:index] if told["type"] in ("gameStateChange", "message")]
-                steps += bga_games.turns(states_and_words, seat, declines=True)
+                steps += bga_games.turns(states_and_words, seat, declines=True, cards=built)
                 start = index + 1
             steps.append(leader_steps[index])
         elif index in leader_choices:
@@ -632,7 +661,7 @@ def turns_with_hands(
         elif kind == "cardsPlayed":
             held = hands[0] if hands else {}
             chosen = next((card for card in reversed(choices) if card in held), None)
-            for step in bga_games.turns(notes[start : index + 1], seat, declines=True):
+            for step in bga_games.turns(notes[start : index + 1], seat, declines=True, cards=built):
                 if step["type"] == "turn":
                     viewer_plays(step, viewer, held, chosen)
                 steps.append(step)
@@ -650,7 +679,7 @@ def turns_with_hands(
             choices = [card for card in choices if card in newest]
             start = index + 1
     # A discard build passed up since the last turn is a step of its own.
-    steps += bga_games.turns(notes[start:], seat, declines=True)
+    steps += bga_games.turns(notes[start:], seat, declines=True, cards=built)
     if left_over and len(hands[0]) > 1:
         # Passed on already, and the next hand waits for a pick from the pile.
         return steps, None
@@ -674,7 +703,7 @@ def viewer_plays(
     step["hand"] = sorted(held.values())
 
 
-def olympia_checked(steps: list[dict], wonders: list[int]) -> list[dict]:
+def olympia_checked(steps: list[dict], wonders: list[int], edifices: list[int] | None = None) -> list[dict]:
     """Keep the free-build flag only where Olympia's power covers it. BGA
     logs no line for Olympia's free build, nor for a card that cost
     nothing, so a flag the engine refuses is cleared, one at a time, as
@@ -687,7 +716,7 @@ def olympia_checked(steps: list[dict], wonders: list[int]) -> list[dict]:
     for _ in range(bga_games.RETRIES_MAX):
         try:
             py7wonders.track(
-                wonders, 0, [bga_games.step_tuple(step) for step in steps], None, last_card_first=True
+                wonders, 0, [bga_games.step_tuple(step) for step in steps], None, last_card_first=True, edifices=edifices
             )
             return steps
         except ValueError as error:

@@ -25,12 +25,15 @@ from py7wonders_ml.tracker_api import (
     catalog,
     describe_actions,
     other_split,
+    parse_rollouts,
     play_options,
+    rollouts_files,
     search_settings,
     track,
 )
 
 PLAYERS = 4
+CARTHAGE_ROLLOUTS = [path for table in (ADDITIONAL_SEARCH_SETTINGS, LEADERS_ADDITIONAL_SEARCH_SETTINGS) for path in rollouts_files(parse_rollouts(table[3].rollouts))]
 BOARDS = {board["id"]: (board["name"], board["side"]) for board in catalog()["wonders"]}
 
 
@@ -124,7 +127,7 @@ def test_carthage_has_an_advisor_of_its_own_in_the_viewers_seat_only():
     assert search_settings({"game": {**game, "viewer": 0}}) == SEARCH_SETTINGS[3]
 
 
-@pytest.mark.skipif(not all((REPO / path).is_file() for path in (ADDITIONAL_MODEL, *Advisor(ADDITIONAL_MODEL).rollouts_paths())), reason="fetch the app's checkpoints first (AGENTS.md)")
+@pytest.mark.skipif(not all((REPO / path).is_file() for path in (ADDITIONAL_MODEL, LEADERS_ADDITIONAL_MODEL, *CARTHAGE_ROLLOUTS)), reason="fetch the app's checkpoints first (AGENTS.md)")
 def test_the_search_and_the_sides_advise_at_carthage():
     advisor = Advisor(str(MODEL_DEFAULT))
     game = {"players": [{"wonder": min(ADDITIONAL_BOARDS)}, {"wonder": 0}, {"wonder": 4}], "viewer": 0, "steps": [], "hand": None}

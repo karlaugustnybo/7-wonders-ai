@@ -11,7 +11,8 @@ table must be ready for advice. With ``--break``, one update of each table is
 also damaged (dropped, or a play turned into something unknown): the table
 must then come from BGA's page and still be the right one. ``--leaders``
 plays tables of the Leaders expansion instead, ``--additional`` base-game
-tables dealt with the additional wonders (Carthage).
+tables dealt with the additional wonders (Carthage), ``--edifice`` tables of
+the Edifice expansion.
 
 It writes nothing and reads no BGA page: the page is made from the finished
 game's state, as BGA would show it.
@@ -41,6 +42,7 @@ EXPANSION_TABLES = DATA / "bga-snapshots" / "2026-12-18" / "tables"
 BGA_TYPE = {engine: kind for kind, engine in bga_games.BGA_CARD_TYPES.items()}
 LEADER_TYPE = {engine: kind for kind, engine in bga_leaders.LEADERS.items()}
 ROMA_NIGHT = {wonder for wonder, name, side, *_ in py7wonders.leader_catalog(False)[1] if (name, side) == ("Roma", "night")}
+EDIFICE_NUMBER = {engine: number for number, engine in bga_page.BGA_EDIFICES.items()}
 LEADER_CARD_IDS = 5000  # where the made-up ids of leader cards start, clear of the age cards'
 TELLING = ("cardsPlayed", "gameStateChange", "message")  # notes after which a table may look different
 
@@ -51,14 +53,21 @@ def main(argv: list[str] | None = None) -> None:
     kinds = ap.add_mutually_exclusive_group()
     kinds.add_argument("--leaders", action="store_true", help="tables of the Leaders expansion")
     kinds.add_argument("--additional", action="store_true", help="base-game tables dealt with the additional wonders")
+    kinds.add_argument("--edifice", action="store_true", help="tables of the Edifice expansion")
     ap.add_argument("--seconds", type=float, default=50.0, help="how long to go on")
     ap.add_argument("--seed", type=int, default=0, help="which tables, seats and damage")
     ap.add_argument("--break", dest="damage", action="store_true", help="damage each log once: the page must take over")
     args = ap.parse_args(argv)
     rng, own = random.Random(args.seed), bga_own.load()
-    paths = bga_watch.record_paths(args.tables or (EXPANSION_TABLES if args.leaders or args.additional else TABLES))
+    variants = None
+    if args.leaders:
+        variants = split.REPLAYABLE["leaders-all"]  # the app follows none with Edifice too
+    elif args.additional:
+        variants = split.REPLAYABLE["additional-wonders"]
+    elif args.edifice:
+        variants = split.REPLAYABLE["edifice"]
+    paths = bga_watch.record_paths(args.tables or (TABLES if variants is None else EXPANSION_TABLES))
     rng.shuffle(paths)
-    variants = bga_leaders.VARIANTS if args.leaders else split.REPLAYABLE["additional-wonders"] if args.additional else None
     ends = time.monotonic() + args.seconds
     counts: collections.Counter = collections.Counter()
     troubles: collections.Counter = collections.Counter()
@@ -98,8 +107,9 @@ class LiveTable:
         self.setup, self.me, self.packets, self.truths = setup, me, packets, truths
 
 
-def table_setup(record: dict, ring: list[str], board: dict[str, int], viewer: int, expert: bool | None = None) -> dict:
-    """What BGA's game page says of the table; ``expert`` is None without Leaders."""
+def table_setup(record: dict, ring: list[str], board: dict[str, int], viewer: int, expert: bool | None = None, edifices: list[int] | None = None) -> dict:
+    """What BGA's game page says of the table; ``expert`` is None without
+    Leaders, ``edifices`` without Edifice."""
     names = {str(player["id"]): player["name"] for player in record["table"]["players"]}
     return {
         "players": {player: {"name": names.get(player, player), "wonder": board[player]} for player in ring},
@@ -107,7 +117,8 @@ def table_setup(record: dict, ring: list[str], board: dict[str, int], viewer: in
         "neighbours": {"left": ring[(viewer + 1) % len(ring)], "right": ring[viewer - 1]},
         "leaders": expert is not None,
         "expert": bool(expert),
-        "edifice": False,
+        "edifice": edifices is not None,
+        "edifices": {str(age): {"id": EDIFICE_NUMBER[card]} for age, card in enumerate(edifices or [], 1)},
     }
 
 
@@ -116,18 +127,19 @@ def live_table(record: dict, rng: random.Random) -> LiveTable | None:
     notes = [note for packet in packets for note in packet["data"]]
     try:
         ring, board = bga_games.seat_ring(record, notes), bga_games.boards(notes)
+        edifices = bga_games.edifices(notes) if bga_games.plays_edifice(record) else None
     except bga_games.Skip:
         return None
     if set(ring) - set(board):
         return None
     viewer = rng.randrange(len(ring))
-    setup = table_setup(record, ring, board, viewer)
+    setup = table_setup(record, ring, board, viewer, edifices=edifices)
     try:
         game, *_ = bga_table.game_from(setup, packets, ring[viewer])
-        states = turn_states(game)
+        states, penalties = turn_states(game)
     except (bga_table.TableError, ValueError):
         return LiveTable(setup, ring[viewer], packets, [None] * len(packets))
-    return LiveTable(setup, ring[viewer], *with_private_notes(packets, ring[viewer], states))
+    return LiveTable(setup, ring[viewer], *with_private_notes(packets, ring[viewer], states, penalties=penalties))
 
 
 def leaders_table(record: dict, rng: random.Random) -> LiveTable | None:
@@ -191,22 +203,38 @@ def difference(cards: list[int], others: list[int]) -> list[int]:
     return list((collections.Counter(cards) - collections.Counter(others)).elements())
 
 
-def turn_states(game: dict) -> list[dict]:
+def turn_states(game: dict) -> tuple[list[dict], list[dict]]:
     """The view before every turn all seats play, with the viewer's hand and
-    the card they played from it."""
+    the card they played from it, and before every Edifice penalty some seat
+    has a choice in. ``joined`` tells which Ages' Edifices each seat paid for."""
     wonders = [player["wonder"] for player in game["players"]]
     steps, viewer = [bga_games.step_tuple(step) for step in game["steps"]], game["viewer"]
-    states = []
+    states: list[dict] = []
+    penalties: list[dict] = []
+    joined = [[False] * len(bga_page.AGES) for _ in wonders]
     for index, step in enumerate(game["steps"]):
-        if step["type"] != "turn" or len(step["plays"]) == 1:
+        penalty = step["type"] == "choose" and not bga_games.is_pawn(step)
+        if not penalty and step["type"] != "turn":
             continue
-        view = py7wonders.table_view(py7wonders.track(wonders, viewer, steps, None, before=index, last_card_first=True), viewer)
+        view = py7wonders.table_view(
+            py7wonders.track(wonders, viewer, steps, None, before=index, last_card_first=True, edifices=game.get("edifices")), viewer
+        )
+        view["joined"] = copy.deepcopy(joined)
+        if penalty:
+            if any(len(picks) > 1 for picks in view["picks"]):
+                penalties.append({**view, "played": None})
+            continue
+        for play in step["plays"]:
+            if play["kind"] in bga_games.JOIN_KINDS.values():
+                joined[play["seat"]][view["age"] - 1] = True
+        if len(step["plays"]) == 1:
+            continue  # Babylon's extra turn
         play = next((play for play in step["plays"] if play["seat"] == viewer), None)
         hidden = play is None or play["card"] is None
         # A card played face down is the first of the hand: the replay deals
         # its guess in the order it is played.
         states.append({**view, "played": view["hand"][0] if hidden else play["card"]})
-    return states
+    return states, penalties
 
 
 def with_private_notes(
@@ -217,13 +245,14 @@ def with_private_notes(
     recruits: list[dict] | None = None,
     powers: list[dict] | None = None,
     first_hand_told: bool = True,
+    penalties: list[dict] | None = None,
 ) -> tuple[list[dict], list[dict | None]]:
     """The viewer's notes as BGA mixes them in: a hand right before the update
     that opens its turn, the choice right before the one that plays it. With
     them, the view each update opens to the viewer."""
     out: list[dict] = []
     truths: list[dict | None] = []
-    waiting = {bga_page.STATE_PLAY: list(turns), bga_leaders_live.STATE_DRAFT: list(drafts or []), bga_leaders_live.STATE_RECRUIT: list(recruits or [])}
+    waiting = {bga_page.STATE_PLAY: list(turns), bga_leaders_live.STATE_DRAFT: list(drafts or []), bga_leaders_live.STATE_RECRUIT: list(recruits or []), bga_page.STATE_PENALTY: list(penalties or [])}
     asked = list(powers or [])
     card_id = 1000
     choice: dict | None = None  # the note that tells the viewer's pick for what is open
@@ -328,10 +357,14 @@ def wrong(reading: bga_table.Reading, truth: dict, page_due: bool) -> str | None
         return f"advice fails: {error.args[-1]}"
     if viewer not in view["acting"]:
         return "the viewer is not to play"
+    if view["next"] != truth["next"]:
+        return f"{view['next']} in place of {truth['next']}"
+    if sorted(view["picks"][viewer]) != sorted(truth["picks"][viewer]):
+        return "the wrong picks to choose from"
     for seat, (mine, real) in enumerate(zip(view["seats"], truth["seats"], strict=True)):
         # The page does not say how many leaders the others hold: Roma may have passed up a recruitment.
         unsure = "snapshot" in game and seat != viewer and wonders[seat] in ROMA_NIGHT
-        for key in ("coins", "stages_built", "second_effects", "shields", "military_points", "leader_hand_size"):
+        for key in ("coins", "stages_built", "second_effects", "shields", "military_points", "leader_hand_size", "pawns", "debts"):
             if mine[key] != real[key] and not (unsure and key == "leader_hand_size"):
                 return f"a seat's {key} are wrong"
         for key in ("cards", "leaders"):
@@ -349,6 +382,8 @@ def page_of(table: LiveTable, truth: dict, packets: list[dict]) -> dict:
         won, lost = seat["victories"], seat["defeats"]
         effects[str(table.setup["players"][player]["wonder"])] = {str(stage + 1): 1 + (seat["second_effects"] >> stage & 1) for stage in range(seat["stages_total"])}
         players[player] = {"wonder": table.setup["players"][player]["wonder"], "coin": seat["coins"], "wonderStep": seat["stages_built"], "victory": won[0] + 10 * won[1] + 100 * won[2], "defeat": lost}
+        owed = seat["debts"]
+        players[player]["debt"] = str(owed[0] + 10 * owed[1] + 100 * owed[2])
     hand = [{"id": str(place), "type": str(BGA_TYPE[card])} for place, card in enumerate(truth["hand"])]
     leaders = None
     if table.setup["leaders"]:
@@ -360,13 +395,20 @@ def page_of(table: LiveTable, truth: dict, packets: list[dict]) -> dict:
             "buried": [leader_card(leader) for leader in entombed.pop(table.me)],
             "otherPlayerBuried": {player: len(gone) for player, gone in entombed.items() if gone},
         }
+    edifices, participation = {}, {}
+    if table.setup["edifice"]:
+        edifices = {str(age): {"id": EDIFICE_NUMBER[card], "tokens": left} for age, (card, left, _) in enumerate(truth["edifices"], 1)}
+        for player, seat, joined in zip(ring, truth["seats"], truth["joined"], strict=True):
+            participation[player] = {str(age): {"participated": joined[age - 1], "tokens": seat["pawns"][age - 1]} for age in bga_page.AGES}
     return {
         "players": players,
+        "edifices": edifices,
+        "edifice_participation": participation,
         "tableau": tableau,
         "hand": hand,
         "age": truth["age"],
         "discardCount": truth["discarded"],
-        "gamestate": {"id": truth["state"], "active_player": table.me},
+        "gamestate": {"id": truth["state"], "active_player": table.me, "multiactive": [table.me]},
         "leaders": leaders,
         "chosenEffectsSides": effects,
         "cardChosen": {"card_id": None},

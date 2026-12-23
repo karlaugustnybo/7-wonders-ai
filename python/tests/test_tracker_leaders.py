@@ -8,11 +8,24 @@ import numpy as np
 import pytest
 
 import py7wonders
-from py7wonders_ml.tracker_api import LEADERS_MODEL, MODEL_DEFAULT, REPO, Advisor, BadGame, describe_actions, night_share, track
+from py7wonders_ml.tracker_api import (
+    LEADERS,
+    LEADERS_MODEL,
+    LEADERS_SEARCH_SETTINGS,
+    MODEL_DEFAULT,
+    REPO,
+    Advisor,
+    BadGame,
+    describe_actions,
+    night_share,
+    parse_rollouts,
+    rollouts_files,
+    track,
+)
 
 PLAYERS = 4
 needs_models = pytest.mark.skipif(
-    not (MODEL_DEFAULT.is_file() and all((REPO / path).is_file() for path in (LEADERS_MODEL, *Advisor(str(MODEL_DEFAULT)).rollouts_paths()))),
+    not (MODEL_DEFAULT.is_file() and all((REPO / path).is_file() for path in (LEADERS_MODEL, *rollouts_files(parse_rollouts(LEADERS_SEARCH_SETTINGS[PLAYERS].rollouts))))),
     reason="fetch the app's checkpoints first (AGENTS.md)",
 )
 
@@ -124,14 +137,14 @@ def test_sides_reviews_and_odds_cover_a_leaders_game():
 def test_a_network_for_the_other_kind_of_table_is_refused():
     advisor = Advisor(str(MODEL_DEFAULT))
     game, *_ = positions()["turn"]
-    with pytest.raises(BadGame, match="plays no Leaders games"):
+    with pytest.raises(BadGame, match="plays base games, not Leaders ones"):
         advisor.advise({"game": game, "model": str(MODEL_DEFAULT.relative_to(REPO))})
     base = {"players": [{"wonder": 0}, {"wonder": 2}, {"wonder": 4}], "viewer": 0, "steps": [], "hand": None}
-    with pytest.raises(BadGame, match="plays only Leaders games"):
+    with pytest.raises(BadGame, match="plays Leaders games, not base ones"):
         advisor.advise({"game": base, "model": LEADERS_MODEL})
 
 
 def test_every_leaders_board_has_a_night_share():
     boards = {name for _, name, _ in [*py7wonders.catalog()[1], *py7wonders.leader_catalog()[1]]}
     for players in range(3, 8):
-        assert all(0 < night_share(board, players, True) < 1 for board in boards)
+        assert all(0 < night_share(board, players, LEADERS) < 1 for board in boards)
