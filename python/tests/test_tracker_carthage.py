@@ -6,9 +6,29 @@ named, and a log that keeps which one was taken.
 
 import numpy as np
 import py7wonders
+import pytest
 
 from py7wonders_ml import bga_games, bga_page
-from py7wonders_ml.tracker_api import STAGE_CHOICES, catalog, describe_actions, other_split, play_options, track
+from py7wonders_ml.tracker_api import (
+    ADDITIONAL_BOARDS,
+    ADDITIONAL_MODEL,
+    ADDITIONAL_SEARCH_SETTINGS,
+    LEADERS_ADDITIONAL_MODEL,
+    LEADERS_ADDITIONAL_SEARCH_SETTINGS,
+    LEADERS_MODEL,
+    LEADERS_SEARCH_SETTINGS,
+    MODEL_DEFAULT,
+    REPO,
+    SEARCH_SETTINGS,
+    STAGE_CHOICES,
+    Advisor,
+    catalog,
+    describe_actions,
+    other_split,
+    play_options,
+    search_settings,
+    track,
+)
 
 PLAYERS = 4
 BOARDS = {board["id"]: (board["name"], board["side"]) for board in catalog()["wonders"]}
@@ -87,3 +107,33 @@ def test_a_stages_second_effect_reads_off_bgas_page():
         "chosenEffectsSides": {str(bga_games.BGA_CARTHAGE_NIGHT): {"1": 2, "2": 2}},
     }
     assert [seat["secondEffects"] for seat in bga_page.snapshot(page, ring, 0, [])["seats"]] == [0b01, 0, 0]
+
+
+def test_carthage_has_an_advisor_of_its_own_in_the_viewers_seat_only():
+    advisor = Advisor("default.pt")
+    carthage = min(ADDITIONAL_BOARDS)
+    game = {"players": [{"wonder": 0}, {"wonder": carthage}, {"wonder": 4}], "viewer": 1}
+    assert advisor.model_path({"game": game}) == ADDITIONAL_MODEL
+    assert search_settings({"game": game}) == ADDITIONAL_SEARCH_SETTINGS[3]
+    assert advisor.model_path({"game": game, "model": "named.pt"}) == "named.pt"
+    assert advisor.model_path({"game": {**game, "leaders": True}}) == LEADERS_ADDITIONAL_MODEL
+    assert search_settings({"game": {**game, "leaders": True}}) == LEADERS_ADDITIONAL_SEARCH_SETTINGS[3]
+    assert advisor.model_path({"game": {**game, "leaders": True, "viewer": 0}}) == LEADERS_MODEL
+    assert search_settings({"game": {**game, "leaders": True, "viewer": 0}}) == LEADERS_SEARCH_SETTINGS[3]
+    assert advisor.model_path({"game": {**game, "viewer": 0}}) == "default.pt"
+    assert search_settings({"game": {**game, "viewer": 0}}) == SEARCH_SETTINGS[3]
+
+
+@pytest.mark.skipif(not all((REPO / path).is_file() for path in (ADDITIONAL_MODEL, *Advisor(ADDITIONAL_MODEL).rollouts_paths())), reason="fetch the app's checkpoints first (AGENTS.md)")
+def test_the_search_and_the_sides_advise_at_carthage():
+    advisor = Advisor(str(MODEL_DEFAULT))
+    game = {"players": [{"wonder": min(ADDITIONAL_BOARDS)}, {"wonder": 0}, {"wonder": 4}], "viewer": 0, "steps": [], "hand": None}
+    for leaders in (False, True):
+        events = list(advisor.sides({"game": {**game, "leaders": leaders}, "worlds": 16}))
+        assert events[0]["board"] == "Carthage" and len(events[-1]["results"]) == 2
+    assert LEADERS_ADDITIONAL_MODEL in advisor.loaded
+    advisor = Advisor(str(MODEL_DEFAULT))
+    logged = next(g for g, _, _ in played_games(40) if g["hand"] and g["players"][0]["wonder"] in ADDITIONAL_BOARDS)
+    events = list(advisor.search({"game": logged, "worlds": 8}))
+    assert [event for event in events if event["type"] == "progress"][-1]["worlds"] == 8
+    assert next(iter(advisor.loaded)) == ADDITIONAL_MODEL

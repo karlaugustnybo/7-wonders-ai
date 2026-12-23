@@ -55,7 +55,8 @@ leader, left, right}], drawn}`` and ``{type: "leader_power", plays}``;
 viewer's leaders on the leader step now being played; ``expertLeaders``
 says the Expert leaders are in the deck. Its advice comes from networks of
 its own (``LEADERS_MODEL``), on leader steps too: such a move names a
-``leader`` in place of a card. With
+``leader`` in place of a card. A viewer who plays an additional wonder is
+advised by others again (``ADDITIONAL_MODEL``, ``LEADERS_ADDITIONAL_MODEL``). With
 ``--web DIR`` (default ``tracker/web/dist`` when built) the server also
 serves the app itself.
 
@@ -132,12 +133,24 @@ PIKL_ROLLOUTS = "checkpoints_hub/pf5-a-bref/best.pt@1^0.05:checkpoints_hub/bref1
 # for 2.4 s in place of 1.2 s on a 7p first turn here. The app has no
 # settings: the server picks these, gated at z = 1 client-side (f10).
 SEARCH_SETTINGS = {players: SearchSettings(256, 8, PIKL_ROLLOUTS) for players in range(3, 8)}
-# A Leaders game has networks of its own, whose inputs hold the leaders too:
-# they are the first trained (EXPERIMENTS.md, "Leaders, wave 1"), and the
-# search settings are the base game's until arenas at Leaders tables say more.
-LEADERS_MODEL = "checkpoints_hub/ld1-self/best.pt"
-LEADERS_ROLLOUTS = f"checkpoints_hub/lpf1-a/best.pt@1^0.05:{LEADERS_MODEL}"
+# In a base game the viewer plays at an additional wonder (Carthage), a
+# fine-tune of B-ref that knows that board advises: +3.2 ± 2.5 there over
+# B-ref, which it only ties in any other seat (EXPERIMENTS.md, 2026-12-23).
+ADDITIONAL_MODEL = "checkpoints_hub/aw1-forks/best.pt"
+ADDITIONAL_ROLLOUTS = f"checkpoints_hub/pf5-a-bref/best.pt@1^0.05:{ADDITIONAL_MODEL}"
+ADDITIONAL_SEARCH_SETTINGS = {players: SearchSettings(256, 8, ADDITIONAL_ROLLOUTS) for players in range(3, 8)}
+ADDITIONAL_BOARDS = frozenset(index for index, _, _ in py7wonders.additional_boards())
+# A Leaders game has networks of its own, whose inputs hold the leaders too.
+# The second is the first trained on with Carthage in the deal, and advises
+# only a viewer who plays it: a clear gain there without search, a small one
+# under it, and nothing gained in other seats. The search settings are the
+# base game's.
+LEADERS_MODEL = "checkpoints_hub/ld3-forks-a/best.pt"
+LEADERS_ROLLOUTS = f"checkpoints_hub/lpf3-a/best.pt@1^0.05:{LEADERS_MODEL}"
 LEADERS_SEARCH_SETTINGS = {players: SearchSettings(256, 8, LEADERS_ROLLOUTS) for players in range(3, 8)}
+LEADERS_ADDITIONAL_MODEL = "checkpoints_hub/ld4-all-a/latest.pt"
+LEADERS_ADDITIONAL_ROLLOUTS = f"checkpoints_hub/lpf3-a/best.pt@1^0.05:{LEADERS_ADDITIONAL_MODEL}"
+LEADERS_ADDITIONAL_SEARCH_SETTINGS = {players: SearchSettings(256, 8, LEADERS_ADDITIONAL_ROLLOUTS) for players in range(3, 8)}
 PICK_Z = 1.0  # the search's pick must beat the network's top move at z > this (the clients' SEARCH_Z)
 # When either neighbour could be paid at the same cost, the network's list
 # offers one split: the most to the neighbour with more points. Playing both
@@ -152,7 +165,7 @@ ANCHOR_WEIGHT_MAX = 1.0
 GAMES_DIR = REPO / "data" / "tracker-games"  # every logged game; private (friends' names), gitignored
 BODY_BYTES_MAX = 1 << 20  # a whole game log is a few kilobytes
 PLAYERS_MIN, PLAYERS_MAX = 3, 7
-for settings in (SEARCH_SETTINGS, LEADERS_SEARCH_SETTINGS):
+for settings in (SEARCH_SETTINGS, ADDITIONAL_SEARCH_SETTINGS, LEADERS_SEARCH_SETTINGS, LEADERS_ADDITIONAL_SEARCH_SETTINGS):
     assert sorted(settings) == list(range(PLAYERS_MIN, PLAYERS_MAX + 1)), "a player count has no search settings"
 # A point is worth this much rank score in the search: enough to split moves
 # that all win (or all lose) every world, too little to trade a place for
@@ -218,7 +231,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises at base-game tables (an action-scoring checkpoint)")
+    ap.add_argument("--model", default=str(MODEL_DEFAULT), help="network that advises in a base game, but for a viewer at an additional wonder (an action-scoring checkpoint)")
     ap.add_argument("--rollouts", help=f"who plays the other seats in the search's rollouts of a base game at every player count, in place of SEARCH_SETTINGS: PATH@TEMPERATURE, or {SELF}@TEMPERATURE for the advising network, either optionally ^WEIGHT:ANCHOR (the network at ANCHOR's logits added at WEIGHT)")
     ap.add_argument("--web", default=str(REPO / "tracker" / "web" / "dist"), help="built app to serve, if present")
     ap.add_argument("--until-stdin-closes", action="store_true", help="stop when the program that started this server is gone")
@@ -229,7 +242,7 @@ def main(argv: list[str] | None = None) -> None:
     model = Path(args.model).resolve()
     assert model.is_file(), f"{model} is missing; fetch it from the hub (AGENTS.md) or pass --model"
     Handler.advisor = Advisor(str(model.relative_to(REPO)) if model.is_relative_to(REPO) else str(model), args.rollouts)
-    for path in (LEADERS_MODEL, *Handler.advisor.rollouts_paths()):
+    for path in (*Handler.advisor.advisors(), *Handler.advisor.rollouts_paths()):
         assert (REPO / path).is_file(), f"{path} is missing; fetch it from the hub (AGENTS.md) or pass --rollouts"
     web = Path(args.web)
     Handler.web = web if (web / "index.html").is_file() else None
@@ -519,7 +532,15 @@ class Advisor:
         self.loaded: dict[str, torch.nn.Module] = {}  # models load on first use, so the app starts at once
 
     def model_path(self, body: dict) -> str:
-        return body.get("model") or (LEADERS_MODEL if plays_leaders(body) else self.default)
+        if body.get("model"):
+            return body["model"]
+        if plays_leaders(body):
+            return LEADERS_ADDITIONAL_MODEL if plays_additional(body) else LEADERS_MODEL
+        return ADDITIONAL_MODEL if plays_additional(body) else self.default
+
+    def advisors(self) -> tuple[str, ...]:
+        """The networks that advise, one per kind of game (``model_path``)."""
+        return self.default, ADDITIONAL_MODEL, LEADERS_MODEL, LEADERS_ADDITIONAL_MODEL
 
     def network(self, body: dict):
         return self.load_for(self.model_path(body), body)
@@ -562,7 +583,7 @@ class Advisor:
         return spec, Persona(network, rollouts.temperature, anchor=anchor, anchor_weight=rollouts.anchor_weight)
 
     def load(self, path: str):
-        if path not in (self.default, LEADERS_MODEL, *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_specs())["models"]}:
+        if path not in (*self.advisors(), *self.rollouts_paths()) and path not in {m["path"] for m in models(self.default, self.rollouts_specs())["models"]}:
             raise BadGame(None, f"unknown model {path}")
         if path not in self.loaded:
             try:
@@ -579,8 +600,9 @@ class Advisor:
         return {players: self.rollouts_override or settings.rollouts for players, settings in SEARCH_SETTINGS.items()}
 
     def rollouts_paths(self) -> list[str]:
-        """The files the rollouts of either kind of game play with."""
-        specs = [*self.rollouts_specs().values(), *(settings.rollouts for settings in LEADERS_SEARCH_SETTINGS.values())]
+        """The files the rollouts of every kind of game play with."""
+        own = (*ADDITIONAL_SEARCH_SETTINGS.values(), *LEADERS_SEARCH_SETTINGS.values(), *LEADERS_ADDITIONAL_SEARCH_SETTINGS.values())
+        specs = [*self.rollouts_specs().values(), *(settings.rollouts for settings in own)]
         paths = {path: None for spec in specs for path in rollouts_files(parse_rollouts(spec))}
         return list(paths)
 
@@ -929,8 +951,17 @@ CHUNK_TABLES = 256
 def search_settings(body: dict) -> SearchSettings:
     """The search for the request's player count; the game is already
     checked (``track``), so its count is one the table covers."""
-    settings = LEADERS_SEARCH_SETTINGS if plays_leaders(body) else SEARCH_SETTINGS
+    settings = ADDITIONAL_SEARCH_SETTINGS if plays_additional(body) else SEARCH_SETTINGS
+    if plays_leaders(body):
+        settings = LEADERS_ADDITIONAL_SEARCH_SETTINGS if plays_additional(body) else LEADERS_SEARCH_SETTINGS
     return settings[len(body["game"]["players"])]
+
+
+def plays_additional(body: dict) -> bool:
+    """Whether the viewer of the request's game, already checked, plays one
+    of BGA's additional wonders."""
+    game = body["game"]
+    return game["players"][game["viewer"]]["wonder"] in ADDITIONAL_BOARDS
 
 
 def plays_leaders(body: dict) -> bool:

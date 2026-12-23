@@ -4424,3 +4424,19 @@ ld3-forks-a's table and the reverse:
 - Level over all boards, and better at Carthage itself: +5.6 ± 1.2 /
   +3.8 ± 0.9 / +4.9 ± 0.6 (68.4 / 66.3 / 69.3 points against 66.6 / 65.0 /
   67.7); Night +8.8 / +5.9 / +8.2, Day +2.3 / +1.7 / +1.7.
+
+Under search, ld4-all-a against ld3-forks-a, both with lpf3-a in the rollouts:
+
+| tables | players | ld4-all-a | ld3-forks-a | difference |
+|---|---|---|---|---|
+| Leaders, 320 each | 3 | 77.7, 66.2%, 70.5 | 77.6, 64.1%, 70.2 | +0.1 ± 4.4 |
+| | 4 | 71.8, 46.2%, 70.0 | 74.3, 52.8%, 70.5 | −2.6 ± 4.3 |
+| | 7 | 65.4, 24.1%, 70.8 | 68.9, 31.2%, 71.7 | −3.5 ± 3.8 |
+| Leaders, in Carthage's seat | 4 (262) | 74.3, 52.3%, 69.6 | 72.6, 48.1%, 69.0 | +1.7 ± 4.7 |
+| | 7 (448) | 68.7, 32.6%, 71.7 | 67.7, 31.5%, 71.4 | +1.0 ± 3.2 |
+
+- Pooled −2.0 ± 2.4 at Leaders tables and +1.2 ± 2.7 in Carthage's seat.
+  Neither is past noise, so what decides at Carthage is the clear greedy gain.
+- **The app** now advises a Leaders game with ld3-forks-a, and with ld4-all-a
+  when the user plays Carthage; a base game with B-ref, and with aw1-forks when
+  the user plays Carthage. lpf3-a and pf5-a-bref play the other seats.
