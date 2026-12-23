@@ -4311,3 +4311,58 @@ so each is two moves.
   Leaders tables) nearly as well as their own: lpf1-a 1.029 and lpf1-b 1.026,
   against 1.020 on `leaders-v1` val. `lpf3-a` and `lpf3-b` refit on its 2.5
   times as many games.
+
+## 2026-12-23: Leaders wave 3 and the first Carthage agent (molab, overnight)
+
+Five hours each. Leaders runs go on from wave 2's long runs; `aw1-forks` goes
+on from B-ref with Carthage dealt (`--additional-wonders`), fork recipe. Greedy,
+4,096 tables per count and direction, strength at 3p / 4p / 7p, 95% ± 1.0 to
+1.3. A run is stronger when its seat at the other's table scores more than the
+other's seat at its own.
+
+**Leaders has levelled off.**
+
+| A | B | A's seat at B's table | B's seat at A's table |
+|---|---|---|---|
+| ld3-forks-a | ld2-self (its start) | 50.6 / 50.7 / 50.7 | 48.4 / 48.4 / 48.7 |
+| ld3-plain-a | ld2-self (its start) | 49.7 / 50.5 / 50.4 | 48.5 / 48.5 / 49.1 |
+| ld3-forks-b | ld2-b (its start) | 51.3 / 50.2 / 52.4 | 47.2 / 47.9 / 47.8 |
+| ld3-forks-a | ld3-plain-a | 49.9 / 50.8 / 50.1 | 48.3 / 49.4 / 49.2 |
+| ld3-forks-a | ld3-forks-b | 48.6 / 48.4 / 49.0 | 50.2 / 50.4 / 49.5 |
+| ld3-forks-a | ld1-self | 54.3 / 53.3 / 54.1 | 44.0 / 46.2 / 44.4 |
+| ld3-forks-a | B-ref (never saw a leader) | 72.8 / 67.4 / 69.5 | 24.3 / 30.0 / 29.5 |
+
+- Five more hours are worth about 1 strength, and forks do no more than plain
+  self-play (as in wave 2). The two lineages stand level. Longer runs of this
+  recipe are not the lever.
+- Points at B-ref's table: ld3-forks-a 69.3 / 66.9 / 68.5, B-ref's seats 62.0 /
+  60.6 / 61.2. The Leaders agent beats the base agent without search, one of
+  Phase 3's conditions.
+
+**Carthage: training pays on its Night side.** One seat at B-ref's table with
+Carthage dealt, 16,384 tables per count: aw1-forks 53.2 / 51.6 / 52.2 ± 0.6
+(57.0 / 56.0 / 56.9 points, B-ref's seats 56.6 / 55.6 / 56.3). By the seat's
+board, on the same deals (± 2.0 to 2.5):
+
+| board | aw1-forks | B-ref |
+|---|---|---|
+| Carthage day | 54.9 / 55.7 / 59.2 | 49.4 / 55.2 / 55.6 |
+| Carthage night | 49.6 / 49.7 / 54.2 | 37.6 / 42.9 / 47.3 |
+
+- Night gives +12.0 / +6.8 / +6.9, day +5.5 / +0.5 / +3.6; the other boards
+  move by about +2.4 / +1.3 / +1.8.
+- At ordinary base tables aw1-forks gives nothing up: 52.2 / 49.9 / 51.7 at
+  B-ref's table, B-ref 48.0 / 49.5 / 49.0 at its. One network can serve both
+  kinds of table; whether it is better under the app's search is open.
+
+**People fits** (val log-loss, top move):
+
+| fit | val | before | after |
+|---|---|---|---|
+| lpf3-a, on leaders-all-v1 | leaders-all-v1 | lpf1-a 1.029, 58.9% | 0.987, 60.1% |
+| lpf3-b, on leaders-all-v1 | leaders-all-v1 | lpf1-b 1.026, 58.7% | 0.980, 59.9% |
+| apf1-a, on additional-v1 | additional-v1 | pf5-a-bref 1.000, 58.8% | 0.993, 58.8% |
+| apf1-b, on additional-v1 | additional-v1 | pf5-b-brefb 1.001, 59.1% | 0.998, 58.7% |
+
+- More Leaders games help, so lpf3 replaces lpf1. The fit on Carthage's tables
+  gains next to nothing, so pf5 plays them.
