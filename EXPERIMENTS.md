@@ -4293,3 +4293,21 @@ so each is two moves.
 - **B-ref plays Carthage without training on it**: the network reads what a
   stage gives, never which board it is. What training adds is what `aw1-forks`
   measures, against B-ref itself.
+- **Carthage is an ordinary board in its hands**, so no rule or input looks
+  broken. B-ref against itself, 4,096 greedy tables with Carthage dealt
+  (4p / 7p, 95% ± 2.3 / ± 1.6):
+
+  | board | strength | points |
+  |---|---|---|
+  | Halikarnassos night (best) | 69.2 / 73.9 | 61.8 / 63.9 |
+  | Carthage day | 53.9 / 55.1 | 56.5 / 57.6 |
+  | Carthage night | 43.6 / 48.4 | 54.1 / 55.8 |
+  | Olympia night (4p's worst) | 40.2 / 41.2 | 53.0 / 54.2 |
+
+- **The base people model already predicts these tables**: pf5-a-bref scores
+  1.0005 and 58.8% top moves on `additional-v1` val, against 0.988 and 59.4%
+  on base val. `apf1-a` and `apf1-b` measure what a fit on these tables adds.
+- **The Leaders people models predict `leaders-all-v1` val** (all kinds of
+  Leaders tables) nearly as well as their own: lpf1-a 1.029 and lpf1-b 1.026,
+  against 1.020 on `leaders-v1` val. `lpf3-a` and `lpf3-b` refit on its 2.5
+  times as many games.
