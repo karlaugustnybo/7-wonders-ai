@@ -4289,7 +4289,10 @@ so each is two moves.
   page.
 - **The GPU engine equals Rust** on 9,000 base and 6,000 Leaders games dealt
   with Carthage, and ordinary tables cost what they did before (79 ms against
-  79 ms, one CPU thread).
+  79 ms, one CPU thread). Compiled on molab (gpu-bench-a1, -la1) it matches on
+  another 55,869 base and 55,069 Leaders games, and the arena's search runs
+  6.2x (4p) and 7.0x (7p) faster than on the CPU, 8.0x and 8.5x with Leaders,
+  with the same values.
 - **B-ref plays Carthage without training on it**: the network reads what a
   stage gives, never which board it is. What training adds is what `aw1-forks`
   measures, against B-ref itself.
