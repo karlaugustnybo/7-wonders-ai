@@ -235,8 +235,7 @@ pub fn apply_immediate(state: &mut GameState, player: PlayerId, effect: &Effect)
         // ---- Edifice expansion effects ----
         Effect::OneOf(_) => unreachable!("the builder of a stage picks its effects"),
         Effect::VictoryToken(age) => {
-            // Taken from the reserve, not won: Nero pays nothing.
-            p.victory_tokens[age.index()] += 1;
+            crate::military::gain_victory_token(state, player, *age);
             None
         }
         Effect::DiscardDefeatTokens => {

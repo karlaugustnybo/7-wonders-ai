@@ -171,6 +171,11 @@ rulebook and the fandom wiki. Interpretations and gaps:
 Edifices (cost, reward, penalty) from the official rulebook, and Ur and Carthage.
 Ur (Day) and Carthage (Night) match photos of the printed boards. Edifice
 production, like Island production, cannot be bought by neighbours.
+Checked again on 2026-12-23 against recorded BGA tables, which corrected two
+cards: the Staging Camp costs 3 coins (193 of 193 joins) and an unfinished
+Amphitheater takes a grey card (59 of 59). Nero is paid for the victory tokens
+an Edifice gives, as on BGA. 97% of the recorded base-game tables with Edifice
+replay to BGA's own final scores.
 When several discard builds are owed at once they resolve one at a time:
 Solomon, Halikarnassos, Carthage, then the Forging Agency (official FAQ).
 

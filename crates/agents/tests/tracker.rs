@@ -8,7 +8,7 @@ use agents::tracker::{
 use agents::{Agent, HeuristicAgent};
 use content::BaseContent;
 use engine::actions::{
-    Action, LeaderPlayerAction, LeaderRecruitAction, PlayerAction, leader_legal_actions,
+    Action, LeaderPlayerAction, LeaderRecruitAction, Pick, PlayerAction, leader_legal_actions,
     legal_actions,
 };
 use engine::rules::{
@@ -64,12 +64,46 @@ fn new_leaders_game(boards: &[(&str, WonderSide)], seed: u64) -> GameState {
     .unwrap()
 }
 
+/// An Edifice game on the given boards, with Leaders or without.
+fn new_edifice_game(boards: &[(&str, WonderSide)], leaders: bool, seed: u64) -> GameState {
+    let content = BaseContent::build();
+    let mut config = GameConfig::standard(boards.len() as u8);
+    config.expansions.edifice = true;
+    if leaders {
+        config.expansions.leaders = true;
+        config.starting_coins = LEADERS_STARTING_COINS;
+    }
+    let ids = boards
+        .iter()
+        .map(|&(name, side)| content.wonders.find(name, side).expect("board exists"))
+        .collect();
+    config.forced_wonders = Some(ids);
+    setup_with_leaders(
+        config,
+        content.cards,
+        content.wonders,
+        content.leaders,
+        content.edifice,
+        content.babel,
+        content.great_projects,
+        Seed(seed),
+    )
+    .unwrap()
+}
+
+/// The Edifices on `state`'s table, as a log names them.
+fn edifices_of(state: &GameState) -> Option<[u8; 3]> {
+    let laid = state.edifice_cards;
+    laid[0].map(|_| laid.map(|id| id.expect("an Edifice for every Age")))
+}
+
 fn rebuild(state: &GameState, log: &Log, context: &str) -> GameState {
     track(
         log,
         state.cards.clone(),
         state.wonders.clone(),
         state.leaders.clone(),
+        state.edifice.clone(),
     )
     .unwrap_or_else(|error| panic!("{context}: log step {}: {}", error.step, error.message))
 }
@@ -132,9 +166,13 @@ fn log_leader_play(chosen: &LeaderPlayerAction, viewer: PlayerId) -> LeaderPlay 
             leader,
             option,
             payment,
+            edifice,
             ..
         } => (
-            LeaderPlayKind::Wonder { option: *option },
+            LeaderPlayKind::Wonder {
+                option: *option,
+                joins: *edifice,
+            },
             seen.then_some(*leader),
             Some(payment),
         ),
@@ -181,9 +219,13 @@ fn log_play(chosen: &PlayerAction, viewer: PlayerId) -> Play {
             card,
             option,
             payment,
+            edifice,
             ..
         } => (
-            PlayKind::Wonder { option: *option },
+            PlayKind::Wonder {
+                option: *option,
+                joins: *edifice,
+            },
             seen.then_some(*card),
             Some(payment),
         ),
@@ -235,6 +277,9 @@ fn assert_same_seat(real: &GameState, rebuilt: &GameState, seat: usize, context:
     assert_eq!(a.coins, b.coins, "{context} coins");
     assert_eq!(a.built_cards, b.built_cards, "{context} cards");
     assert_eq!(a.wonder_stages, b.wonder_stages, "{context} stages");
+    assert_eq!(a.edifice, b.edifice, "{context} Edifice pawns and debts");
+    assert_eq!(a.decisions, b.decisions, "{context} choices owed");
+    assert_eq!(a.victory_tokens, b.victory_tokens, "{context} victories");
     let points = |state: &GameState| score_breakdown(state, seat as PlayerId).total();
     assert_eq!(points(real), points(rebuilt), "{context} points");
     assert_eq!(
@@ -368,6 +413,14 @@ struct Seen {
     /// Stages built for their first and for their second effect, of those
     /// that offer two (Carthage).
     effects_taken: [usize; 2],
+    /// Stages built joining an Edifice, and picks made: a pawn's Age, a card
+    /// and tokens given up.
+    joined: usize,
+    pawn_ages: usize,
+    cards_returned: usize,
+    tokens_returned: usize,
+    /// Discard builds of a card a penalty had sent to the pile.
+    returned_built: usize,
     /// Steps where hidden cards decided what came next (see `hidden_fork`).
     hidden_forks: usize,
 }
@@ -403,6 +456,7 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
         pile: None,
         fill_seed: None,
         last_card_first: false,
+        edifices: edifices_of(&state),
     };
     let mut agent = HeuristicAgent::tuned();
     let mut seen = Seen::default();
@@ -470,10 +524,33 @@ fn check_game(mut state: GameState, viewer: PlayerId, eager: Option<&str>, label
         }
     }
     let mut turns = 0;
+    let mut returned = Vec::new();
     for step in &log.steps {
         match step {
-            Step::DiscardBuild { .. } => seen.discard_builds += 1,
-            Step::Turn { .. } => turns += 1,
+            Step::DiscardBuild { card, .. } => {
+                seen.discard_builds += 1;
+                let from_penalty = card.is_some_and(|card| returned.contains(&card));
+                seen.returned_built += usize::from(from_penalty);
+            }
+            Step::Turn { plays, .. } => {
+                turns += 1;
+                let joins =
+                    |play: &&Play| matches!(play.kind, PlayKind::Wonder { joins: true, .. });
+                seen.joined += plays.iter().filter(joins).count();
+            }
+            Step::Choose { picks } => {
+                for (_, pick) in picks {
+                    match pick {
+                        Pick::Age(_) => seen.pawn_ages += 1,
+                        Pick::Card(card) => {
+                            seen.cards_returned += 1;
+                            returned.push(*card);
+                        }
+                        Pick::Tokens(_) => seen.tokens_returned += 1,
+                        other => panic!("not an Edifice choice: {other:?}"),
+                    }
+                }
+            }
             Step::LeaderPower { plays } => {
                 seen.leader_powers += 1;
                 let entombs = plays.iter().filter(|p| p.kind == LeaderPlayKind::Entomb);
@@ -521,7 +598,7 @@ fn from_outside(log: &Log) -> Log {
             drawn: Vec::new(),
         },
         Step::LeaderPower { plays } => Step::LeaderPower { plays: hide(plays) },
-        Step::DiscardBuild { .. } => step.clone(),
+        Step::DiscardBuild { .. } | Step::Choose { .. } => step.clone(),
     });
     Log {
         steps: steps.collect(),
@@ -614,8 +691,15 @@ fn play_step(
             });
         }
     }
+    let chosen = |action: &PlayerAction| match action.action {
+        Action::Choose(pick) => Some((action.player, pick)),
+        _ => None,
+    };
+    let picks: Vec<_> = joint.iter().filter_map(chosen).collect();
     let logged = if drafting {
         log_turn(state, viewer, &joint)
+    } else if !picks.is_empty() {
+        Step::Choose { picks }
     } else {
         let [chosen] = joint.as_slice() else {
             panic!("one seat builds from the discard pile")
@@ -667,6 +751,74 @@ fn rebuilds_carthages_choices() {
     }
 }
 
+/// Edifice tables: who joined, Ur's pawns, the penalties of an unfinished
+/// Edifice, and a card given up that Halikarnassos then builds.
+#[test]
+fn rebuilds_edifice_games() {
+    let boards = [
+        ("Ur", WonderSide::Day),
+        ("Halikarnassos", WonderSide::Night),
+        ("Ur", WonderSide::Night),
+        ("Gizah", WonderSide::Night),
+        ("Babylon", WonderSide::Night),
+        ("Carthage", WonderSide::Day),
+    ];
+    let mut total = Seen::default();
+    for seed in 0..60 {
+        let players = 3 + (seed % 4) as usize;
+        let state = new_edifice_game(&boards[..players], seed % 3 == 0, seed);
+        let viewer = (seed / 4 % players as u64) as PlayerId;
+        let eager = ["Ur", "Halikarnassos", "Gizah"][(seed / 3 % 3) as usize];
+        let label = format!("Edifice, {players}p seed {seed}");
+        let seen = check_game(state, viewer, Some(eager), &label);
+        total.joined += seen.joined;
+        total.pawn_ages += seen.pawn_ages;
+        total.cards_returned += seen.cards_returned;
+        total.tokens_returned += seen.tokens_returned;
+        total.returned_built += seen.returned_built;
+    }
+    assert!(total.joined > 40, "only {} joined", total.joined);
+    assert!(total.pawn_ages > 5, "Ur chose {} Ages", total.pawn_ages);
+    assert!(total.cards_returned > 40, "{}", total.cards_returned);
+    assert!(total.tokens_returned > 5, "{}", total.tokens_returned);
+    assert!(total.returned_built > 0, "no returned card was built");
+}
+
+/// A log names an Edifice for each Age, and picks a seat could make.
+#[test]
+fn rejects_edifices_and_choices_that_do_not_fit() {
+    let state = new_edifice_game(&[("Ur", WonderSide::Day); 3], false, 1);
+    let plays = (0..3).map(|seat| discard(seat, None)).collect();
+    let mut log = first_turn_log(&state, state.hands[0].clone(), plays);
+    let Step::Turn { plays, .. } = &mut log.steps[0] else {
+        unreachable!("a turn log starts with a turn")
+    };
+    plays[0].card = Some(state.hands[0][0]);
+    log.edifices = edifices_of(&state);
+    let track = |log: &Log| {
+        track(
+            log,
+            state.cards.clone(),
+            state.wonders.clone(),
+            state.leaders.clone(),
+            state.edifice.clone(),
+        )
+    };
+    assert!(track(&log).is_ok());
+    let picks = vec![(0, Pick::Age(Age::I))];
+    log.steps.push(Step::Choose { picks });
+    let error = track(&log).unwrap_err();
+    assert_eq!(
+        (error.step, error.message.as_str()),
+        (1, "a turn comes next")
+    );
+    log.steps.pop();
+    log.edifices = log
+        .edifices
+        .map(|[first, second, third]| [second, first, third]);
+    assert!(track(&log).unwrap_err().message.contains("Age I Edifice"));
+}
+
 /// Halikarnassos and Babylon (Night) need their stages built to matter, so
 /// play enough Night games that both happen.
 #[test]
@@ -704,6 +856,7 @@ fn rebuilds_games_with_declined_discard_builds() {
             pile: None,
             fill_seed: None,
             last_card_first: false,
+            edifices: None,
         };
         let mut agent = HeuristicAgent::tuned();
         for step in 0..200 {
@@ -759,6 +912,7 @@ fn rebuilds_games_in_bgas_order_at_an_ages_end() {
             pile: None,
             fill_seed: None,
             last_card_first: true,
+            edifices: None,
         };
         let mut agent = HeuristicAgent::tuned();
         let mut last_discard = None;
@@ -1005,6 +1159,7 @@ fn rebuilds_the_table_before_a_step() {
         pile: None,
         fill_seed: None,
         last_card_first: false,
+        edifices: None,
     };
     let mut agent = HeuristicAgent::tuned();
     for _ in 0..200 {
@@ -1022,6 +1177,7 @@ fn rebuilds_the_table_before_a_step() {
             state.cards.clone(),
             state.wonders.clone(),
             state.leaders.clone(),
+            state.edifice.clone(),
         )
     };
     let mut turns = 0;
@@ -1087,6 +1243,7 @@ fn first_turn_log(state: &GameState, hand: Vec<CardId>, plays: Vec<Play>) -> Log
         pile: None,
         fill_seed: None,
         last_card_first: false,
+        edifices: None,
     }
 }
 
@@ -1112,6 +1269,7 @@ fn rejects_logs_no_game_fits() {
             state.cards.clone(),
             state.wonders.clone(),
             state.leaders.clone(),
+            state.edifice.clone(),
         )
         .unwrap_err()
     };
@@ -1177,7 +1335,8 @@ fn rejects_logs_no_game_fits() {
             &log,
             state.cards.clone(),
             state.wonders.clone(),
-            state.leaders.clone()
+            state.leaders.clone(),
+            state.edifice.clone(),
         )
         .is_ok()
     );
@@ -1209,6 +1368,7 @@ fn rejects_cards_from_another_age() {
         state.cards.clone(),
         state.wonders.clone(),
         state.leaders.clone(),
+        state.edifice.clone(),
     )
     .unwrap_err();
     assert!(
@@ -1285,6 +1445,7 @@ fn drafted_log() -> (GameState, Log) {
         pile: None,
         fill_seed: None,
         last_card_first: false,
+        edifices: None,
     };
     let mut agent = HeuristicAgent::tuned();
     while let GamePhase::LeaderDraft { .. } = state.phase {
@@ -1302,6 +1463,7 @@ fn rejects_leader_logs_no_game_fits() {
             state.cards.clone(),
             state.wonders.clone(),
             state.leaders.clone(),
+            state.edifice.clone(),
         );
         result.expect_err("the log cannot be a real game")
     };
@@ -1387,6 +1549,7 @@ fn a_draft_round_may_know_only_the_kept_leader() {
         state.cards.clone(),
         state.wonders.clone(),
         state.leaders.clone(),
+        state.edifice.clone(),
     )
     .expect_err("a leader is kept once");
     assert!(error.message.contains("was kept twice"), "{error:?}");
@@ -1436,6 +1599,7 @@ fn rebuilds_spectator_logs_with_babylon_and_halikarnassos() {
             pile: None,
             fill_seed: None,
             last_card_first: false,
+            edifices: None,
         };
         let mut agent = HeuristicAgent::tuned();
         let rushes = |seat: PlayerId| seat == 1 || seat == 3;

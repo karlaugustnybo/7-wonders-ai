@@ -48,6 +48,8 @@ REPLAYABLE = {
     # Leaders with any boards but Edifice's: a superset of "leaders".
     "leaders-all": tuple(f"{boards}{deck}" for boards in ("", "force-new-wonders+", "additional-wonders+", "additional-wonders+force-new-wonders+") for deck in ("leaders", "leaders-expert")),
     "additional-wonders": ("additional-wonders", "additional-wonders+force-new-wonders"),
+    # Edifice deals the additional boards too, and Ur.
+    "edifice": ("edifice", "edifice+force-new-wonders"),
 }
 # Files whose changes can change which tables convert; a dataset records
 # the commit and refuses to build from uncommitted changes to them.

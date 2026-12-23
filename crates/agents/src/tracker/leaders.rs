@@ -64,7 +64,7 @@ fn leaders_of(step: &Step) -> Vec<LeaderId> {
             .collect(),
         Step::LeaderPower { plays } => named(plays),
         Step::Turn { drawn, .. } => drawn.clone(),
-        Step::DiscardBuild { .. } => Vec::new(),
+        Step::DiscardBuild { .. } | Step::Choose { .. } => Vec::new(),
     }
 }
 
@@ -648,6 +648,7 @@ pub fn replay_between(
         Step::DiscardBuild { seat, card } => {
             play_discard_build(state, *seat, *card, &mut Vec::new())
         }
+        Step::Choose { picks } => super::choose(state, picks),
         Step::Turn { .. } => Err(expected_step(state)),
     }
 }
@@ -882,16 +883,21 @@ fn find_leader_action(
             | (LeaderPlayKind::Discard, LeaderRecruitAction::Discard { leader: l })
             | (LeaderPlayKind::Entomb, LeaderRecruitAction::Entomb { leader: l }) => *l == leader,
             (
-                LeaderPlayKind::Wonder { option },
+                LeaderPlayKind::Wonder { option, joins },
                 LeaderRecruitAction::BuildWonderWithLeader {
                     leader: l,
                     option: o,
                     payment,
                     naval: false,
-                    edifice: false,
+                    edifice,
                     ..
                 },
-            ) => *l == leader && *o == option && coins(payment.coins_left, payment.coins_right),
+            ) => {
+                *l == leader
+                    && *o == option
+                    && *edifice == joins
+                    && coins(payment.coins_left, payment.coins_right)
+            }
             _ => false,
         })
         .cloned()

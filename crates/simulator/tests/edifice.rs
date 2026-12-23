@@ -3,7 +3,7 @@
 
 use content::BaseContent;
 use engine::actions::{Action, Pick, PlayerAction, legal_actions};
-use engine::edifice::apply_penalties;
+use engine::edifice::{apply_penalties, participate};
 use engine::rules::{advance, setup_with_leaders};
 use engine::state::{GameConfig, GamePhase, GameState};
 use engine::types::{Age, CardId, PlayerId, Resource, Seed};
@@ -90,6 +90,16 @@ fn simultaneous_participants_past_the_last_pawn_all_take_one() {
             .iter()
             .all(|a| !matches!(a, Action::BuildWonder { edifice: true, .. }))
     );
+}
+
+#[test]
+fn nero_is_paid_for_a_victory_token_an_edifice_gives() {
+    let mut state = game("Outpost");
+    state.player_mut(0).coins_per_victory_token = 2;
+    let before = coins(&state);
+    participate(&mut state, &[0, 1], Age::I);
+    assert_eq!(coins(&state), [before[0] + 2, before[1], before[2]]);
+    assert_eq!(state.player(1).victory_token_count(), 1);
 }
 
 #[test]

@@ -1469,6 +1469,7 @@ fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tracker::table_view, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::catalog, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::additional_boards, m)?)?;
+    m.add_function(wrap_pyfunction!(tracker::edifice_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::leader_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::play_options, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::leader_play_options, m)?)?;

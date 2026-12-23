@@ -225,8 +225,9 @@ pub enum Effect {
     /// One of these effect lists, chosen when the stage is built (Carthage).
     OneOf(&'static [&'static [Effect]]),
 
-    /// Take a Military Victory token of `age` from the reserve. Not a won
-    /// conflict, so Nero pays nothing (Outpost, Staging Camp).
+    /// Take a Military Victory token of `age` from the reserve (Outpost,
+    /// Staging Camp). Nero pays for it like for one won in a conflict, as on
+    /// BGA.
     VictoryToken(crate::types::Age),
 
     /// Discard every Military Defeat token (Military School).

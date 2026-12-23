@@ -46,7 +46,7 @@ LEADER_ORDER = (
 # The variants converted (``split.variant``), and whether the Expert deck is in play.
 VARIANTS = {
     "+".join([*boards, deck]): deck == "leaders-expert"
-    for boards in ((), ("force-new-wonders",), ("additional-wonders",), ("additional-wonders", "force-new-wonders"))
+    for boards in ((), ("force-new-wonders",), ("additional-wonders",), ("additional-wonders", "force-new-wonders"), ("edifice",), ("edifice", "force-new-wonders"))
     for deck in ("leaders", "leaders-expert")
 }
 RECRUIT_AGES = 3
@@ -137,7 +137,8 @@ def fitted_board(record: dict, notes: list[dict], cycle: list[str], board: dict[
     used = {BOARD_NAMES.get(known) for known in board.values()}
     fits = []
     for candidate, name in BOARD_NAMES.items():
-        if name in used or (name == bga_games.CARTHAGE and not bga_games.deals_carthage(record)):
+        undealt = (name == bga_games.CARTHAGE and not bga_games.deals_carthage(record)) or (name == bga_games.UR and not bga_games.plays_edifice(record))
+        if name in used or undealt:
             continue
         try:
             replay(assemble(record, notes, cycle, {**board, player: candidate}))
@@ -158,7 +159,7 @@ def assemble(record: dict, notes: list[dict], cycle: list[str], board: dict[str,
     if any(board[player] not in BOARDS for player in cycle):
         raise Skip("a board of another expansion")
     wonders = [BOARDS[board[player]] for player in cycle]
-    steps = engine_order(list(leader_turns(notes, seat)), wonders)
+    steps = engine_order(bga_games.chosen_pawns(list(leader_turns(notes, seat)), wonders), wonders)
     free_builds(steps, wonders)
     if sum(step["type"] == "turn" for step in steps) < bga_games.TURNS:
         raise Skip("fewer than 18 turns")
@@ -166,7 +167,7 @@ def assemble(record: dict, notes: list[dict], cycle: list[str], board: dict[str,
         raise Skip("not three recruitments")
     skipped = sorted({seat[str(note["args"]["player_id"])] for note in notes if note["type"] == "skipTurnOfPlayer"})
     elo = {str(player["id"]): int(player.get("elo") or -1) for player in record["table"]["players"]}
-    return {
+    game = {
         "wonders": wonders,
         "expert": VARIANTS[split.variant(record)],
         "steps": steps,
@@ -174,6 +175,7 @@ def assemble(record: dict, notes: list[dict], cycle: list[str], board: dict[str,
         "skipped": skipped,
         "elo": [elo.get(player, -1) for player in cycle],
     }
+    return {**game, "edifices": bga_games.edifices(notes)} if bga_games.plays_edifice(record) else game
 
 
 def leader_turns(notes: list[dict], seat: dict[str, int]):
@@ -183,6 +185,7 @@ def leader_turns(notes: list[dict], seat: dict[str, int]):
     for _ in range(DRAFT_ROUNDS):
         yield {"type": "draft"}
     block: list[dict] = []
+    cards = bga_games.built_cards(notes)
     for note in notes:
         kind, args = note["type"], note["args"]
         if kind == "leaderBuried":
@@ -193,11 +196,13 @@ def leader_turns(notes: list[dict], seat: dict[str, int]):
         if kind != "cardsPlayed":
             continue
         if args.get("isLeaders"):
+            picks = [bga_games.edifice_pick(earlier, seat, cards) for earlier in block]
+            yield from bga_games.choose_steps([pick for pick in picks if pick is not None])
             yield leader_step(block, seat)
         else:
-            yield from bga_games.turns(block, seat, declines=True)
+            yield from bga_games.turns(block, seat, declines=True, cards=cards)
         block = []
-    yield from bga_games.turns(block, seat, declines=True)  # a build declined on the last turn
+    yield from bga_games.turns(block, seat, declines=True, cards=cards)  # a build declined on the last turn
 
 
 def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
@@ -205,6 +210,7 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
     states = [note["args"]["id"] for note in block if note["type"] == "gameStateChange" and isinstance(note["args"], dict) and "id" in note["args"]]
     recruited = {seat[str(card["playerId"])]: LEADERS[int(card["type"])] for card in bga_games.played_cards(block[-1]["args"])}
     second: set[int] = set()  # who took the second effect of the stage they built
+    joins: set[int] = set()  # who joined the Age's Edifice with it
     plays: dict[int, dict] = {s: {"kind": "recruit", "leader": leader} for s, leader in recruited.items()}
     for note in block:
         kind, args = note["type"], note["args"]
@@ -218,6 +224,8 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
                     raise Skip("a seat plays two leaders at once")
         elif kind == "wonderBuild" and args.get("side") == bga_games.SECOND_EFFECT:
             second.add(seat[str(args["player_id"])])
+        elif kind == "edificeParticipation":
+            joins.add(seat[str(args["player_id"])])
         elif kind == "coinFromTo":
             for transfer in args["list"]:
                 if str(transfer["to"]) == bga_games.BANK:
@@ -227,10 +235,10 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
                 if payer not in plays:
                     raise Skip("a seat pays without playing a leader")
                 plays[payer][side] = plays[payer].get(side, 0) + int(transfer["qt"])
-    for s in second:
+    for s in second | joins:
         if plays.get(s, {}).get("kind") != "wonder":
             raise Skip("a stage's effect without its stage")
-        plays[s]["kind"] = bga_games.STAGE_KINDS[1]
+        plays[s]["kind"] = bga_games.stage_kind({"kind": "wonder", "second": s in second, "joins": s in joins})
     return {
         "type": "leader_power" if STATE_ROMA_RECRUITS in states else "recruit",
         "plays": [{"seat": s, "left": 0, "right": 0, **play} for s, play in sorted(plays.items())],
@@ -239,23 +247,29 @@ def leader_step(block: list[dict], seat: dict[str, int]) -> dict:
 
 def engine_order(steps: list[dict], wonders: list[int], babylon_first: bool = False) -> list[dict]:
     """The steps after a turn as the engine resolves them: leader powers,
-    then builds from the discard pile, then Babylon (Night)'s extra turn. BGA
+    Ur's pawn, builds from the discard pile, Babylon (Night)'s extra turn,
+    then the penalties of an unfinished Edifice. BGA
     lets Babylon play first, and may build before a power. A followed table
     keeps Babylon first (``Log.last_card_first``)."""
     babylon = {s for s, wonder in enumerate(wonders) if wonder == BOARDS[bga_games.BGA_BABYLON_NIGHT]}
-    order = {"leader_power": 0, "discard_build": 1}
-    last = 0.5 if babylon_first else 2  # where Babylon's turn goes
+    babylon_place = 0.7 if babylon_first else 2
+
+    def place(step: dict) -> float:
+        if step["type"] == "choose":
+            return 0.5 if bga_games.is_pawn(step) else 3
+        return {"leader_power": 0, "discard_build": 1}.get(step["type"], babylon_place)
+
     out: list[dict] = []
     after: list[dict] = []  # what followed the last whole turn or recruitment
     for step in steps:
         lone = step["type"] == "turn" and len(step["plays"]) == 1 and step["plays"][0]["seat"] in babylon
-        if step["type"] in order or lone:
+        if step["type"] in ("leader_power", "choose", "discard_build") or lone:
             after.append(step)
             continue
-        out += joined(sorted(after, key=lambda s: order.get(s["type"], last)))
+        out += joined(sorted(after, key=place))
         after = []
         out.append(step)
-    return solomon_first(out + joined(sorted(after, key=lambda s: order.get(s["type"], last))))
+    return solomon_first(out + joined(sorted(after, key=place)))
 
 
 def solomon_first(steps: list[dict]) -> list[dict]:

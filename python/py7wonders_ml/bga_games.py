@@ -33,6 +33,10 @@ What the log does not say outright:
 - Builds. ``cardsPlayed`` lists each turn's face-up builds; the log lines
   miss some (Olympia's free builds log none). A turn that ran game state 36
   and no play state is Halikarnassos building from the discard pile.
+- Edifice. A stage's builder who joins the Age's Edifice logs
+  ``edificeParticipation``. What the players then pick is a ``choose`` step:
+  the Age of Ur's pawn, and the card or victory tokens an unfinished Edifice
+  takes. Each Age's Edifice is named when a seat joins it or at its end.
 
 Names never leave this module: a converted game holds seats only.
 
@@ -52,9 +56,11 @@ from . import bga_own, bga_watch
 
 # BGA board id: 1-7 the Day sides, 8-14 the Night sides, in this order.
 BOARD_ORDER = ("Gizah", "Babylon", "Olympia", "Rhodos", "Ephesos", "Alexandria", "Halikarnassos")
-# The additional wonders' board; Ur (20, 27) is dealt only with Edifice.
+# The additional wonders' board. Edifice tables deal it too, and Ur.
 CARTHAGE = "Carthage"
 BGA_CARTHAGE_DAY, BGA_CARTHAGE_NIGHT = 21, 28
+UR = "Ur"
+BGA_UR_DAY, BGA_UR_NIGHT = 20, 27
 BGA_BABYLON_NIGHT = BOARD_ORDER.index("Babylon") + 1 + len(BOARD_ORDER)
 BGA_ALEXANDRIA_NIGHT = BOARD_ORDER.index("Alexandria") + 1 + len(BOARD_ORDER)
 # BGA card type -> engine card id, read off plays BGA logs by name (base game, 80 cards).
@@ -72,11 +78,14 @@ BGA_CARD_TYPES = {
     19: 19, 20: 18,
 }
 STAGE_KINDS = ("wonder", "wonder_second")  # a stage play's kind, by the effect it is built for
+JOIN_KINDS = {"wonder": "wonder_join", "wonder_second": "wonder_second_join"}  # the same, joining the Age's Edifice
 SECOND_EFFECT = 2  # a wonderBuild note's ``side`` when the builder took a stage's second effect
 BANK = "0"  # the payee of a resource bought from the bank (Bilkis)
 STATE_PLAY = 35  # seats choose their cards
 STATE_DISCARD_BUILD = 36
 TURNS = 18  # six per age
+AGES = 3
+TOKEN_AGES = {"1": 0, "3": 1, "5": 2}  # a victory token's points -> the Age that gave it
 OLYMPIA_ERROR = re.compile(r"seat (\d+) cannot build .+ free with Olympia", re.IGNORECASE)
 RETRIES_MAX = 8  # Olympia flags to clear, one per refused build
 HOTSEAT_PREFIX = "_hotseat"  # BGA's names for the extra seats one player runs at a hotseat table
@@ -162,7 +171,7 @@ def assemble(record: dict, notes: list[dict], cycle: list[str], board: dict[str,
         raise Skip("two seats share a board")
     seat = {player: index for index, player in enumerate(cycle)}
     wonders = [BOARDS[board[player]] for player in cycle]
-    steps = babylon_last(list(turns(notes, seat)), wonders)
+    steps = babylon_last(chosen_pawns(list(turns(notes, seat)), wonders), wonders)
     olympia = {s for s, wonder in enumerate(wonders) if wonder in OLYMPIA}
     for step in steps:
         for play in step.get("plays", []):
@@ -171,13 +180,35 @@ def assemble(record: dict, notes: list[dict], cycle: list[str], board: dict[str,
         raise Skip("fewer than 18 turns")
     skipped = sorted({seat[str(note["args"]["player_id"])] for note in notes if note["type"] == "skipTurnOfPlayer"})
     elo = {str(player["id"]): int(player.get("elo") or -1) for player in record["table"]["players"]}
-    return {"wonders": wonders, "steps": steps, "scores": final_scores(notes, cycle), "skipped": skipped, "elo": [elo.get(player, -1) for player in cycle]}
+    game = {"wonders": wonders, "steps": steps, "scores": final_scores(notes, cycle), "skipped": skipped, "elo": [elo.get(player, -1) for player in cycle]}
+    return {**game, "edifices": edifices(notes)} if plays_edifice(record) else game
+
+
+def expansions(record: dict) -> list[str]:
+    return (record.get("labels") or bga_watch.labels(record["table"]["options"]))["expansions"]
 
 
 def deals_carthage(record: dict) -> bool:
     """Whether the table was dealt from the additional wonders' boards too."""
-    labels = record.get("labels") or bga_watch.labels(record["table"]["options"])
-    return "additional-wonders" in labels["expansions"]
+    return "additional-wonders" in expansions(record) or plays_edifice(record)
+
+
+def plays_edifice(record: dict) -> bool:
+    return "edifice" in expansions(record)
+
+
+def edifices(notes: list[dict]) -> list[int]:
+    """The three Ages' Edifices as engine ids. Each is named when a seat
+    joins it, or at its Age's end when it is not finished."""
+    found: dict[int, int] = {}
+    for note in notes:
+        if note["type"] == "edificeParticipation":
+            found[int(note["args"]["age"])] = EDIFICES[note["args"]["edifice_name"]]
+        elif note["type"] == "edificeNotFinished":
+            found[int(note["args"]["age"])] = EDIFICES[note["args"]["edificeName"]]
+    if sorted(found) != list(range(1, AGES + 1)):
+        raise Skip("an Age's Edifice is unknown")
+    return [found[age] for age in range(1, AGES + 1)]
 
 
 def built_stage(notes: list[dict], player: str) -> bool:
@@ -197,6 +228,8 @@ def fitted_board(record: dict, notes: list[dict], cycle: list[str], board: dict[
     days = [index + 1 for index in range(len(BOARD_ORDER))]
     if deals_carthage(record):
         days.append(BGA_CARTHAGE_DAY)
+    if plays_edifice(record):
+        days.append(BGA_UR_DAY)
     fits = []
     for day in days:
         if BOARD_NAMES[day] in used:
@@ -223,6 +256,8 @@ def replay(game: dict, before: int | None = None, fill_seed: int | None = None, 
     seating, boards and builds the log only implies. An expansion
     (``bga_leaders``) passes its own ``step_tuple`` and ``track`` flags."""
     as_tuple = step_tuple or base_step_tuple
+    if "edifices" in game:
+        variant["edifices"] = game["edifices"]
     for _ in range(RETRIES_MAX):
         try:
             state = py7wonders.track(
@@ -261,6 +296,8 @@ def engine_scores(state, players: int) -> list[int] | None:
 def step_tuple(step: dict) -> tuple:
     if step["type"] == "discard_build":
         return ("discard_build", step["seat"], step["card"])
+    if step["type"] == "choose":
+        return ("choose", [(p["seat"], p["kind"], p["picked"]) for p in step["picks"]])
     plays = [(p["seat"], p["kind"], p["card"], p["left"], p["right"], p["olympia"]) for p in step["plays"]]
     return ("turn", None, plays, [])
 
@@ -417,6 +454,9 @@ def boards(notes: list[dict]) -> dict[str, int]:
         if note["type"] == "wonderBuild" and note["args"].get("side") is not None:
             night = note["args"]["step"] == 1
             board.setdefault(str(note["args"]["player_id"]), BGA_CARTHAGE_NIGHT if night else BGA_CARTHAGE_DAY)
+        # Ur (Day) scores its first stage, so the final score names it; Ur (Night)'s stages score nothing.
+        elif note["type"] == "wonderParticipation":
+            board.setdefault(str(note["args"]["player_id"]), BGA_UR_NIGHT)
     return board
 
 
@@ -448,12 +488,16 @@ def final_scores(notes: list[dict], cycle: list[str]) -> list[int] | None:
 DISCARD_DECLINED = "want to pick any card from the discard"  # in BGA's log of a declined discard build
 
 
-def turns(notes: list[dict], seat: dict[str, int], declines: bool = False):
-    """Each turn and discard build as a step, in order. A turn ends with
-    ``cardsPlayed``; its tableau cards are the face-up builds. With
-    ``declines``, a discard build someone passed up is a step with card None.
-    The datasets leave it out: such a table does not replay and is skipped,
-    and which tables are in must not change under a running evaluation."""
+def turns(notes: list[dict], seat: dict[str, int], declines: bool = False, cards: dict[int, int] | None = None):
+    """Each turn, discard build and Edifice choice as a step, in order. A
+    turn ends with ``cardsPlayed``; its tableau cards are the face-up builds.
+    With ``declines``, a discard build someone passed up is a step with card
+    None. The datasets leave it out: such a table does not replay and is
+    skipped, and which tables are in must not change under a running
+    evaluation. ``cards`` is ``built_cards`` of the whole game, for a caller
+    that passes only some of its notes."""
+    cards = built_cards(notes) if cards is None else cards
+    choices: list[dict] = []  # picks since the last cardsPlayed
     plays: dict[int, dict] = {}
     picker = None  # who BGA last asked to pick from the discard pile
     states: list[int] = []
@@ -479,6 +523,10 @@ def turns(notes: list[dict], seat: dict[str, int], declines: bool = False):
                 entry["kind"] = logged
         elif kind == "wonderBuild" and args.get("side") == SECOND_EFFECT:
             plays.setdefault(seat[str(args["player_id"])], {})["second"] = True
+        elif kind == "edificeParticipation":
+            plays.setdefault(seat[str(args["player_id"])], {})["joins"] = True
+        elif (pick := edifice_pick(note, seat, cards)) is not None:
+            choices.append(pick)
         elif kind == "buildingChained":
             entry = plays.setdefault(seat[str(args["player_id"])], {})
             if entry.get("kind", "build") != "build":
@@ -493,6 +541,8 @@ def turns(notes: list[dict], seat: dict[str, int], declines: bool = False):
                 entry = plays.setdefault(payer, {})
                 entry[side] = entry.get(side, 0) + int(transfer["qt"])
         elif kind == "cardsPlayed":
+            yield from choose_steps(choices)
+            choices = []
             built = [(seat[str(c["locationArg"])], BGA_CARD_TYPES[int(c["type"])]) for c in played_cards(args) if c["location"] == "tableau"]
             if STATE_DISCARD_BUILD in states and STATE_PLAY not in states:
                 if plays or len(built) > 1:
@@ -502,6 +552,52 @@ def turns(notes: list[dict], seat: dict[str, int], declines: bool = False):
             else:
                 yield from turn_step(plays, built)
             plays, states = {}, []
+    yield from choose_steps(choices)
+
+
+def built_cards(notes: list[dict]) -> dict[int, int]:
+    """BGA's id of each card seen built -> its engine id."""
+    played = [note["args"] for note in notes if note["type"] == "cardsPlayed" and not note["args"].get("isLeaders")]
+    return {int(card["id"]): BGA_CARD_TYPES[int(card["type"])] for args in played for card in played_cards(args)}
+
+
+def edifice_pick(note: dict, seat: dict[str, int], cards: dict[int, int]) -> dict | None:
+    """What a note says a seat picked at an Edifice table, or None. BGA logs
+    a pick with only one possibility the same way."""
+    kind, args = note["type"], note["args"]
+    if kind == "wonderParticipation":
+        return {"seat": seat[str(args["player_id"])], "kind": "age", "picked": [int(args["age"])]}
+    if kind == "edificeDiscard":
+        card = cards.get(int(args["card_id"]))
+        if card is None:
+            raise Skip("an Edifice takes a card nobody built")
+        return {"seat": seat[str(args["player_id"])], "kind": "card", "picked": [card]}
+    if kind == "victoryTokenLoose" and "name" not in args:  # with a leader's name, it is Telesilla's loss
+        lost = [0] * AGES
+        for points in re.findall(r"sicon_victory(\d)", args["tokensDiv"]):
+            lost[TOKEN_AGES[points]] += 1
+        return {"seat": seat[str(args["player_id"])], "kind": "tokens", "picked": lost}
+    return None
+
+
+def choose_steps(picks: list[dict]):
+    """The picks since the last turn as the engine takes them: Ur's pawn,
+    then every seat's penalty at once."""
+    pawns = [pick for pick in picks if pick["kind"] == "age"]
+    penalties = sorted((pick for pick in picks if pick["kind"] != "age"), key=lambda pick: pick["seat"])
+    yield from ({"type": "choose", "picks": [pawn]} for pawn in pawns)
+    if penalties:
+        yield {"type": "choose", "picks": penalties}
+
+
+def chosen_pawns(steps: list[dict], wonders: list[int]) -> list[dict]:
+    """Without the pawns of Ur (Night), whose stages name the Age themselves."""
+    night = BOARDS[BGA_UR_NIGHT]
+    return [step for step in steps if not (is_pawn(step) and wonders[step["picks"][0]["seat"]] == night)]
+
+
+def is_pawn(step: dict) -> bool:
+    return step["type"] == "choose" and step["picks"][0]["kind"] == "age"
 
 
 def turn_step(plays: dict[int, dict], built: list[tuple[int, int]]):
@@ -517,10 +613,21 @@ def turn_step(plays: dict[int, dict], built: list[tuple[int, int]]):
         yield {
             "type": "turn",
             "plays": [
-                {"seat": s, "kind": STAGE_KINDS[1] if e.get("second") else e["kind"], "card": e.get("card"), "left": e.get("left", 0), "right": e.get("right", 0), "olympia": e.get("olympia", False)}
+                {"seat": s, "kind": stage_kind(e), "card": e.get("card"), "left": e.get("left", 0), "right": e.get("right", 0), "olympia": e.get("olympia", False)}
                 for s, e in sorted(plays.items())
             ],
         }
+
+
+def stage_kind(entry: dict) -> str:
+    """The kind of a play, by the effect a stage is built for and whether
+    its builder joins the Edifice."""
+    kind = STAGE_KINDS[1] if entry.get("second") else entry["kind"]
+    if not entry.get("joins"):
+        return kind
+    if kind not in JOIN_KINDS:
+        raise Skip("a seat joins an Edifice without a wonder stage")
+    return JOIN_KINDS[kind]
 
 
 def logged_play(log: str) -> str | None:
@@ -534,13 +641,13 @@ def logged_play(log: str) -> str | None:
 
 
 def babylon_last(steps: list[dict], wonders: list[int]) -> list[dict]:
-    """The engine builds from the discard pile before Babylon (Night)'s extra
-    turn; BGA logs them the other way round."""
+    """The engine places Ur's pawn, builds from the discard pile, then plays
+    Babylon (Night)'s extra turn; BGA logs the extra turn before the build."""
     out = list(steps)
     for i in range(len(out) - 1):
         first, second = out[i], out[i + 1]
         lone_turn = first["type"] == "turn" and len(first["plays"]) == 1
-        if lone_turn and second["type"] == "discard_build" and wonders[first["plays"][0]["seat"]] == BOARDS[9]:
+        if lone_turn and (second["type"] == "discard_build" or is_pawn(second)) and wonders[first["plays"][0]["seat"]] == BOARDS[BGA_BABYLON_NIGHT]:
             out[i], out[i + 1] = second, first
     return out
 
@@ -554,7 +661,7 @@ def neighbour_side(payer: int, payee: int, count: int) -> str:
 
 
 def board_ids() -> dict[int, int]:
-    wonders = [*py7wonders.catalog()[1], *py7wonders.additional_boards()]
+    wonders = [*py7wonders.catalog()[1], *py7wonders.additional_boards(), *py7wonders.edifice_catalog()[1]]
     wonder_id = {(name, side): index for index, name, side in wonders}
     out = {}
     for k, name in enumerate(BOARD_ORDER):
@@ -562,6 +669,8 @@ def board_ids() -> dict[int, int]:
         out[k + 8] = wonder_id[(name, "night")]
     out[BGA_CARTHAGE_DAY] = wonder_id[(CARTHAGE, "day")]
     out[BGA_CARTHAGE_NIGHT] = wonder_id[(CARTHAGE, "night")]
+    out[BGA_UR_DAY] = wonder_id[(UR, "day")]
+    out[BGA_UR_NIGHT] = wonder_id[(UR, "night")]
     return out
 
 
@@ -577,11 +686,14 @@ def raw_discounts() -> dict[int, str]:
 
 
 BOARDS = board_ids()
+EDIFICES = {name: index for index, name, *_ in py7wonders.edifice_catalog()[0]}
 # BGA board id -> the board's name, which both its sides share.
 BOARD_NAMES = {
     **{index + 1 + night * len(BOARD_ORDER): name for night in (0, 1) for index, name in enumerate(BOARD_ORDER)},
     BGA_CARTHAGE_DAY: CARTHAGE,
     BGA_CARTHAGE_NIGHT: CARTHAGE,
+    BGA_UR_DAY: UR,
+    BGA_UR_NIGHT: UR,
 }
 OLYMPIA = (BOARDS[3], BOARDS[10])
 RAW_DISCOUNTS = raw_discounts()

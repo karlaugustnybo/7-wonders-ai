@@ -81,7 +81,7 @@ pub fn edifice_cards() -> Vec<EdificeDefinition> {
         (
             "Staging Camp",
             II,
-            2,
+            3,
             vec![VictoryToken(III)],
             RemoveCard(Red),
         ),
@@ -90,7 +90,7 @@ pub fn edifice_cards() -> Vec<EdificeDefinition> {
             II,
             3,
             vec![points_per(CardCategory::Blue)],
-            RemoveCard(Brown),
+            RemoveCard(Grey),
         ),
         ("Gold Reserves", III, 3, vec![Coins(15)], Penalty::Coins(9)),
         (

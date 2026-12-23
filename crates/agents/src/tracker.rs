@@ -38,7 +38,7 @@ pub(crate) mod leaders;
 
 use std::sync::Arc;
 
-use engine::actions::{Action, PlayerAction, legal_actions_into};
+use engine::actions::{Action, Pick, PlayerAction, decisions_into, legal_actions_into};
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
 use engine::edifice::EdificeRegistry;
@@ -57,17 +57,19 @@ const HAND_SIZE: usize = 7;
 /// Drafting turns per age, plus Babylon (Night)'s extra turn.
 const TURNS_MAX: usize = HAND_SIZE;
 /// Upper bound on logged steps: per age 7 turns, a recruitment and a few
-/// discard builds or leader powers, plus the leader draft.
-pub const STEPS_MAX: usize = 3 * (TURNS_MAX + 7) + leaders::DRAFT_ROUNDS;
+/// discard builds, leader powers or Edifice choices, plus the leader draft.
+pub const STEPS_MAX: usize = 3 * (TURNS_MAX + 9) + leaders::DRAFT_ROUNDS;
 
 /// How a seat played its card on a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayKind {
     Build,
     /// Build the next stage, taking its `option`-th effect where it offers
-    /// two (Carthage), else 0.
+    /// two (Carthage), else 0. A seat that `joins` also pays for a pawn of
+    /// the Age's Edifice.
     Wonder {
         option: u8,
+        joins: bool,
     },
     Discard,
 }
@@ -122,6 +124,10 @@ pub enum Step {
     /// A leader power after a turn or a recruitment: Roma recruits another
     /// leader, Abu Simbel entombs a recruited one.
     LeaderPower { plays: Vec<LeaderPlay> },
+    /// Edifice: every seat that owes a choice makes it, face up. Ur (Day)
+    /// picks the Age of its pawn; an unfinished Edifice's penalty takes a
+    /// card or victory tokens of the seat's choice.
+    Choose { picks: Vec<(PlayerId, Pick)> },
 }
 
 /// How a seat played a leader.
@@ -131,6 +137,7 @@ pub enum LeaderPlayKind {
     /// Bury the leader to build the next wonder stage (see [`PlayKind::Wonder`]).
     Wonder {
         option: u8,
+        joins: bool,
     },
     /// Sell the leader for 3 coins.
     Discard,
@@ -182,6 +189,8 @@ pub struct Log {
     /// Halikarnassos picks from the discard pile at an age's end, and so may
     /// add to it. The official rules, and the engine, have the pick first.
     pub last_card_first: bool,
+    /// Played with the Edifice expansion: the Edifice of each Age, by id.
+    pub edifices: Option<[u8; 3]>,
 }
 
 impl Log {
@@ -207,8 +216,9 @@ pub fn track(
     cards: Arc<CardRegistry>,
     wonders: Arc<WonderRegistry>,
     leaders: Arc<LeaderRegistry>,
+    edifices: Arc<EdificeRegistry>,
 ) -> Result<GameState, TrackError> {
-    track_until(log, log.steps.len(), cards, wonders, leaders)
+    track_until(log, log.steps.len(), cards, wonders, leaders, edifices)
 }
 
 /// The table just before step `index` of `log`, with every hidden card
@@ -222,6 +232,7 @@ pub fn track_before(
     cards: Arc<CardRegistry>,
     wonders: Arc<WonderRegistry>,
     leaders: Arc<LeaderRegistry>,
+    edifices: Arc<EdificeRegistry>,
 ) -> Result<GameState, TrackError> {
     let fail = |message: &str| TrackError {
         step: index.min(log.steps.len()),
@@ -235,7 +246,7 @@ pub fn track_before(
             "a log replayed up to a step carries no pending hand or pile",
         ));
     }
-    track_until(log, index, cards, wonders, leaders)
+    track_until(log, index, cards, wonders, leaders, edifices)
 }
 
 /// [`track`], replaying only the steps before `stop` (solving every age
@@ -247,6 +258,7 @@ fn track_until(
     cards: Arc<CardRegistry>,
     wonders: Arc<WonderRegistry>,
     leaders: Arc<LeaderRegistry>,
+    edifices: Arc<EdificeRegistry>,
 ) -> Result<GameState, TrackError> {
     assert!(stop <= log.steps.len(), "stop {stop} is past the log's end");
     let fail = |message: String| TrackError { step: 0, message };
@@ -267,17 +279,21 @@ fn track_until(
         config.starting_coins = LEADERS_STARTING_COINS;
     }
     config.expansions.expert_leaders = log.expert_leaders;
+    config.expansions.edifice = log.edifices.is_some();
     let mut state = setup_with_leaders(
         config,
         cards,
         wonders,
         leaders,
-        Arc::new(EdificeRegistry::new()),
+        edifices,
         Arc::new(BabelTileRegistry::new()),
         Arc::new(GreatProjectRegistry::new()),
         Seed(0),
     )
     .map_err(|e| fail(e.to_string()))?;
+    if let Some(edifices) = log.edifices {
+        lay_edifices(&mut state, edifices).map_err(fail)?;
+    }
     leaders::check_ids(&state, log)?;
     let draft = if log.leaders {
         let draft = leaders::solve_draft(&state, log)?;
@@ -331,6 +347,19 @@ fn track_until(
         message,
     })?;
     Ok(state)
+}
+
+/// Put the logged Edifice of each Age on the table in place of the ones setup
+/// drew.
+fn lay_edifices(state: &mut GameState, edifices: [u8; 3]) -> Result<(), String> {
+    for age in Age::ALL {
+        let id = edifices[age.index()];
+        if !state.edifice.for_age(age).contains(&id) {
+            return Err(format!("{id} is not an Age {age:?} Edifice"));
+        }
+        state.edifice_cards[age.index()] = Some(id);
+    }
+    Ok(())
 }
 
 /// Solve and replay the age `start` begins, from step `first`. Returns the
@@ -497,7 +526,15 @@ fn solve_age(
             }
         }
     }
-    claim_discards(start, &chain_logs, &claims, &mut bins, &mut chains)?;
+    let returned = returned_cards(start, log);
+    claim_discards(
+        start,
+        &chain_logs,
+        &claims,
+        &returned,
+        &mut bins,
+        &mut chains,
+    )?;
     // One stream per age, so an age's guess does not depend on how often an
     // earlier age was solved.
     let mut rng = log.fill_seed.map(|seed| {
@@ -555,7 +592,8 @@ fn read_age(
             Step::DiscardBuild { .. }
             | Step::Draft { .. }
             | Step::Recruit { .. }
-            | Step::LeaderPower { .. } => {}
+            | Step::LeaderPower { .. }
+            | Step::Choose { .. } => {}
         }
     }
     // A later age's discard build of this age's card can use any discard.
@@ -837,6 +875,7 @@ fn first_mention(steps: &[Step], first: usize, card: CardId) -> usize {
                 || plays.iter().any(|play| play.card == Some(card))
         }
         Step::DiscardBuild { card: c, .. } => *c == Some(card),
+        Step::Choose { picks } => picks.iter().any(|(_, pick)| *pick == Pick::Card(card)),
         Step::Draft { .. } | Step::Recruit { .. } | Step::LeaderPower { .. } => false,
     };
     steps
@@ -926,13 +965,34 @@ fn deck_bin(
     })
 }
 
+/// The cards of `start`'s age that an Edifice's penalty sends from a city to
+/// the discard pile, with the step that does: in log order.
+fn returned_cards(start: &GameState, log: &Log) -> Vec<(CardId, usize)> {
+    let mut returned = Vec::new();
+    for (index, step) in log.steps.iter().enumerate() {
+        let Step::Choose { picks } = step else {
+            continue;
+        };
+        for (_, pick) in picks {
+            if let Pick::Card(card) = pick
+                && start.card_def(*card).age == start.age
+            {
+                returned.push((*card, index));
+            }
+        }
+    }
+    returned
+}
+
 /// Put every card of this age that Halikarnassos builds from the discard
 /// pile, now or in a later age, there first: as a logged discard, or claimed
-/// for a face-down discard whose bin holds it.
+/// for a face-down discard whose bin holds it. `returned` cards
+/// ([`returned_cards`]) lie there from their step on.
 fn claim_discards(
     start: &GameState,
     chain_logs: &[ChainLog],
     claims: &[Claim],
+    returned: &[(CardId, usize)],
     bins: &mut [Bin],
     chains: &mut Chains,
 ) -> Result<(), TrackError> {
@@ -940,7 +1000,11 @@ fn claim_discards(
     let mut pile = vec![0u8; start.cards.len()];
     let mut known_added = vec![[false; HAND_SIZE]; chain_logs.len()];
     let mut hidden = Vec::new();
+    let mut returned = returned.iter().peekable();
     for claim in claims {
+        while let Some((card, _)) = returned.next_if(|(_, step)| *step < claim.step) {
+            pile[card.0 as usize] += 1;
+        }
         // Add every logged discard made by now.
         for (chain, chain_log) in chain_logs.iter().enumerate() {
             for position in 0..HAND_SIZE {
@@ -1085,6 +1149,7 @@ fn replay(
             Step::LeaderPower { plays } => {
                 leaders::power(state, log, index, plays).map_err(fail)?;
             }
+            Step::Choose { picks } => choose(state, picks).map_err(fail)?,
             Step::Draft { .. } | Step::Recruit { .. } => return Err(fail(expected_step(state))),
         }
         if log.last_card_first {
@@ -1092,6 +1157,29 @@ fn replay(
         }
     }
     Ok(())
+}
+
+/// Play the choices `picks` of every seat that owes one.
+fn choose(state: &mut GameState, picks: &[(PlayerId, Pick)]) -> Result<(), String> {
+    let (GamePhase::Choice { .. } | GamePhase::EdificePenalty { .. }) = state.phase else {
+        return Err(expected_step(state));
+    };
+    let mut legal = Vec::new();
+    let mut joint = Vec::with_capacity(picks.len());
+    for &(player, pick) in picks {
+        if player as usize >= state.num_players() {
+            return Err(format!("seat {player} is not at the table"));
+        }
+        let action = Action::Choose(pick);
+        decisions_into(state, player, &mut legal);
+        if !legal.contains(&action) {
+            return Err(format!("seat {player} cannot choose {pick:?}"));
+        }
+        joint.push(PlayerAction { player, action });
+    }
+    advance(state, &joint)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// The joint action of drafting turn `turn`: each acting seat plays once.
@@ -1150,14 +1238,21 @@ fn find_action(legal: &[Action], play: &Play, card: CardId) -> Option<Action> {
                 && (payment.free == FreeReason::Wonder) == play.wonder_free
         }
         (
-            PlayKind::Wonder { option },
+            PlayKind::Wonder { option, joins },
             Action::BuildWonder {
                 card: c,
                 option: o,
                 payment,
+                naval: false,
+                edifice,
                 ..
             },
-        ) => *c == card && *o == option && coins(payment.coins_left, payment.coins_right),
+        ) => {
+            *c == card
+                && *o == option
+                && *edifice == joins
+                && coins(payment.coins_left, payment.coins_right)
+        }
         (PlayKind::Discard, Action::Discard { card: c }) => *c == card,
         _ => false,
     });
@@ -1176,6 +1271,9 @@ fn no_action(state: &GameState, play: &Play, card: CardId) -> String {
             format!("seat {seat} cannot build {name} free with Olympia")
         }
         PlayKind::Build => format!("seat {seat} cannot build {name} {paying}"),
+        PlayKind::Wonder { joins: true, .. } => {
+            format!("seat {seat} cannot build a wonder stage and join the Edifice {paying}")
+        }
         PlayKind::Wonder { .. } => format!("seat {seat} cannot build a wonder stage {paying}"),
         PlayKind::Discard => format!("seat {seat} cannot discard {name}"),
     }
@@ -1242,6 +1340,8 @@ fn expected_step(state: &GameState) -> String {
         GamePhase::LeaderPower { .. } => {
             "a leader power comes next: Roma recruits or Abu Simbel entombs".into()
         }
+        GamePhase::Choice { .. } => "Ur picks the Age of its pawn next".into(),
+        GamePhase::EdificePenalty { .. } => "the unfinished Edifice's penalty comes next".into(),
         GamePhase::GameOver => "the game is over".into(),
         _ => "this step does not fit the game".into(),
     }

@@ -11,6 +11,9 @@
 //!                         (seat, "wonder", None, 2, 0, False), ...], drawn_leader_ids),
 //!     ("discard_build", seat, card_id),  # or None: declined
 //!     ("leader_power", [(seat, "entomb", leader_id, 0, 0)]),
+//!     # Edifice only: every seat that owes a choice. Ur's pawn goes to an Age, a
+//!     # penalty takes a card or victory tokens (how many of each Age's).
+//!     ("choose", [(seat, "age", [2]), (seat, "card", [card_id]), (seat, "tokens", [1, 1, 0])]),
 //! ]
 //! try:
 //!     state = py7wonders.track(wonder_ids, viewer, steps, current_hand_ids,
@@ -24,7 +27,8 @@
 use agents::snapshot::{self, LeaderStep, Leaders, Seat, Snapshot};
 use agents::tracker::{self, LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step};
 use content::BaseContent;
-use engine::actions::{Action, LeaderRecruitAction, leader_legal_actions, legal_actions};
+use engine::actions::{Action, LeaderRecruitAction, Pick, leader_legal_actions, legal_actions};
+use engine::edifice::{Penalty, is_constructed};
 use engine::effects::Effect;
 use engine::leaders::{LeaderCost, LeaderEffect};
 use engine::payment::FreeReason;
@@ -40,22 +44,28 @@ use crate::PyGameState;
 /// A play as Python passes it: seat, kind, card or None, coins to the left
 /// and right neighbours, built free with Olympia. The kinds are "build",
 /// "discard", "wonder" and, for a stage's second effect where it offers two
-/// (Carthage), "wonder_second".
+/// (Carthage), "wonder_second"; "wonder_join" and "wonder_second_join" also
+/// join the Age's Edifice.
 type PlayTuple = (u8, String, Option<u32>, u16, u16, bool);
 /// A leader play: seat, kind ("recruit", "wonder", "wonder_second",
-/// "discard", "entomb"), leader or None, coins to the left and right neighbours.
+/// "discard", "entomb"; a stage may join the Edifice as in [`PlayTuple`]),
+/// leader or None, coins to the left and right neighbours.
 type LeaderPlayTuple = (u8, String, Option<u32>, u16, u16);
+/// An Edifice choice: seat, kind ("age", "card", "tokens"), and what it picks:
+/// the Age (1-3), the card given up, or how many tokens of each Age.
+type PickTuple = (u8, String, Vec<u32>);
 
 /// Rebuild the game a seat logged; raises `ValueError(step, message)` when
 /// no game fits the log. With `before`, the table just before that step,
 /// its hidden cards still guessed from the whole log (`tracker::track_before`).
 /// With `fill_seed`, the hidden cards are a seeded uniform guess in place of
 /// the lowest ids (`Log::fill_seed`). `last_card_first` is BGA's order at an
-/// age's end (`Log::last_card_first`).
+/// age's end (`Log::last_card_first`). `edifices` are the three Ages' Edifices
+/// (`edifice_catalog` ids) at an Edifice table.
 // Python passes each of these by name, so their count does not hurt the call sites.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None, fill_seed=None, last_card_first=false, expert_leaders=false, leaders_unseen=false))]
+#[pyo3(signature = (wonders, viewer, steps, hand=None, leaders=false, leader_hand=None, before=None, pile=None, fill_seed=None, last_card_first=false, expert_leaders=false, leaders_unseen=false, edifices=None))]
 pub fn track(
     wonders: Vec<u8>,
     viewer: u8,
@@ -69,6 +79,7 @@ pub fn track(
     last_card_first: bool,
     expert_leaders: bool,
     leaders_unseen: bool,
+    edifices: Option<[u8; 3]>,
 ) -> PyResult<PyGameState> {
     if steps.len() > tracker::STEPS_MAX {
         return Err(PyValueError::new_err((
@@ -96,13 +107,14 @@ pub fn track(
         pile: pile.map(cards),
         fill_seed,
         last_card_first,
+        edifices,
     };
     check_ids(&log, content.cards.len(), content.wonders.count())?;
+    let (cards, wonders) = (content.cards, content.wonders);
+    let (leaders, edifices) = (content.leaders, content.edifice);
     match before {
-        None => tracker::track(&log, content.cards, content.wonders, content.leaders),
-        Some(index) => {
-            tracker::track_before(&log, index, content.cards, content.wonders, content.leaders)
-        }
+        None => tracker::track(&log, cards, wonders, leaders, edifices),
+        Some(index) => tracker::track_before(&log, index, cards, wonders, leaders, edifices),
     }
     .map(PyGameState)
     .map_err(|error| PyValueError::new_err((error.step, error.message)))
@@ -299,8 +311,44 @@ fn parse_step(step: &Bound<'_, PyAny>) -> Result<Step, String> {
                 card: card.map(CardId),
             })
         }
+        "choose" => {
+            let (_, picks): (String, Vec<PickTuple>) = step
+                .extract()
+                .map_err(|e| format!("a choice is (\"choose\", picks): {e}"))?;
+            Ok(Step::Choose {
+                picks: picks
+                    .into_iter()
+                    .map(parse_pick)
+                    .collect::<Result<_, _>>()?,
+            })
+        }
         other => Err(format!("unknown step kind {other:?}")),
     }
+}
+
+fn parse_pick((seat, kind, picked): PickTuple) -> Result<(PlayerId, Pick), String> {
+    let small = |n: u32| u8::try_from(n).map_err(|_| format!("{n} is too large to pick"));
+    let pick = match (kind.as_str(), picked.as_slice()) {
+        ("age", &[age]) => Age::ALL
+            .get((age as usize).wrapping_sub(1))
+            .map(|&age| Pick::Age(age))
+            .ok_or_else(|| format!("there is no age {age}"))?,
+        ("card", &[card]) => Pick::Card(CardId(card)),
+        ("tokens", &[first, second, third]) => {
+            Pick::Tokens([small(first)?, small(second)?, small(third)?])
+        }
+        _ => return Err(format!("unknown choice {kind:?} {picked:?}")),
+    };
+    Ok((seat as PlayerId, pick))
+}
+
+/// Whether a stage's play kind joins the Age's Edifice, and which of the
+/// stage's effects it takes; `None` for any other kind.
+fn stage_kind(kind: &str) -> Option<(u8, bool)> {
+    STAGE_KINDS
+        .iter()
+        .find(|(name, ..)| *name == kind)
+        .map(|&(_, option, joins)| (option, joins))
 }
 
 fn parse_play(
@@ -308,10 +356,12 @@ fn parse_play(
 ) -> Result<Play, String> {
     let kind = match kind.as_str() {
         "build" => PlayKind::Build,
-        "wonder" => PlayKind::Wonder { option: 0 },
-        "wonder_second" => PlayKind::Wonder { option: 1 },
         "discard" => PlayKind::Discard,
-        other => return Err(format!("unknown play kind {other:?}")),
+        other => {
+            let (option, joins) =
+                stage_kind(other).ok_or_else(|| format!("unknown play kind {other:?}"))?;
+            PlayKind::Wonder { option, joins }
+        }
     };
     Ok(Play {
         seat: seat as PlayerId,
@@ -329,11 +379,13 @@ fn parse_leader_plays(plays: Vec<LeaderPlayTuple>) -> Result<Vec<LeaderPlay>, St
         .map(|(seat, kind, leader, coins_left, coins_right)| {
             let kind = match kind.as_str() {
                 "recruit" => LeaderPlayKind::Recruit,
-                "wonder" => LeaderPlayKind::Wonder { option: 0 },
-                "wonder_second" => LeaderPlayKind::Wonder { option: 1 },
                 "discard" => LeaderPlayKind::Discard,
                 "entomb" => LeaderPlayKind::Entomb,
-                other => return Err(format!("unknown leader play kind {other:?}")),
+                other => {
+                    let (option, joins) = stage_kind(other)
+                        .ok_or_else(|| format!("unknown leader play kind {other:?}"))?;
+                    LeaderPlayKind::Wonder { option, joins }
+                }
             };
             Ok(LeaderPlay {
                 seat: seat as PlayerId,
@@ -363,6 +415,13 @@ fn check_ids(log: &Log, cards_len: usize, wonders_len: usize) -> PyResult<()> {
                 .chain(plays.iter().filter_map(|play| play.card))
                 .collect(),
             Step::DiscardBuild { card, .. } => card.iter().copied().collect(),
+            Step::Choose { picks } => picks
+                .iter()
+                .filter_map(|(_, pick)| match pick {
+                    Pick::Card(card) => Some(*card),
+                    _ => None,
+                })
+                .collect(),
             Step::Draft { .. } | Step::Recruit { .. } | Step::LeaderPower { .. } => Vec::new(),
         };
         if let Some(card) = ids.iter().find(|card| bad(card)) {
@@ -422,9 +481,11 @@ pub fn play_options(
                 card: c,
                 option,
                 payment,
+                naval: false,
+                edifice,
                 ..
             } if c == card => (
-                wonder_kind(option),
+                wonder_kind(option, edifice),
                 payment.coins_left,
                 payment.coins_right,
                 free_name(payment.free),
@@ -441,7 +502,7 @@ pub fn play_options(
 
 /// How `seat` could play `leader` on the leader step now: `(kind,
 /// coins_left, coins_right)` with `kind` one of "recruit", "wonder",
-/// "wonder_second", "discard", "entomb", each way once. Like [`play_options`], the leader
+/// "discard", "entomb" or another stage kind ([`STAGE_KINDS`]), each way once. Like [`play_options`], the leader
 /// need not be in the seat's tracked hand, whose hidden leaders are a
 /// guess; `leader=None` asks how a face-down leader could go (a wonder
 /// stage or a sale).
@@ -486,9 +547,13 @@ pub fn leader_play_options(
                 option,
                 payment,
                 naval: false,
-                edifice: false,
+                edifice,
                 ..
-            } if l == leader => (wonder_kind(option), payment.coins_left, payment.coins_right),
+            } if l == leader => (
+                wonder_kind(option, edifice),
+                payment.coins_left,
+                payment.coins_right,
+            ),
             _ => continue,
         };
         if !options.contains(&option) {
@@ -498,13 +563,22 @@ pub fn leader_play_options(
     Ok(options)
 }
 
+/// The play kinds that build a stage: name, which of its effects it takes,
+/// whether it joins the Age's Edifice.
+const STAGE_KINDS: [(&str, u8, bool); 4] = [
+    ("wonder", 0, false),
+    ("wonder_second", 1, false),
+    ("wonder_join", 0, true),
+    ("wonder_second_join", 1, true),
+];
+
 /// The play kind of building a stage for its `option`-th effect.
-fn wonder_kind(option: u8) -> &'static str {
-    match option {
-        0 => "wonder",
-        1 => "wonder_second",
-        _ => unreachable!("a stage offers at most two effects"),
-    }
+fn wonder_kind(option: u8, joins: bool) -> &'static str {
+    STAGE_KINDS
+        .iter()
+        .find(|&&(_, o, j)| (o, j) == (option, joins))
+        .expect("a stage offers at most two effects")
+        .0
 }
 
 fn free_name(free: FreeReason) -> &'static str {
@@ -554,6 +628,39 @@ pub fn catalog() -> (Vec<CatalogCard>, Vec<CatalogWonder>) {
 #[pyfunction]
 pub fn additional_boards() -> Vec<CatalogWonder> {
     boards_of("additional")
+}
+
+/// An Edifice for the pickers: id, name, age (1-3), cost to join, the reward
+/// per pawn, and the penalty: kind ("coins", "card", "tokens"), how many, and
+/// the colour of the card given up.
+type CatalogEdifice = (
+    u8,
+    &'static str,
+    usize,
+    u16,
+    Vec<EffectTuple>,
+    (&'static str, u16, String),
+);
+
+/// The Edifice expansion for the app's pickers: `(edifices, boards)`, its
+/// cards in id order and its board (Ur) as `catalog` lists boards.
+#[pyfunction]
+pub fn edifice_catalog() -> (Vec<CatalogEdifice>, Vec<CatalogWonder>) {
+    let registry = BaseContent::build().edifice;
+    let edifices = (0..registry.count() as u8)
+        .map(|id| {
+            let def = registry.get(id);
+            let penalty = match def.penalty {
+                Penalty::Coins(coins) => ("coins", coins, String::new()),
+                Penalty::RemoveCard(color) => ("card", 1, format!("{color:?}").to_lowercase()),
+                Penalty::LoseVictoryTokens(count) => ("tokens", count.into(), String::new()),
+            };
+            let reward = def.reward.iter().map(effect_tuple).collect();
+            let age = def.age.index() + 1;
+            (id, def.name, age, def.cost, reward, penalty)
+        })
+        .collect();
+    (edifices, boards_of("edifice"))
 }
 
 fn boards_of(expansion: &str) -> Vec<CatalogWonder> {
@@ -786,7 +893,11 @@ pub fn table_view<'py>(
         GamePhase::Drafting { age, turn } => ("turn", age.index() + 1, turn),
         GamePhase::DiscardBuild { age, turn } => ("discard_build", age.index() + 1, turn),
         GamePhase::GameOver => ("game_over", 3, 0),
-        _ => return Err(PyValueError::new_err("not a base-game or Leaders phase")),
+        GamePhase::Choice { age, turn } => ("choose", age.index() + 1, turn),
+        GamePhase::EdificePenalty { age } => ("choose", age.index() + 1, 0),
+        GamePhase::Setup | GamePhase::AgeSetup => {
+            return Err(PyValueError::new_err("the game is not set up"));
+        }
     };
     view.set_item("next", next)?;
     view.set_item("age", age)?;
@@ -800,6 +911,26 @@ pub fn table_view<'py>(
         })
         .collect();
     view.set_item("acting", acting)?;
+    // What each acting seat can answer at an Edifice choice.
+    let picks: Vec<Vec<PickView>> = (0..state.num_players())
+        .map(|seat| match next {
+            "choose" => legal_actions(state, seat as PlayerId)
+                .iter()
+                .filter_map(pick_view)
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    view.set_item("picks", picks)?;
+    let edifices: Vec<(u8, u8, bool)> = Age::ALL
+        .into_iter()
+        .filter_map(|age| {
+            let id = state.edifice_cards[age.index()]?;
+            let pawns = state.edifice_pawns_remaining[age.index()];
+            Some((id, pawns, is_constructed(state, age)))
+        })
+        .collect();
+    view.set_item("edifices", edifices)?;
     view.set_item("discarded", state.discarded.len())?;
     let hand: Vec<u32> = state.hands[viewer as usize]
         .iter()
@@ -815,6 +946,21 @@ pub fn table_view<'py>(
     }
     view.set_item("seats", seats)?;
     Ok(view)
+}
+
+/// A choice as a `"choose"` step takes it: kind and what it picks.
+type PickView = (&'static str, Vec<u32>);
+
+fn pick_view(action: &Action) -> Option<PickView> {
+    let Action::Choose(pick) = action else {
+        return None;
+    };
+    match pick {
+        Pick::Age(age) => Some(("age", vec![age.index() as u32 + 1])),
+        Pick::Card(card) => Some(("card", vec![card.0])),
+        Pick::Tokens(tokens) => Some(("tokens", tokens.map(u32::from).to_vec())),
+        Pick::Fleets(_) | Pick::Island(_) => None,
+    }
 }
 
 fn seat_view<'py>(py: Python<'py>, state: &GameState, seat: usize) -> PyResult<Bound<'py, PyDict>> {
@@ -843,6 +989,8 @@ fn seat_view<'py>(py: Python<'py>, state: &GameState, seat: usize) -> PyResult<B
     dict.set_item("leaders", ids(&player.recruited_leaders))?;
     dict.set_item("entombed", ids(&player.entombed_leaders))?;
     dict.set_item("leader_hand_size", player.leader_hand.len())?;
+    dict.set_item("pawns", player.edifice.pawns.map(usize::from))?;
+    dict.set_item("debts", player.edifice.debts.map(usize::from))?;
     // Leaders the seat's next wonder stage draws from the box (Roma, Night).
     let wonder = state.wonder_def(player.wonder);
     let draws = wonder
@@ -873,6 +1021,7 @@ fn seat_view<'py>(py: Python<'py>, state: &GameState, seat: usize) -> PyResult<B
     breakdown.set_item("commercial", points.commercial)?;
     breakdown.set_item("guild", points.guild)?;
     breakdown.set_item("wonder", points.wonder)?;
+    breakdown.set_item("edifice", points.edifice)?;
     breakdown.set_item("total", points.total())?;
     dict.set_item("points", breakdown)?;
     Ok(dict)
