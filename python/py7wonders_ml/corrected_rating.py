@@ -94,7 +94,7 @@ def people_odds(network: Path, games: list[dict], regrets: list[Path]) -> dict[t
         for seat, searched, scored in rows:
             actions = moves[seat][0]
             for index, move in zip(searched, scored, strict=True):
-                same = all(actions[index].get(field) == move.get(field) for field in ("kind", "card", "leader", "left", "right"))
+                same = all(actions[index].get(field) == move.get(field) for field in ("kind", "card", "leader", "picked", "left", "right"))
                 assert same, "the rebuild lists other moves than the judge saw"
             odds[(number, turn, seat)] = [actions[index]["probability"] for index in searched]
     print(f"{len(odds)} decisions; mean policy mass on scored moves {np.mean([sum(p) for p in odds.values()]):.3f}")

@@ -1,10 +1,10 @@
-"""The judge and its control on Leaders and Carthage tables."""
+"""The judge and its control on Leaders, Carthage and Edifice tables."""
 
 import numpy as np
 import py7wonders
 import pytest
 
-from py7wonders_ml import action_net, real_regret, split, synthetic_val
+from py7wonders_ml import action_net, personas, real_regret, split, synthetic_val
 from py7wonders_ml.tracker_api import ADDITIONAL_BOARDS
 
 
@@ -28,6 +28,25 @@ def test_a_simulated_leaders_game_rebuilds_from_what_a_spectator_sees(network, n
                 assert (play["leader"] is not None) == (play["kind"] in synthetic_val.SEEN_LEADERS)
             else:
                 assert (play["card"] is not None) == (play["kind"] == "build")
+
+
+def test_a_simulated_edifice_game_rebuilds_and_its_picks_are_judged():
+    tables = py7wonders.VecEnv(1, players=3, seed=0, edifice=True)
+    network = action_net.ActionScoringNet(tables.observation_size, tables.action_size, tables.card_vocab_size, 32, 8, 2, True, 3).eval()
+    args = type("Args", (), {"fill_seed": None, "pick_candidates": 4, "pick_worlds": 32, "worlds": 2, "continuation": "people", "ruler_rollouts": None})
+    advisor = real_regret.Advisor(network, personas.Persona(network, 1.0))
+    for number in range(1, 12):
+        game, states = synthetic_val.play_game(network, np.random.default_rng(number), number, edifice=True)
+        assert len(game["edifices"]) == 3
+        picks = [index for index in states if game["steps"][index]["type"] == "choose"]
+        if picks:
+            break
+    records = [r for k in picks for r in real_regret.judge_position(args, advisor, game, 1, k, game["steps"][k]["picks"], states[k], {}, np.random.default_rng(0))]
+    assert records and all(record["step"] == "choose" for record in records)
+    for record in records:
+        made = next(pick for pick in game["steps"][record["turn"]]["picks"] if pick["seat"] == record["seat"])
+        assert record["moves"][record["human"]]["picked"] == made["picked"]
+        assert record["moves"][record["human"]]["kind"] == made["kind"]
 
 
 def test_each_seat_is_judged_once_by_its_own_advisor(monkeypatch):

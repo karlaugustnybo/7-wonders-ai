@@ -29,7 +29,8 @@ seat draws one of the players and carries its rating.
 
 ``--leaders`` plays Leaders tables, the Expert deck in half of them, at the
 player counts of leaders-all-v1's val split. Their logs hide what BGA's do:
-the draft, and a leader sold or built under a stage.
+the draft, and a leader sold or built under a stage. ``--edifice`` plays
+Edifice tables at the player counts of edifice-v1's val split.
 
 The rebuild is unbiased for the val number when ``lowest`` or ``seeded``
 reads what ``true`` reads; Astra's 40-game control (review #4) found
@@ -53,9 +54,10 @@ from py7wonders_ml.tracker_api import network_moves
 # weighs counts as the val number does.
 PLAYER_COUNTS = {3: 169, 4: 588, 5: 178, 6: 35, 7: 30}
 LEADERS_PLAYER_COUNTS = {3: 71, 4: 169, 5: 142, 6: 10, 7: 28}  # leaders-all-v1 val, 420 tables
-# A game has 3 ages of at most 7 turns plus discard builds (and with Leaders
-# a draft, three recruitments and powers); a loop past this is a broken
-# engine, not a long game.
+EDIFICE_PLAYER_COUNTS = {3: 11, 4: 403, 5: 4, 6: 2}  # edifice-v1 val, 420 tables
+# A game has 3 ages of at most 7 turns plus discard builds (with Leaders a
+# draft, three recruitments and powers, with Edifice pawns and penalties); a
+# loop past this is a broken engine, not a long game.
 STEPS_MAX = 60
 SEEN_LEADERS = ("recruit", "entomb")  # the log names no other leader played
 ELO = 1500
@@ -73,6 +75,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--skip", type=int, default=0, help="start at this game number, so parts of one seed tile")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--leaders", action="store_true", help="play the Leaders expansion")
+    ap.add_argument("--edifice", action="store_true", help="play the Edifice expansion")
     ap.add_argument("--minutes", type=float, default=0.0, help="stop after the game that passes this (0: no limit)")
     ap.add_argument("--model", required=True)
     ap.add_argument("--rollouts", required=True)
@@ -84,6 +87,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--device", default="cuda" if __import__("torch").cuda.is_available() else "cpu")
     args = ap.parse_args(argv)
     assert args.games > 0, "judge at least one game"
+    assert not (args.leaders and args.edifice), "the GPU engine does not play Leaders and Edifice together"
     args.rollout_device = "gpu"
     args.fill_seed = args.seed + 1 if args.variant == "seeded" else None
 
@@ -106,7 +110,7 @@ def judge(args, model, people, opponents) -> None:
     for number in range(args.skip + 1, args.skip + args.games + 1):
         game_rng = np.random.default_rng([args.seed, number])
         try:
-            game, states = play_game(people, game_rng, number, args.leaders)
+            game, states = play_game(people, game_rng, number, args.leaders, args.edifice)
         except (ValueError, bga_games.Skip) as error:
             # The spectator's log does not rebuild (the tracker misplaced a face-down card); val leaves such games out too.
             print(f"game {number} left out: {error}", flush=True)
@@ -174,13 +178,13 @@ class Planning:
         return {int(seat): (int(planned.choice[row]), odds[row]) for row, seat in enumerate(seat_index)}
 
 
-def play_game(people, rng, number: int, leaders: bool = False) -> tuple[dict, dict]:
+def play_game(people, rng, number: int, leaders: bool = False, edifice: bool = False) -> tuple[dict, dict]:
     """One game with ``people`` (a network, or ``Planning``) drawing every
     seat's move: the val export's dict (face-down cards unseen), with the
     odds the moves were drawn from, and the true table before each judged
     step, by step index."""
     mixed = people if isinstance(people, Mixed) else Mixed([people], [ELO])
-    player_counts = LEADERS_PLAYER_COUNTS if leaders else PLAYER_COUNTS
+    player_counts = LEADERS_PLAYER_COUNTS if leaders else EDIFICE_PLAYER_COUNTS if edifice else PLAYER_COUNTS
     counts = np.array(list(player_counts.values()), float)
     players = int(rng.choice(list(player_counts), p=counts / counts.sum()))
     # A single player draws no seating, so its games stay as they were.
@@ -190,7 +194,7 @@ def play_game(people, rng, number: int, leaders: bool = False) -> tuple[dict, di
     assert all(action_net.plays_canonical(network) == canonical for network in networks), "the players list different payments"
     # The base game draws nothing more, so its games stay as they were.
     expert = leaders and bool(rng.integers(2))
-    env = py7wonders.SevenWondersEnv(players=players, seed=int(rng.integers(2**31)), wonder_sides="random", leaders=leaders, expert_leaders=expert)
+    env = py7wonders.SevenWondersEnv(players=players, seed=int(rng.integers(2**31)), wonder_sides="random", leaders=leaders, expert_leaders=expert, edifice=edifice)
     env.reset()
     wonders = [int(env.observation(seat)["self"]["wonder"]) for seat in range(players)]
     steps, states, odds = [], {}, {}
@@ -224,7 +228,11 @@ def play_game(people, rng, number: int, leaders: bool = False) -> tuple[dict, di
             joint[seat] = legal[chosen]
             plays.append(logged_play(seat, actions[chosen]))
         assert plays, "a game that is not over has a seat to act"
-        if plays[0]["kind"] == "keep":
+        if "picked" in plays[0]:
+            states[len(steps)] = state
+            odds[len(steps)] = step_odds
+            steps.append({"type": "choose", "picks": plays})
+        elif plays[0]["kind"] == "keep":
             steps.append({"type": "draft"})
         elif "leader" in plays[0]:
             # Every seat recruits; Roma's and Abu Simbel's powers are theirs alone.
@@ -243,6 +251,8 @@ def play_game(people, rng, number: int, leaders: bool = False) -> tuple[dict, di
     game = {"wonders": wonders, "steps": steps, "scores": scores, "skipped": [], "elo": [mixed.elo[index] for index in seating], "odds": odds}
     if leaders:
         game["expert"] = expert
+    if edifice:
+        game["edifices"] = [index for index, _, _ in py7wonders.table_view(env.snapshot(), 0)["edifices"]]
     split.replayer(game).replay(game)  # the spectator's log must rebuild to the real scores
     return game, states
 
@@ -251,7 +261,9 @@ def logged_play(seat: int, action: dict) -> dict:
     """What a spectator sees of ``action``: its kind and coins, and the card
     only when it is built face up. ``free`` keeps the discard-build mark for
     ``is_discard_build`` and is dropped from the log. A leader's play names
-    the leader where BGA does."""
+    the leader where BGA does, and an Edifice's pick is seen by all."""
+    if "picked" in action:
+        return {"seat": seat, "kind": action["kind"], "picked": action["picked"]}
     if "leader" in action:
         seen = action["kind"] in SEEN_LEADERS
         return {"seat": seat, "kind": action["kind"], "leader": action["leader"] if seen else None, "left": action["left"], "right": action["right"]}

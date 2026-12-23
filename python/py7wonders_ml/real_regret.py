@@ -48,7 +48,8 @@ A Leaders game (an export of a ``leaders`` dataset) is judged the same way,
 its recruitments and leader powers included; the draft is not, since the log
 hides it. ``--additional-model`` and ``--additional-rollouts`` name the
 advisor of a seat at one of BGA's additional wonders, as the app has one of
-its own there; the held-out ruler stays the same.
+its own there; the held-out ruler stays the same. At an Edifice game what players
+pick after a stage or at an Age's end (``choose`` steps) is judged too.
 
 Spectator logs show no face-down card (wonder stages, discards, each age's
 last card), so the replay guesses those lowest id first and a searched move
@@ -69,11 +70,12 @@ import py7wonders
 import torch
 
 from py7wonders_ml import action_net, bga_games, bga_own, bga_watch, resources, search_arena, split, trainer
-from py7wonders_ml.people_label import played_leader_moves, played_moves
+from py7wonders_ml.people_label import chosen, played_leader_moves, played_moves
 from py7wonders_ml.tracker_api import ADDITIONAL_BOARDS, REPO, network_moves, rollout
 
 LEADER_STEPS = ("recruit", "leader_power")  # the draft's picks stay hidden
-MOVE_FIELDS = ("kind", "card", "leader", "stage", "free", "left", "right")
+JUDGED_STEPS = ("turn", *LEADER_STEPS, "choose")
+MOVE_FIELDS = ("kind", "card", "leader", "picked", "stage", "free", "left", "right")
 
 
 class Advisor(NamedTuple):
@@ -269,11 +271,11 @@ def judge_game_wide(args, advisor: Advisor, game: dict, number: int, rng, states
         advised.setdefault(id(theirs), (theirs, set()))[1].add(seat)
     records = []
     for k, step in enumerate(game["steps"]):
-        if step["type"] != "turn" and step["type"] not in LEADER_STEPS:
+        if step["type"] not in JUDGED_STEPS:
             continue
         state = replay(game, before=k, fill_seed=fill_seed) if states is None else states[k]
         for theirs, seats in advised.values():
-            plays = [p for p in step["plays"] if p["seat"] in seats and p["seat"] not in game["skipped"]]
+            plays = [p for p in step["picks" if step["type"] == "choose" else "plays"] if p["seat"] in seats and p["seat"] not in game["skipped"]]
             if plays:
                 records.extend(judge_position(args, theirs, game, number, k, plays, state, turns, rng))
     return records
@@ -287,7 +289,7 @@ def judge_position(args, advisor: Advisor, game: dict, number: int, k: int, play
     model, opponents = advisor
     canonical = action_net.plays_canonical(model)
     players = len(game["wonders"])
-    leader_step = game["steps"][k]["type"] in LEADER_STEPS
+    step = game["steps"][k]["type"]
     scores = np.array(game["scores"], float)
     ranks = np.array([1.0 + (scores > s).sum() for s in scores])  # 1 = best, ties share
     records = []
@@ -305,7 +307,10 @@ def judge_position(args, advisor: Advisor, game: dict, number: int, k: int, play
             continue
         legal = env.legal_actions(seat, canonical=canonical)
         assert len(legal) == len(actions), "the engine and the network list different moves"
-        played = played_leader_moves(legal, play) if leader_step else played_moves(legal, play, canonical)
+        if step == "choose":
+            played = [legal.index(chosen(play))]
+        else:
+            played = played_leader_moves(legal, play) if step in LEADER_STEPS else played_moves(legal, play, canonical)
         if not played:
             continue
         probability = np.array([a["probability"] for a in actions])
@@ -318,7 +323,7 @@ def judge_position(args, advisor: Advisor, game: dict, number: int, k: int, play
     picks = [order[: args.pick_candidates].tolist() for _, order, *_ in open_]
     picked = gpu_worlds(model, opponents, venv, [(o[0], m, len(o[6])) for o, m in zip(open_, picks)], args.pick_worlds, rng, roots_persona=False)
     for (seat, order, human, played, probability, value, actions), pick, (rank, points) in zip(open_, picks, picked):
-        proven = Counter() if leader_step else proven_cards(game, turns, k, seat)
+        proven = proven_cards(game, turns, k, seat) if step == "turn" else Counter()
         hand = env.hand(seat)
         for card, copies in proven.items():
             assert hand.count(card) >= copies, "a card the log shows leaving a hand is in the replayed hand"
@@ -326,8 +331,8 @@ def judge_position(args, advisor: Advisor, game: dict, number: int, k: int, play
         for top_k in sorted({PICK_TOP_SMALL, args.pick_candidates}):  # a variant's name says its breadth, not this decision's move count
             for worlds in (w for w in PICK_WORLDS if w <= args.pick_worlds):
                 for gate in PICK_GATES:
-                    chosen = advice_index(rank[:top_k, :worlds], points[:top_k, :worlds], 0, gate)
-                    advice[f"top{top_k}@{worlds}" + ("" if gate == 1.0 else f"z{gate:g}")] = pick[chosen]
+                    choice = advice_index(rank[:top_k, :worlds], points[:top_k, :worlds], 0, gate)
+                    advice[f"top{top_k}@{worlds}" + ("" if gate == 1.0 else f"z{gate:g}")] = pick[choice]
         searched = sorted({int(human), *pick})
         records.append({
             "game": number, "seat": seat, "turn": k, "players": players, "elo": game["elo"][seat],
@@ -337,7 +342,7 @@ def judge_position(args, advisor: Advisor, game: dict, number: int, k: int, play
             "pick": [searched.index(i) for i in pick], "pick_stats": pick_stats(rank, points),
             "proven": [proven[actions[i].get("card")] > 0 for i in searched],
             "hand_cards": len(hand), "hand_proven": sum(proven.values()),
-            "probability": probability[searched].tolist(), "value": value, "step": game["steps"][k]["type"],
+            "probability": probability[searched].tolist(), "value": value, "step": step,
             "moves": [{key: actions[i][key] for key in MOVE_FIELDS if key in actions[i]} for i in searched],
             "final_points": float(scores[seat]), "final_rel": float(scores[seat] - scores.mean()),
             "final_rank": float(ranks[seat]),
