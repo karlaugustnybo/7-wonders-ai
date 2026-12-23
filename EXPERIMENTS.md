@@ -4369,3 +4369,58 @@ board, on the same deals (± 2.0 to 2.5):
 
 - More Leaders games help, so lpf3 replaces lpf1. The fit on Carthage's tables
   gains next to nothing, so pf5 plays them.
+
+## 2026-12-23: the new networks under the app's search (molab)
+
+The app's search (top 8 moves, 256 worlds, z 1) against a held-out planning
+field; the searcher takes every seat in turn. Strength 50 is the average seat.
+Both sides of a comparison play the same deals, and the ± of a difference is
+its paired 95% interval.
+
+**Leaders: wave 3's networks beat the ones the app had.** New is ld3-forks-a
+with lpf3-a in the rollouts, old is ld1-self with lpf1-a; 320 tables per count.
+
+| players | new: strength, wins, points (field) | old | new − old | points |
+|---|---|---|---|---|
+| 3 | 77.6, 64.1%, 70.2 (61.2) | 73.8, 56.6%, 68.7 (61.6) | +3.8 ± 4.5 | +1.6 ± 1.2 |
+| 4 | 74.3, 52.8%, 70.5 (62.5) | 69.2, 46.2%, 69.3 (62.5) | +5.2 ± 4.4 | +1.2 ± 1.2 |
+| 7 | 68.9, 31.2%, 71.7 (64.9) | 65.7, 26.2%, 70.6 (65.2) | +3.2 ± 3.6 | +1.1 ± 1.2 |
+
+- Pooled: **+4.1 ± 2.4** over 960 tables.
+- B-ref, which never saw a leader, searches its way to 62.6 at 4p (37.5%, 67.6
+  points against 63.2): 11.7 ± 4.6 below the new network.
+
+**Carthage in the base game: aw1-forks for the seat that has it, B-ref for the
+rest.** With the searcher in any seat, 320 tables each:
+
+| tables | players | aw1-forks | B-ref | difference |
+|---|---|---|---|---|
+| Carthage dealt | 4 | 69.2, 44.1%, 58.2 | 69.5, 47.2%, 58.6 | −0.3 ± 4.1 |
+| Carthage dealt | 7 | 61.0, 21.9%, 59.3 | 63.9, 22.5%, 59.6 | −2.9 ± 3.8 |
+| ordinary | 4 | 69.5, 44.1%, 58.2 | 70.4, 47.8%, 58.2 | −0.9 ± 4.4 |
+| ordinary | 7 | 61.1, 22.5%, 59.0 | 60.3, 18.8%, 58.6 | +0.8 ± 3.9 |
+
+- Pooled −0.8 ± 2.0: a tie. Few of those seats are Carthage itself, so
+  `search_arena --seat-additional` puts the searcher there (4p 319 tables, 7p
+  565):
+
+| players | aw1-forks | B-ref | difference |
+|---|---|---|---|
+| 4 | 69.4, 42.6%, 57.7 | 66.4, 38.2%, 57.6 | +3.0 ± 4.6 |
+| 7 | 64.0, 24.4%, 59.6 | 60.6, 19.8%, 59.2 | +3.4 ± 2.8 |
+
+- Pooled **+3.2 ± 2.5**, more on Night (+3.9 / +4.8) than on Day (+2.0 / +2.0).
+  Search closes most of the greedy gap, not all of it.
+
+**ld4-all-a** (four more hours from ld3-forks-a, Leaders and Carthage dealt
+together). Greedy, 4,096 tables per count at 3p / 4p / 7p, its seat at
+ld3-forks-a's table and the reverse:
+
+| tables | ld4-all-a's seat | ld3-forks-a's seat |
+|---|---|---|
+| Leaders | 50.1 / 48.5 / 49.8 | 50.6 / 50.5 / 49.1 |
+| Leaders and Carthage | 49.8 / 49.8 / 50.2 | 48.3 / 49.6 / 49.8 |
+
+- Level over all boards, and better at Carthage itself: +5.6 ± 1.2 /
+  +3.8 ± 0.9 / +4.9 ± 0.6 (68.4 / 66.3 / 69.3 points against 66.6 / 65.0 /
+  67.7); Night +8.8 / +5.9 / +8.2, Day +2.3 / +1.7 / +1.7.
