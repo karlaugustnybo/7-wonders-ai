@@ -4547,3 +4547,24 @@ now share an id of their own, and `observe_rows` refuses an id of 0.
   place of ed1, epf1, gpu-bench-e1 and es1.
 - The queue also let es1-aw1-47 start while ed1-b was training, because it only
   saw the first network a mix names. It now waits for all of them.
+
+### The people models, and the plan for Edifice's BGA rating (ey, ev)
+
+epf2-a and epf2-b predict people's val moves at log-loss 0.977 and 0.980 (top
+move 61%). epf1, from the same starts on the same tables, began at 1.149
+(53%), so both pass their rule.
+
+Written while ed2 trains, before any arena or rating exists. The chain is the
+one that rated Leaders; two games of each kind ran through it locally, pawn
+and token picks included.
+
+- **ey** (known answer): up to 400 simulated Edifice games at val's player
+  counts, every seat the arenas' field (`pikl@0.03`, epf2-b with ed2-b),
+  judged as ev is. Direct play is es2's result for the same advisor.
+- **ev**: all 420 val tables of edifice-v2. The network that wins es2 advises
+  every seat, rollouts epf2-a with a pinch of it, top 8 x 256, z = 1;
+  held-out ruler epf2-b with ed2-b. Odds from epf2-a.
+- **The rule:** ey is read first. Within 60 Elo of direct play, ev is read
+  once and stands, with twice the rms error over all checks, ey's included,
+  added to its interval. Outside 60, Edifice gets no rating.
+- 403 of the 420 val tables have 4 players, so this is a 4-player rating.
