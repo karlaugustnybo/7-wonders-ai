@@ -1197,6 +1197,8 @@ def network_moves(model, state, players: int, seats: list[int], persona: Persona
         pass_gain=action_net.uses_pass_gain(model),
         threads=trainer.observe_threads(),
         leaders=leaders_option(state.leaders),
+        # GPU rollouts from this table need its boards' content.
+        additional_wonders=any(city["wonder"] in ADDITIONAL_BOARDS for city in py7wonders.table_view(state, 0)["seats"]),
     )
     venv.load(0, state)
     encode = np.zeros(players, bool)

@@ -27,6 +27,10 @@ and seat): the policy whose average move a played one is measured from.
 ``--people A|B|C --elo a,b,c`` seats a mixed table, as real ones are: each
 seat draws one of the players and carries its rating.
 
+``--leaders`` plays Leaders tables, the Expert deck in half of them, at the
+player counts of leaders-all-v1's val split. Their logs hide what BGA's do:
+the draft, and a leader sold or built under a stage.
+
 The rebuild is unbiased for the val number when ``lowest`` or ``seeded``
 reads what ``true`` reads; Astra's 40-game control (review #4) found
 ``lowest`` adds 3.2 points of regret per seat that is not there.
@@ -42,15 +46,18 @@ from pathlib import Path
 import numpy as np
 import py7wonders
 
-from py7wonders_ml import action_net, bga_games, personas, real_regret, resources, search_arena, trainer
+from py7wonders_ml import action_net, bga_games, personas, real_regret, resources, search_arena, split, trainer
 from py7wonders_ml.tracker_api import network_moves
 
 # The val split's player counts (base-v2 val, 1000 tables), so the control
 # weighs counts as the val number does.
 PLAYER_COUNTS = {3: 169, 4: 588, 5: 178, 6: 35, 7: 30}
-# A game has 3 ages of at most 7 turns plus discard builds; a loop past this
-# is a broken engine, not a long game.
-STEPS_MAX = 40
+LEADERS_PLAYER_COUNTS = {3: 71, 4: 169, 5: 142, 6: 10, 7: 28}  # leaders-all-v1 val, 420 tables
+# A game has 3 ages of at most 7 turns plus discard builds (and with Leaders
+# a draft, three recruitments and powers); a loop past this is a broken
+# engine, not a long game.
+STEPS_MAX = 60
+SEEN_LEADERS = ("recruit", "entomb")  # the log names no other leader played
 ELO = 1500
 VARIANTS = ("true", "lowest", "seeded")
 
@@ -65,6 +72,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--games", type=int, default=125)
     ap.add_argument("--skip", type=int, default=0, help="start at this game number, so parts of one seed tile")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--leaders", action="store_true", help="play the Leaders expansion")
     ap.add_argument("--minutes", type=float, default=0.0, help="stop after the game that passes this (0: no limit)")
     ap.add_argument("--model", required=True)
     ap.add_argument("--rollouts", required=True)
@@ -91,14 +99,15 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def judge(args, model, people, opponents) -> None:
+    advisor = real_regret.Advisor(model, opponents)
     out = Path(args.out)
     games, records = [], []
     start = time.time()
     for number in range(args.skip + 1, args.skip + args.games + 1):
         game_rng = np.random.default_rng([args.seed, number])
         try:
-            game, states = play_game(people, game_rng, number)
-        except ValueError as error:
+            game, states = play_game(people, game_rng, number, args.leaders)
+        except (ValueError, bga_games.Skip) as error:
             # The spectator's log does not rebuild (the tracker misplaced a face-down card); val leaves such games out too.
             print(f"game {number} left out: {error}", flush=True)
             games.append(None)
@@ -107,7 +116,7 @@ def judge(args, model, people, opponents) -> None:
         # The judge's random numbers depend on the game alone, so the variants pair.
         judge_rng = np.random.default_rng([args.seed, number, 1])
         true_states = states if args.variant == "true" else None
-        records.extend(real_regret.judge_game_wide(args, model, opponents, game, number, judge_rng, states=true_states))
+        records.extend(real_regret.judge_game_wide(args, advisor, game, number, judge_rng, states=true_states))
         print(f"game {number} ({len(game['wonders'])}p) done: {len(records)} decisions, {time.time() - start:.0f} s", flush=True)
         write_atomic(out, {"args": public_args(args), "split": "synthetic", "decisions": records})
         write_games(out.with_name(out.stem + "-games.json.gz"), games, args.skip)
@@ -165,20 +174,23 @@ class Planning:
         return {int(seat): (int(planned.choice[row]), odds[row]) for row, seat in enumerate(seat_index)}
 
 
-def play_game(people, rng, number: int) -> tuple[dict, dict]:
+def play_game(people, rng, number: int, leaders: bool = False) -> tuple[dict, dict]:
     """One game with ``people`` (a network, or ``Planning``) drawing every
     seat's move: the val export's dict (face-down cards unseen), with the
-    odds the moves were drawn from, and the true table before each turn
+    odds the moves were drawn from, and the true table before each judged
     step, by step index."""
     mixed = people if isinstance(people, Mixed) else Mixed([people], [ELO])
-    counts = np.array(list(PLAYER_COUNTS.values()), float)
-    players = int(rng.choice(list(PLAYER_COUNTS), p=counts / counts.sum()))
+    player_counts = LEADERS_PLAYER_COUNTS if leaders else PLAYER_COUNTS
+    counts = np.array(list(player_counts.values()), float)
+    players = int(rng.choice(list(player_counts), p=counts / counts.sum()))
     # A single player draws no seating, so its games stay as they were.
     seating = rng.integers(len(mixed.players), size=players) if len(mixed.players) > 1 else np.zeros(players, int)
     networks = [player.network if isinstance(player, Planning) else player for player in mixed.players]
     canonical = action_net.plays_canonical(networks[0])
     assert all(action_net.plays_canonical(network) == canonical for network in networks), "the players list different payments"
-    env = py7wonders.SevenWondersEnv(players=players, seed=int(rng.integers(2**31)), wonder_sides="random")
+    # The base game draws nothing more, so its games stay as they were.
+    expert = leaders and bool(rng.integers(2))
+    env = py7wonders.SevenWondersEnv(players=players, seed=int(rng.integers(2**31)), wonder_sides="random", leaders=leaders, expert_leaders=expert)
     env.reset()
     wonders = [int(env.observation(seat)["self"]["wonder"]) for seat in range(players)]
     steps, states, odds = [], {}, {}
@@ -212,7 +224,14 @@ def play_game(people, rng, number: int) -> tuple[dict, dict]:
             joint[seat] = legal[chosen]
             plays.append(logged_play(seat, actions[chosen]))
         assert plays, "a game that is not over has a seat to act"
-        if is_discard_build(plays):
+        if plays[0]["kind"] == "keep":
+            steps.append({"type": "draft"})
+        elif "leader" in plays[0]:
+            # Every seat recruits; Roma's and Abu Simbel's powers are theirs alone.
+            states[len(steps)] = state
+            odds[len(steps)] = step_odds
+            steps.append({"type": "recruit" if len(plays) == players else "leader_power", "plays": plays})
+        elif is_discard_build(plays):
             steps.append({"type": "discard_build", "seat": plays[0]["seat"], "card": plays[0]["card"]})
         else:
             states[len(steps)] = state
@@ -222,14 +241,20 @@ def play_game(people, rng, number: int) -> tuple[dict, dict]:
     assert env.is_done(), f"game {number} ran past {STEPS_MAX} steps"
     scores = [int(score) for score in env.result()["scores"]]
     game = {"wonders": wonders, "steps": steps, "scores": scores, "skipped": [], "elo": [mixed.elo[index] for index in seating], "odds": odds}
-    bga_games.replay(game)  # the spectator's log must rebuild to the real scores
+    if leaders:
+        game["expert"] = expert
+    split.replayer(game).replay(game)  # the spectator's log must rebuild to the real scores
     return game, states
 
 
 def logged_play(seat: int, action: dict) -> dict:
     """What a spectator sees of ``action``: its kind and coins, and the card
     only when it is built face up. ``free`` keeps the discard-build mark for
-    ``is_discard_build`` and is dropped from the log."""
+    ``is_discard_build`` and is dropped from the log. A leader's play names
+    the leader where BGA does."""
+    if "leader" in action:
+        seen = action["kind"] in SEEN_LEADERS
+        return {"seat": seat, "kind": action["kind"], "leader": action["leader"] if seen else None, "left": action["left"], "right": action["right"]}
     face_up = action["kind"] == "build"
     return {
         "seat": seat, "kind": action["kind"], "card": action["card"] if face_up else None,
@@ -264,7 +289,7 @@ def write_games(path: Path, games: list[dict], skip: int) -> None:
 
 
 def strip_free(step: dict) -> dict:
-    if step["type"] != "turn":
+    if "plays" not in step:
         return step
     return {**step, "plays": [{k: v for k, v in p.items() if k != "free"} for p in step["plays"]]}
 

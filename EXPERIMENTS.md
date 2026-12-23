@@ -4446,3 +4446,31 @@ the tuned bot at Leaders tables, agreement 0.84), greedy, 4,096 tables per count
 at 3p / 4p / 7p: ld3-forks-a scores 97.9 / 94.1 / 93.9 at its table (96.1% /
 86.0% / 78.2% wins, 78.3 / 73.9 / 75.8 points to 52.7 / 53.1 / 53.9); it scores
 2.2 / 6.6 / 5.7 at ld3-forks-a's. That was Phase 3's last comparison.
+
+## 2026-12-23: BGA ratings for the Leaders and Carthage networks (lv, av, ly, molab)
+
+The base app's 1867 comes from finished validation tables ("Correcting the
+val rating's estimator"). The same chain now replays Leaders tables,
+recruitments and leader powers judged like card turns, and gives a seat at
+Carthage its own advisor, as the app does. **The test split stays sealed.**
+Written before anything runs:
+
+- **lv** (Leaders): all 420 val tables of leaders-all-v1. ld3-forks-a
+  advises, ld4-all-a in Carthage's seat; rollouts lpf3-a with a pinch of the
+  advisor; top 8 x 256, z = 1; held-out ruler lpf3-b with ld3-forks-b.
+- **av** (Carthage, base game): all 130 val tables of additional-v1. B-ref
+  advises, aw1-forks in Carthage's seat; rollouts pf5-a-bref; ruler
+  pf5-b-brefb with brefb-forks. 82 of them seat Carthage.
+- **ly** (known answer): up to 400 simulated Leaders games, every seat the
+  planning field the arenas used (`pikl@0.03`, lpf3-b), judged as lv is.
+  Direct play has ld3-forks-a at 77.6, 74.3 and 68.9 strength against it at
+  3, 4 and 7p; ls6-new-56 adds 5 and 6p.
+- `corrected_rating rate` stays as frozen, the 5 points the app costs its
+  table included. Odds from lpf3-a (lv, ly) and pf5-a-bref (av).
+- ly is read first. Within 60 Elo of direct play (twice the estimator's rms
+  error so far, 31), lv is read once and stands, with that rms, ly's miss
+  included, added to its interval. Outside 60, Leaders gets no rating.
+- The draft is not judged: BGA's log hides it, so whatever the app gains
+  there is missing from the number.
+- Carthage's seat alone has few tables (82 and about 110), so its own
+  numbers will be wide.

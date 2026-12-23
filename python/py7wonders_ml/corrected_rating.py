@@ -28,7 +28,9 @@ and the bootstrap over tables refits all of it but the loss.
     cd python && uv run python -m py7wonders_ml.corrected_rating rate ODDS.pkl GAMES.json.gz REGRET.json...
 
 ``odds`` replays each judged position with the lowest-id rebuild, so the
-regrets must come from it (no ``--fill-seed``). Prints aggregates only.
+regrets must come from it (no ``--fill-seed``). ``rate`` also reads the seats
+at one of BGA's additional wonders alone, where a set has any. Prints
+aggregates only.
 """
 
 from __future__ import annotations
@@ -77,7 +79,7 @@ def main() -> None:
 
 def people_odds(network: Path, games: list[dict], regrets: list[Path]) -> dict[tuple[int, int, int], list[float]]:
     """(game number, step, seat) -> the network's probability of each move the judge scored."""
-    from . import action_net, bga_games
+    from . import action_net, split
     from .tracker_api import network_moves
 
     people = action_net.load(str(network)).eval()
@@ -88,11 +90,11 @@ def people_odds(network: Path, games: list[dict], regrets: list[Path]) -> dict[t
     odds = {}
     for (number, turn), rows in sorted(wanted.items()):
         game = games[number - 1]
-        _, moves = network_moves(people, bga_games.replay(game, before=turn), len(game["wonders"]), [seat for seat, _, _ in rows])
+        _, moves = network_moves(people, split.replayer(game).replay(game, before=turn), len(game["wonders"]), [seat for seat, _, _ in rows])
         for seat, searched, scored in rows:
             actions = moves[seat][0]
             for index, move in zip(searched, scored, strict=True):
-                same = all(actions[index][field] == move[field] for field in ("kind", "card", "left", "right"))
+                same = all(actions[index].get(field) == move.get(field) for field in ("kind", "card", "leader", "left", "right"))
                 assert same, "the rebuild lists other moves than the judge saw"
             odds[(number, turn, seat)] = [actions[index]["probability"] for index in searched]
     print(f"{len(odds)} decisions; mean policy mass on scored moves {np.mean([sum(p) for p in odds.values()]):.3f}")
@@ -115,14 +117,16 @@ def read_seats(games: list[dict], odds: dict, regrets: list[Path]) -> dict[str, 
             regret = 0.0 if advice in d["played_set"] else (held[advice] - held[human]).mean()
             row = sums.setdefault((d["game"], d["seat"]), np.zeros(3))
             row += act.mean(), act.var(ddof=1) / len(act), regret
+    from .tracker_api import ADDITIONAL_BOARDS
+
     rows = []
     for number in sorted({number for number, _ in sums}):
         game = games[number - 1]
         for seat, points in enumerate(game["scores"]):
             row = sums.get((number, seat))
-            rows.append((number, len(game["scores"]), points, game["elo"][seat], row is not None, *(np.zeros(3) if row is None else row)))
+            rows.append((number, len(game["scores"]), points, game["elo"][seat], row is not None, *(np.zeros(3) if row is None else row), game["wonders"][seat] in ADDITIONAL_BOARDS))
     table = np.array(rows, float)
-    names = ("game", "players", "points", "elo", "judged", "act", "act_noise", "regret")
+    names = ("game", "players", "points", "elo", "judged", "act", "act_noise", "regret", "additional")
     seats = {name: table[:, i] for i, name in enumerate(names)}
     seats["judged"] = seats["judged"] > 0
     seats["table"] = np.unique(seats["game"], return_inverse=True)[1]
@@ -136,6 +140,8 @@ def report(seats: dict[str, np.ndarray], hold_elo: bool) -> None:
     draws = [np.ones(tables)] + [np.bincount(rng.choice(tables, tables), minlength=tables).astype(float) for _ in range(DRAWS)]
     counts = sorted(set(seats["players"].astype(int)))
     groups = [("all", np.ones(len(subject), bool))] + [(f"{n}p", seats["players"][subject] == n) for n in counts]
+    if seats["additional"].any():
+        groups.append(("additional wonder", seats["additional"][subject] > 0))
     slopes, played, corrected = [], [], []
     for draw in draws:
         weights = draw[seats["table"]]

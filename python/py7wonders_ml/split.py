@@ -138,6 +138,12 @@ def converter(kind: str):
     return bga_leaders if "leaders" in kind else bga_games
 
 
+def replayer(game: dict):
+    """The module that replays ``game``, a converted one: a Leaders game
+    says which deck it dealt."""
+    return converter("leaders" if "expert" in game else "base")
+
+
 def converter_commit() -> str:
     """HEAD, refusing uncommitted changes to the converter or the engine."""
     dirty = subprocess.run(["git", "status", "--porcelain", "--", *CONVERTER_PATHS], cwd=REPO, capture_output=True, text=True, check=True).stdout

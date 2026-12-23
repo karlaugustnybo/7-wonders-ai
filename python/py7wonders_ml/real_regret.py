@@ -44,6 +44,12 @@ offline on the same ruler. ``--ruler-rollouts SPEC`` adds a second ruler
 advisor's rollouts, so a model error the advisor exploits is not graded by
 the same model.
 
+A Leaders game (an export of a ``leaders`` dataset) is judged the same way,
+its recruitments and leader powers included; the draft is not, since the log
+hides it. ``--additional-model`` and ``--additional-rollouts`` name the
+advisor of a seat at one of BGA's additional wonders, as the app has one of
+its own there; the held-out ruler stays the same.
+
 Spectator logs show no face-down card (wonder stages, discards, each age's
 last card), so the replay guesses those lowest id first and a searched move
 may use a card the person never held. ``proven`` marks per searched move
@@ -56,14 +62,26 @@ import os
 import time
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import py7wonders
 import torch
 
 from py7wonders_ml import action_net, bga_games, bga_own, bga_watch, resources, search_arena, split, trainer
-from py7wonders_ml.people_label import played_moves
-from py7wonders_ml.tracker_api import REPO, network_moves, rollout
+from py7wonders_ml.people_label import played_leader_moves, played_moves
+from py7wonders_ml.tracker_api import ADDITIONAL_BOARDS, REPO, network_moves, rollout
+
+LEADER_STEPS = ("recruit", "leader_power")  # the draft's picks stay hidden
+MOVE_FIELDS = ("kind", "card", "leader", "stage", "free", "left", "right")
+
+
+class Advisor(NamedTuple):
+    """Who the app has advise a seat: the network, and the persona that
+    plays the other seats in its search."""
+
+    model: action_net.ActionScoringNet
+    opponents: object
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -72,7 +90,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = ap.add_subparsers(dest="command", required=True)
     exporter = sub.add_parser("export")
     exporter.add_argument("--snapshot", required=True)
-    exporter.add_argument("--dataset", required=True)
+    exporter.add_argument("--dataset", required=True, help="a dataset version, NAME or its path from the snapshot folder (../../bga-datasets/NAME/NAME)")
     exporter.add_argument("--split", choices=("train", "val"), required=True)
     exporter.add_argument("--out", required=True)
     judge_ap = sub.add_parser("judge")
@@ -91,6 +109,8 @@ def main(argv: list[str] | None = None) -> None:
     judge_ap.add_argument("--pick-worlds", type=int, default=256)
     judge_ap.add_argument("--rollout-device", choices=["cpu", "gpu"], default="cpu", help="gpu: play the rollouts on gpu_engine (needed by --pick-candidates)")
     judge_ap.add_argument("--ruler-rollouts", default=None, help="a second ruler's persona (with --pick-candidates), held out from --rollouts")
+    judge_ap.add_argument("--additional-model", default=None, help="the network that advises a seat at an additional wonder (with --pick-candidates)")
+    judge_ap.add_argument("--additional-rollouts", default=None, help="its search's persona (default: --rollouts)")
     judge_ap.add_argument("--fill-seed", type=int, default=None, help="draw each game's face-down cards uniformly with this seed (default: lowest ids first)")
     args = ap.parse_args(argv)
     if args.command == "export":
@@ -109,14 +129,14 @@ def export(args) -> None:
     for table in split.tables(dataset, args.split):
         record = bga_watch.read_record(snapshot / "tables" / f"{table}{bga_watch.RECORD_SUFFIX}")
         assert not own.holds(record), "a dataset holds one of the user's own tables"
-        game = bga_games.convert(record)
+        game = split.converter(split.variant(record)).convert(record)
         text = json.dumps(game)
         for player in record["table"]["players"]:
             assert f'"{player["name"]}"' not in text, "a converted game names a player"
         games.append(game)
     with gzip.open(args.out, "wt") as f:
-        json.dump({"dataset": args.dataset, "split": args.split, "games": games}, f)
-    print(f"real_regret export: {len(games)} {args.split} games of {args.dataset} to {args.out}", flush=True)
+        json.dump({"dataset": dataset["name"], "split": args.split, "games": games}, f)
+    print(f"real_regret export: {len(games)} {args.split} games of {dataset['name']} to {args.out}", flush=True)
 
 
 def judge(args) -> None:
@@ -139,13 +159,18 @@ def judge(args) -> None:
         held = search_arena.rollout_personas(args.ruler_rollouts, model, args.device, {})
         assert len(held) == 1, "the held-out ruler plays one persona"
         args.held_ruler = held[0]
+    assert args.additional_model is None or args.pick_candidates, "a second advisor belongs to the wide judge"
+    advisor = Advisor(model, opponents)
+    additional = advisor if args.additional_model is None else load_additional(args)
     rng = np.random.default_rng(0)
     records = []  # one dict per searched decision
     start = time.time()
     games = exported["games"][args.skip : args.skip + args.games_max]
     for number, game in enumerate(games, start=args.skip + 1):
-        judge_one = judge_game_wide if args.pick_candidates else judge_game
-        records.extend(judge_one(args, model, opponents, game, number, rng))
+        if args.pick_candidates:
+            records.extend(judge_game_wide(args, advisor, game, number, rng, additional=additional))
+        else:
+            records.extend(judge_game(args, model, opponents, game, number, rng))
         print(f"game {number} ({len(game['wonders'])}p) done: {len(records)} decisions, {time.time() - start:.0f} s", flush=True)
         # Atomic, after every game: a stopped run keeps the last complete file.
         partial = args.out + ".tmp"
@@ -157,6 +182,12 @@ def judge(args) -> None:
             break
 
 
+def load_additional(args) -> Advisor:
+    model = action_net.load(args.additional_model).to(args.device).eval()
+    (opponents,) = search_arena.rollout_personas(args.additional_rollouts or args.rollouts, model, args.device, {})
+    return Advisor(model, opponents)
+
+
 def game_fill_seed(args, number: int) -> int | None:
     """The tracker's seed for game ``number``'s face-down cards: one per game,
     so all of its positions share one guess, and none without ``--fill-seed``."""
@@ -165,6 +196,7 @@ def game_fill_seed(args, number: int) -> int | None:
 
 def judge_game(args, model, opponents, game: dict, number: int, rng) -> list[dict]:
     """The searched decisions of one game, every seat's."""
+    assert "expert" not in game, "the narrow judge knows the base game only"
     canonical = action_net.plays_canonical(model)
     fill_seed = game_fill_seed(args, number)
     bga_games.replay(game, fill_seed=fill_seed)  # raises on a game the engine cannot replay
@@ -222,89 +254,104 @@ PICK_GATES = (1.0, 1.5, 2.0)
 PICK_STATS_WORLDS = (64, 128, 256)  # the pick's means and covariance are kept after these many worlds
 
 
-def judge_game_wide(args, model, opponents, game: dict, number: int, rng, states: dict | None = None) -> list[dict]:
+def judge_game_wide(args, advisor: Advisor, game: dict, number: int, rng, states: dict | None = None, additional: Advisor | None = None) -> list[dict]:
     """``judge_game`` with the advisor apart from the ruler (``--pick-candidates``).
-    Per position, every seat's pick plays as one GPU batch, then every
-    seat's scoring. ``states`` (the synthetic control, ``synthetic_val``)
-    gives the true table before each turn step in place of the rebuild."""
+    ``states`` (the synthetic control, ``synthetic_val``) gives the true
+    table before each judged step in place of the rebuild. ``additional``
+    advises the seats at an additional wonder (default: ``advisor``)."""
+    replay = split.replayer(game).replay
+    fill_seed = game_fill_seed(args, number)
+    replay(game, fill_seed=fill_seed)  # raises on a game the engine cannot replay
+    turns = age_turns(game)
+    advised: dict[int, tuple[Advisor, set[int]]] = {}  # each advisor once, with its seats
+    for seat, wonder in enumerate(game["wonders"]):
+        theirs = additional if additional is not None and wonder in ADDITIONAL_BOARDS else advisor
+        advised.setdefault(id(theirs), (theirs, set()))[1].add(seat)
+    records = []
+    for k, step in enumerate(game["steps"]):
+        if step["type"] != "turn" and step["type"] not in LEADER_STEPS:
+            continue
+        state = replay(game, before=k, fill_seed=fill_seed) if states is None else states[k]
+        for theirs, seats in advised.values():
+            plays = [p for p in step["plays"] if p["seat"] in seats and p["seat"] not in game["skipped"]]
+            if plays:
+                records.extend(judge_position(args, theirs, game, number, k, plays, state, turns, rng))
+    return records
+
+
+def judge_position(args, advisor: Advisor, game: dict, number: int, k: int, plays: list[dict], state, turns: dict, rng) -> list[dict]:
+    """The decisions behind ``plays``, one advisor's seats at step ``k``.
+    Every seat's pick plays as one GPU batch, then every seat's scoring."""
     from py7wonders_ml.val_rating import advice_index
 
+    model, opponents = advisor
     canonical = action_net.plays_canonical(model)
-    fill_seed = game_fill_seed(args, number)
-    bga_games.replay(game, fill_seed=fill_seed)  # raises on a game the engine cannot replay
     players = len(game["wonders"])
+    leader_step = game["steps"][k]["type"] in LEADER_STEPS
     scores = np.array(game["scores"], float)
     ranks = np.array([1.0 + (scores > s).sum() for s in scores])  # 1 = best, ties share
     records = []
-    turns = age_turns(game)
-    for k, step in enumerate(game["steps"]):
-        if step["type"] != "turn":
+    venv, moves = network_moves(model, state, players, [p["seat"] for p in plays])
+    if venv is None:
+        return []
+    env = py7wonders.SevenWondersEnv(players=players, seed=0)
+    env.reset()
+    env.restore(state)
+    open_ = []  # (seat, order, human, played, probability, value, actions)
+    for play in plays:
+        seat = play["seat"]
+        actions, value = moves[seat]
+        if len(actions) < 2:
             continue
-        state = bga_games.replay(game, before=k, fill_seed=fill_seed) if states is None else states[k]
-        seats = [p["seat"] for p in step["plays"] if p["seat"] not in game["skipped"]]
-        venv, moves = network_moves(model, state, players, seats)
-        if venv is None:
+        legal = env.legal_actions(seat, canonical=canonical)
+        assert len(legal) == len(actions), "the engine and the network list different moves"
+        played = played_leader_moves(legal, play) if leader_step else played_moves(legal, play, canonical)
+        if not played:
             continue
-        env = py7wonders.SevenWondersEnv(players=players, seed=0)
-        env.reset()
-        env.restore(state)
-        open_ = []  # (seat, order, human, played, probability, value, actions)
-        for play in step["plays"]:
-            seat = play["seat"]
-            if seat not in seats:
-                continue
-            actions, value = moves[seat]
-            if len(actions) < 2:
-                continue
-            legal = env.legal_actions(seat, canonical=canonical)
-            assert len(legal) == len(actions), "the engine and the network list different moves"
-            played = played_moves(legal, play, canonical)
-            if not played:
-                continue
-            probability = np.array([a["probability"] for a in actions])
-            human = max(played, key=lambda i: probability[i])  # the payment variant the network likes best
-            order = np.argsort(-probability, kind="stable")
-            open_.append((seat, order, human, played, probability, value, actions))
-        if not open_:
-            continue
-        # The app's pick: its top K, best first, so index 0 is the top move.
-        picks = [order[: args.pick_candidates].tolist() for _, order, *_ in open_]
-        picked = gpu_worlds(model, opponents, venv, [(o[0], m, len(o[6])) for o, m in zip(open_, picks)], args.pick_worlds, rng, roots_persona=False)
-        for (seat, order, human, played, probability, value, actions), pick, (rank, points) in zip(open_, picks, picked):
-            proven = proven_cards(game, turns, k, seat)
-            hand = env.hand(seat)
-            for card, copies in proven.items():
-                assert hand.count(card) >= copies, "a card the log shows leaving a hand is in the replayed hand"
-            advice = {}
-            for top_k in sorted({PICK_TOP_SMALL, args.pick_candidates}):  # a variant's name says its breadth, not this decision's move count
-                for worlds in (w for w in PICK_WORLDS if w <= args.pick_worlds):
-                    for gate in PICK_GATES:
-                        chosen = advice_index(rank[:top_k, :worlds], points[:top_k, :worlds], 0, gate)
-                        advice[f"top{top_k}@{worlds}" + ("" if gate == 1.0 else f"z{gate:g}")] = pick[chosen]
-            searched = sorted({int(human), *pick})
-            records.append({
-                "game": number, "seat": seat, "turn": k, "players": players, "elo": game["elo"][seat],
-                "searched": searched, "human": searched.index(human), "top": searched.index(int(order[0])),
-                "played_set": [searched.index(i) for i in played if i in searched],
-                "advice": {name: searched.index(i) for name, i in advice.items()},
-                "pick": [searched.index(i) for i in pick], "pick_stats": pick_stats(rank, points),
-                "proven": [proven[actions[i].get("card")] > 0 for i in searched],
-                "hand_cards": len(hand), "hand_proven": sum(proven.values()),
-                "probability": probability[searched].tolist(), "value": value,
-                "moves": [{key: actions[i][key] for key in ("kind", "card", "stage", "free", "left", "right") if key in actions[i]} for i in searched],
-                "final_points": float(scores[seat]), "final_rel": float(scores[seat] - scores.mean()),
-                "final_rank": float(ranks[seat]),
-            })
-        opened = records[-len(open_):]
-        ruled = gpu_worlds(model, opponents, venv, [(o[0], r["searched"], len(o[6])) for o, r in zip(open_, opened)], args.worlds,
-                           rng, roots_persona=args.continuation == "people")
+        probability = np.array([a["probability"] for a in actions])
+        human = max(played, key=lambda i: probability[i])  # the payment variant the network likes best
+        order = np.argsort(-probability, kind="stable")
+        open_.append((seat, order, human, played, probability, value, actions))
+    if not open_:
+        return []
+    # The app's pick: its top K, best first, so index 0 is the top move.
+    picks = [order[: args.pick_candidates].tolist() for _, order, *_ in open_]
+    picked = gpu_worlds(model, opponents, venv, [(o[0], m, len(o[6])) for o, m in zip(open_, picks)], args.pick_worlds, rng, roots_persona=False)
+    for (seat, order, human, played, probability, value, actions), pick, (rank, points) in zip(open_, picks, picked):
+        proven = Counter() if leader_step else proven_cards(game, turns, k, seat)
+        hand = env.hand(seat)
+        for card, copies in proven.items():
+            assert hand.count(card) >= copies, "a card the log shows leaving a hand is in the replayed hand"
+        advice = {}
+        for top_k in sorted({PICK_TOP_SMALL, args.pick_candidates}):  # a variant's name says its breadth, not this decision's move count
+            for worlds in (w for w in PICK_WORLDS if w <= args.pick_worlds):
+                for gate in PICK_GATES:
+                    chosen = advice_index(rank[:top_k, :worlds], points[:top_k, :worlds], 0, gate)
+                    advice[f"top{top_k}@{worlds}" + ("" if gate == 1.0 else f"z{gate:g}")] = pick[chosen]
+        searched = sorted({int(human), *pick})
+        records.append({
+            "game": number, "seat": seat, "turn": k, "players": players, "elo": game["elo"][seat],
+            "searched": searched, "human": searched.index(human), "top": searched.index(int(order[0])),
+            "played_set": [searched.index(i) for i in played if i in searched],
+            "advice": {name: searched.index(i) for name, i in advice.items()},
+            "pick": [searched.index(i) for i in pick], "pick_stats": pick_stats(rank, points),
+            "proven": [proven[actions[i].get("card")] > 0 for i in searched],
+            "hand_cards": len(hand), "hand_proven": sum(proven.values()),
+            "probability": probability[searched].tolist(), "value": value, "step": game["steps"][k]["type"],
+            "moves": [{key: actions[i][key] for key in MOVE_FIELDS if key in actions[i]} for i in searched],
+            "final_points": float(scores[seat]), "final_rel": float(scores[seat] - scores.mean()),
+            "final_rank": float(ranks[seat]),
+        })
+    opened = records[-len(open_):]
+    ruled = gpu_worlds(model, opponents, venv, [(o[0], r["searched"], len(o[6])) for o, r in zip(open_, opened)], args.worlds,
+                       rng, roots_persona=args.continuation == "people")
+    for record, (rank, points) in zip(opened, ruled):
+        record["rank"], record["points"] = rank.tolist(), points.tolist()
+    if args.ruler_rollouts:
+        ruled = gpu_worlds(model, args.held_ruler, venv, [(o[0], r["searched"], len(o[6])) for o, r in zip(open_, opened)],
+                           args.worlds, rng, roots_persona=args.continuation == "people")
         for record, (rank, points) in zip(opened, ruled):
-            record["rank"], record["points"] = rank.tolist(), points.tolist()
-        if args.ruler_rollouts:
-            ruled = gpu_worlds(model, args.held_ruler, venv, [(o[0], r["searched"], len(o[6])) for o, r in zip(open_, opened)],
-                               args.worlds, rng, roots_persona=args.continuation == "people")
-            for record, (rank, points) in zip(opened, ruled):
-                record["held_rank"], record["held_points"] = rank.tolist(), points.tolist()
+            record["held_rank"], record["held_points"] = rank.tolist(), points.tolist()
     return records
 
 

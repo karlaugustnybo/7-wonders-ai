@@ -1,0 +1,46 @@
+"""The judge and its control on Leaders and Carthage tables."""
+
+import numpy as np
+import py7wonders
+import pytest
+
+from py7wonders_ml import action_net, real_regret, split, synthetic_val
+from py7wonders_ml.tracker_api import ADDITIONAL_BOARDS
+
+
+@pytest.fixture(scope="module")
+def network():
+    tables = py7wonders.VecEnv(1, players=3, seed=0, leaders="standard")
+    return action_net.ActionScoringNet(tables.observation_size, tables.action_size, tables.card_vocab_size, 32, 8, 2, True, 3).eval()
+
+
+@pytest.mark.parametrize("number", range(1, 4))
+def test_a_simulated_leaders_game_rebuilds_from_what_a_spectator_sees(network, number):
+    game, states = synthetic_val.play_game(network, np.random.default_rng(number), number, leaders=True)
+    kinds = [step["type"] for step in game["steps"]]
+    assert kinds.count("draft") == 4 and kinds.count("recruit") == 3 and kinds.count("turn") >= 18
+    for index in states:
+        step = game["steps"][index]
+        assert step["type"] in ("turn", *real_regret.LEADER_STEPS)
+        split.replayer(game).replay(game, before=index)
+        for play in step["plays"]:
+            if step["type"] != "turn":
+                assert (play["leader"] is not None) == (play["kind"] in synthetic_val.SEEN_LEADERS)
+            else:
+                assert (play["card"] is not None) == (play["kind"] == "build")
+
+
+def test_each_seat_is_judged_once_by_its_own_advisor(monkeypatch):
+    carthage = min(ADDITIONAL_BOARDS)
+    plays = [{"seat": seat} for seat in range(3)]
+    game = {"wonders": [0, carthage, 1], "skipped": [2], "steps": [{"type": "discard_build"}, {"type": "turn", "plays": plays}]}
+    calls = []
+    monkeypatch.setattr(real_regret, "age_turns", lambda game: {})
+    monkeypatch.setattr(split, "replayer", lambda game: type("Replays", (), {"replay": staticmethod(lambda *args, **options: None)}))
+    monkeypatch.setattr(real_regret, "judge_position", lambda args, advisor, game, number, k, plays, *rest: calls.append((advisor, k, [p["seat"] for p in plays])) or [])
+    args = type("Args", (), {"fill_seed": None})
+    real_regret.judge_game_wide(args, "usual", game, 1, None, additional="its own")
+    assert calls == [("usual", 1, [0]), ("its own", 1, [1])]
+    calls.clear()
+    real_regret.judge_game_wide(args, "usual", game, 1, None)
+    assert calls == [("usual", 1, [0, 1])]
