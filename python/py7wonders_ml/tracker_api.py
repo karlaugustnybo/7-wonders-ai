@@ -1336,16 +1336,16 @@ def network_moves(model, state, players: int, seats: list[int], persona: Persona
 
 
 def network_id(venv, action: dict) -> int:
-    """The id a network knows ``action``'s card, leader or pick by. Of the
-    picks, only a card given back has one."""
+    """The id a network knows ``action``'s card, leader or pick by. The
+    picks that name no card share one."""
     if "leader" in action:
         return venv.first_leader_id + action["leader"]
     if "picked" in action:
-        return FIRST_REMOVED_ID + action["picked"][0] if action["kind"] == "card" else 0
+        return FIRST_REMOVED_ID + action["picked"][0] if action["kind"] == "card" else PICK_ID
     return action["card"] + 1
 
 
-FIRST_REMOVED_ID = py7wonders.edifice_content()["first_removed_id"]
+FIRST_REMOVED_ID, PICK_ID = (py7wonders.edifice_content()[name] for name in ("first_removed_id", "pick_id"))
 
 
 def name_pawn_ages(model, venv, viewer: int, actions: list[dict]) -> None:

@@ -77,7 +77,8 @@ pub fn card_vocab_size_v3(state: &GameState) -> usize {
 }
 
 /// The integer card id reported for `action` (`id + 1`; 0 means padding,
-/// also used for a [`Action::Choose`], which plays no card).
+/// also returned for an [`Action::Choose`], which plays no card and whose id
+/// `schema_edifice` gives).
 pub fn action_card_id_v3(action: &Action) -> u32 {
     action.card().map_or(0, |card| card.0 + 1)
 }

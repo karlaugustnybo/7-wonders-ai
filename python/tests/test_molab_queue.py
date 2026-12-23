@@ -14,6 +14,7 @@ def test_dependencies_are_hf_run_folders():
     e = entry("b", "--init", "hf:a/best.pt", "--opponent", "hf:frozen/x.pt", "--lr", "1e-4")
     assert dependencies(e) == {"a", "frozen"}
     assert dependencies(entry("c", "--iterations", "5")) == set()
+    assert dependencies(entry("d", "--opponent", "mix:pikl@0.03:hf:a/best.pt@1^0.05:hf:b/latest.pt")) == {"a", "b"}
 
 
 def test_waits_for_live_and_queued_runs():

@@ -36,10 +36,12 @@ def test_games_finish_and_every_choice_is_shown(players, leaders):
     for _ in range(70):
         counts, obs, features, ids = observe(venv)
         assert np.isfinite(obs).all() and np.isfinite(features).all()
+        assert ids.min() >= 1, "0 is padding, which a network cannot choose"
         assert ids.max() < venv.card_vocab_size
         assert (obs[:, obs_at : obs_at + EDIFICES].sum(axis=1) == 3).all(), "an Edifice per Age"
         edifice = features[:, act_at:]
-        np.testing.assert_array_equal(ids >= first_removed, edifice[:, PICKS][:, 1] == 1)
+        np.testing.assert_array_equal(ids >= first_removed, edifice[:, PICKS].any(axis=1))
+        np.testing.assert_array_equal(ids == venv.card_vocab_size - 1, edifice[:, PICKS][:, [0, 2]].any(axis=1))
         joined += int(edifice[:, JOINS].sum())
         assert (edifice[edifice[:, JOINS] == 1, COST] > 0).all()
         assert (edifice[edifice[:, LAST] == 1, CERTAIN] == 1).all()

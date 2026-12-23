@@ -188,10 +188,10 @@ def game_rows(games, game: dict, flags: dict, outcomes: dict):
 
 def action_ids(actions: list[tuple], step: str, venv: py7wonders.VecEnv) -> list[int]:
     """The card ids the network reads for ``actions``, a seat's moves at a
-    ``step`` of this type. Only a card given back has one among the picks."""
+    ``step`` of this type. The picks that name no card share one."""
     if step == "choose":
-        first_id = py7wonders.edifice_content()["first_removed_id"]
-        return [first_id + value if kind == "card" else 0 for _, kind, value in actions]
+        content = py7wonders.edifice_content()
+        return [content["first_removed_id"] + value if kind == "card" else content["pick_id"] for _, kind, value in actions]
     first_id = 1 if step == "turn" else venv.first_leader_id
     return [first_id + action[1] for action in actions]
 

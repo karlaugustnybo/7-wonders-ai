@@ -4500,3 +4500,21 @@ the base game's network, self-play alone, no tuned bots.
   two standard errors, pooled over 4 and 7p. Otherwise greedy games between
   the two at 4,096 tables per count decide. A longer run follows only if
   ed1-a's last hour was still gaining.
+
+### 21:48: ed1 stopped after 47 minutes; the wave restarts as ed2
+
+es1-aw1-47 crashed in its search. Where an Edifice asks for a pawn's Age or
+for tokens, every move had card id 0, which a network masks as padding, so
+none could be scored: training sampled those picks evenly and learned nothing
+from them, and a greedy seat always took the first. In sampled games that is
+0.6% of all decisions. The people models had the same blind spot. These picks
+now share an id of their own, and `observe_rows` refuses an id of 0.
+
+- Nothing of ed1 or epf1 is kept: their networks lack the new id. No arena
+  result was read. The base game, Leaders and Carthage have no such picks.
+- The dataset is frozen again as edifice-v2: same snapshot, tables and counts,
+  and the test tables stay unread. Only the labels' ids change.
+- The plan and the rule above stand, with ed2, epf2, gpu-bench-e2 and es2 in
+  place of ed1, epf1, gpu-bench-e1 and es1.
+- The queue also let es1-aw1-47 start while ed1-b was training, because it only
+  saw the first network a mix names. It now waits for all of them.

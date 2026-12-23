@@ -50,7 +50,6 @@ from .gpu_engine import (
     _ratio,
     _seat_weights,
     state_words,
-    takes_second,
 )
 
 PHASE_CHOICE, PHASE_PENALTY = 6, 7
@@ -93,6 +92,7 @@ class EdificeContent(Content):
         edifices = data["edifices"]
         assert [e["id"] for e in edifices] == list(range(EDIFICES)), "a column per Edifice"
         self.first_removed_id = data["first_removed_id"]
+        self.pick_id = data["pick_id"]
 
         def t(array, dtype=torch.int64):
             return torch.as_tensor(np.ascontiguousarray(array)).to(self.device, dtype)
@@ -397,6 +397,7 @@ class EdificeEngine(Engine):
         stands = (state.pawns_left == 0).unsqueeze(1).expand(t, n, AGES)
         extra[:, :, :AGES] = self._pawn_features(state, d, self.each_age.expand(t, n, AGES, AGES), stands) * ages.unsqueeze(3)
         extra[:, :, :AGES, PICKS] = ages.float()
+        ids[:, :, :AGES] = c.pick_id * ages
         mask[:, :, :AGES] = ages
 
         # A card given back shows as the card built, its gains negated.
@@ -410,13 +411,14 @@ class EdificeEngine(Engine):
         here = gives.unsqueeze(3)
         base[:, :, : c.removable_max] = torch.where(here, shown, base[:, :, : c.removable_max])
         extra[:, :, : c.removable_max, PICKS + 1] = gives.float()
-        ids[:, :, : c.removable_max] = (c.first_removed_id + card) * gives
+        ids[:, :, : c.removable_max] += (c.first_removed_id + card) * gives
         mask[:, :, : c.removable_max] |= gives
 
         combos = len(TOKEN_COMBOS)
         pays = (self.token_combos <= state.tokens.unsqueeze(2)).all(3) & (state.pick == PICK_TOKENS).unsqueeze(2)
         extra[:, :, :combos, PICKS + 2] = pays.float()
         extra[:, :, :combos, TOKENS_LOST] = self.token_combos * pays.unsqueeze(3).float()
+        ids[:, :, :combos] += c.pick_id * pays
         mask[:, :, :combos] |= pays
         return features, ids, mask
 

@@ -349,7 +349,7 @@ pub fn leader_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
 /// `cost`, `reward` (effect tuples as in `base_content`) and `penalty`, a
 /// tuple `(kind, a)`: `coins` and `tokens` with how many, `card` with the
 /// colour. `first_removed_id` is the embedding id of giving card 0 back at a
-/// table without Leaders.
+/// table without Leaders, and `pick_id` that of a pick that names no card.
 #[pyfunction]
 pub fn edifice_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
     let content = BaseContent::build();
@@ -372,6 +372,7 @@ pub fn edifice_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
     }
     let out = PyDict::new(py);
     out.set_item("first_removed_id", content.cards.all().len() + 1)?;
+    out.set_item("pick_id", 2 * content.cards.all().len() + 1)?;
     out.set_item("edifices", edifices)?;
     Ok(out.into_any().unbind())
 }

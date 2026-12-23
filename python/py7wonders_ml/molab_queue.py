@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -177,8 +178,9 @@ def parse_queue(text: str) -> tuple[list[Entry], set[str]]:
 
 
 def dependencies(entry: Entry) -> set[str]:
-    """The runs whose files an entry reads: the folder of each ``hf:`` argument."""
-    return {a.removeprefix("hf:").split("/", 1)[0] for a in entry.args if a.startswith("hf:")}
+    """The runs whose files an entry reads: the folder of each ``hf:`` path,
+    also inside an argument that names several (``mix:``)."""
+    return set(re.findall(r"hf:([^/\s]+)/", " ".join(entry.args)))
 
 
 def schedule(pending: list[Entry], live: set[str], failed: set[str]) -> tuple[list[Entry], list[Entry]]:

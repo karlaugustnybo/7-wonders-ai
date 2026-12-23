@@ -1185,11 +1185,13 @@ impl RowEncoding<'_> {
     }
 }
 
-/// The embedding id of `action`: a card's, a leader's, or a returned card's.
+/// The embedding id of `action`: a card's, a leader's, a returned card's, or
+/// that of the other picks. Never 0, which marks padding.
 fn action_id(state: &GameState, action: &Action) -> u32 {
     match action {
         Action::Leader(play) => schema_leaders::leader_id(state, play.leader()),
         Action::Choose(Pick::Card(card)) => schema_edifice::removed_id(state, *card),
+        Action::Choose(Pick::Age(_) | Pick::Tokens(_)) => schema_edifice::pick_id(state),
         _ => action_card_id_v3(action),
     }
 }

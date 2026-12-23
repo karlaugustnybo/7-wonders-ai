@@ -874,6 +874,8 @@ def observe_rows(
     # obs and features arrive as writable bytearrays, so the tensors share them.
     action_features = torch.from_numpy(np.frombuffer(features, np.float32).reshape(-1, venv.action_size))
     assert len(action_features) == int(counts_kept.sum()), "observe returned a different action count"
+    action_ids = torch.from_numpy(np.frombuffer(ids, np.int32).astype(np.int64))
+    assert (action_ids > 0).all(), "id 0 is padding: a network could never choose that move"
     n = len(index)
     if hand_slots:
         assert hand_slots in (action_net.HAND_SEATS, 2 * action_net.HAND_SEATS)
@@ -884,7 +886,7 @@ def observe_rows(
     rows = Rows(
         obs=torch.from_numpy(np.frombuffer(obs, np.float32).reshape(n, venv.observation_size)),
         action_features=action_features.half() if half else action_features,
-        action_ids=torch.from_numpy(np.frombuffer(ids, np.int32).astype(np.int64)),
+        action_ids=action_ids,
         offsets=torch.cumsum(counts_kept, 0) - counts_kept,
         counts=counts_kept,
         target=torch.zeros(n, dtype=torch.int64),

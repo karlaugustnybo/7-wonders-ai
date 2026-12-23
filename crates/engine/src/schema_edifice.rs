@@ -27,7 +27,9 @@
 //!
 //! A card an unfinished Edifice takes also fills v3's columns, its gains
 //! negated: the player loses them. Its id is one of its own, after every
-//! other id, so that losing a card is never read as playing it.
+//! other id, so that losing a card is never read as playing it. The other
+//! picks name no card and share the last id: 0 would mean padding, which a
+//! network cannot choose.
 
 use crate::actions::{Action, LeaderRecruitAction, Pick, leader_age};
 use crate::edifice::{
@@ -55,7 +57,12 @@ pub const EDIFICE_ACTION: usize = 4 + PICKS + AGES + 1 + GAIN + 1 + 3 + AGES;
 
 /// Ids `action_id` can return, padding included, with Edifices in play.
 pub fn vocab_size(state: &GameState) -> usize {
-    first_removed_id(state) + state.cards.len()
+    pick_id(state) as usize + 1
+}
+
+/// The id of a pick that names no card: a pawn's Age, or tokens to lose.
+pub fn pick_id(state: &GameState) -> u32 {
+    (first_removed_id(state) + state.cards.len()) as u32
 }
 
 /// The id of returning `card` to an unfinished Edifice.
