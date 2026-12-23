@@ -89,7 +89,7 @@ export function Setup({ catalog, previous, onStart }: Props) {
               label={`Wonder board of seat ${i + 1}`}
               placeholder="wonder · side"
               value={seat.wonder === null ? undefined : wonderLabel(catalog, seat.wonder)}
-              items={wonderItems(catalog, leaders)}
+              items={wonderItems(catalog, leaders, false)}
               onPick={(item) => update(i, { wonder: Number(item.key) })}
             />
             <label className="you-pick">

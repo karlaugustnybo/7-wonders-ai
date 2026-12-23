@@ -105,8 +105,8 @@ export function App() {
             setHand(null);
             setSuggested(NO_SUGGESTION);
           } else if (JSON.stringify([current.steps, current.snapshot ?? null]) !== JSON.stringify([reply.game.steps, reply.game.snapshot ?? null])) {
-            const { steps, pile, lastCardFirst, snapshot, leaders, expertLeaders } = reply.game;
-            setGame({ ...current, steps, pile: pile ?? null, lastCardFirst, snapshot, leaders, expertLeaders });
+            const { steps, pile, lastCardFirst, snapshot, leaders, expertLeaders, edifices } = reply.game;
+            setGame({ ...current, steps, pile: pile ?? null, lastCardFirst, snapshot, leaders, expertLeaders, edifices });
             setHand(null);
             setSuggested(NO_SUGGESTION);
           } else if (JSON.stringify(current.pile ?? null) !== JSON.stringify(reply.game.pile ?? null)) {
@@ -280,8 +280,8 @@ export function App() {
               {(view.next === "recruit" || view.next === "leader_power") && view.acting.includes(game.viewer) && (
                 <Advice catalog={cards} game={{ ...game, hand: null }} onSuggest={onSuggest} />
               )}
-              {/* A build from the discard pile needs no hand: the pile is public. */}
-              {view.next === "discard_build" && view.acting.includes(game.viewer) && (
+              {/* A build from the discard pile and an Edifice's choice need no hand: what they pick from is public. */}
+              {(view.next === "discard_build" || view.next === "choose") && view.acting.includes(game.viewer) && (
                 <Advice catalog={cards} game={{ ...game, hand: null }} onSuggest={onSuggest} />
               )}
               {leaderStep ? (

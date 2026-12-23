@@ -1,4 +1,4 @@
-import type { Catalog, CatalogCard, CatalogLeader, CatalogWonder, Game, LeaderPlay, Play, PlayOption, StageKind, Step } from "./api";
+import type { Catalog, CatalogCard, CatalogLeader, CatalogWonder, Game, LeaderPlay, Pick as EdificePick, Play, PlayOption, StageKind, Step } from "./api";
 
 export const TURNS_PER_AGE = 6;
 const STORAGE_KEY = "seven-wonders-tracker:v1";
@@ -40,8 +40,8 @@ function isGame(value: unknown): value is Game {
 }
 
 /** Age and turn of every step. A turn with fewer plays than players right
- * after turn 6 is Babylon's extra turn 7; discard builds and leader powers
- * keep the turn they follow. The draft and each recruitment come before
+ * after turn 6 is Babylon's extra turn 7; discard builds, leader powers and
+ * Edifice choices keep the turn they follow. The draft and each recruitment come before
  * their age's turn 1, as turn 0. */
 export function stepLabels(steps: Step[], players: number): { age: number; turn: number }[] {
   let age = 1;
@@ -81,9 +81,9 @@ export function cardById(catalog: Catalog, id: number): CatalogCard {
   return card;
 }
 
-/** Every board, the Leaders ones last. */
+/** Every board, the expansions' own ones last. */
 export function allWonders(catalog: Catalog): CatalogWonder[] {
-  return [...catalog.wonders, ...catalog.leaderWonders];
+  return [...catalog.wonders, ...catalog.leaderWonders, ...catalog.edificeWonders];
 }
 
 export function wonderLabel(catalog: Catalog, id: number): string {
@@ -105,12 +105,33 @@ export function paymentText(option: Pick<PlayOption, "kind" | "left" | "right" |
 
 /** Whether a play of this kind builds a wonder stage. */
 export function buildsStage(kind: string): kind is StageKind {
-  return kind === "wonder" || kind === "wonder_second";
+  return kind === "wonder" || kind === "wonder_second" || joinsEdifice(kind);
 }
 
-/** "wonder stage", with what it is built for where it offers two effects. */
-export function stageText(option: { effect?: string }): string {
-  return option.effect === undefined ? "wonder stage" : `wonder stage for ${option.effect}`;
+/** Whether a stage play also joins the Age's Edifice. */
+export function joinsEdifice(kind: string): boolean {
+  return kind === "wonder_join" || kind === "wonder_second_join";
+}
+
+/** "wonder stage", with what it is built for where it offers two effects,
+ * and whether it joins the Edifice. */
+export function stageText(option: { kind: string; effect?: string }): string {
+  const stage = option.effect === undefined ? "wonder stage" : `wonder stage for ${option.effect}`;
+  return joinsEdifice(option.kind) ? `${stage}, joining the Edifice` : stage;
+}
+
+/** What a seat picked at an Edifice's choice: "pawn joins the Age II
+ * Edifice, Factory", "loses Altar", "loses 1 token of Age I". */
+export function pickText(catalog: Catalog, game: Game, pick: Pick<EdificePick, "kind" | "picked">): string {
+  const [first] = pick.picked;
+  if (first === undefined) throw new Error("an Edifice's choice picked nothing");
+  if (pick.kind === "age") {
+    const edifice = catalog.edifices.find((e) => e.id === game.edifices?.[first - 1]);
+    return `pawn joins the Age ${roman(first)} Edifice${edifice === undefined ? "" : `, ${edifice.name}`}`;
+  }
+  if (pick.kind === "card") return `loses ${cardById(catalog, first).name}`;
+  const tokens = pick.picked.flatMap((count, i) => (count === 0 ? [] : [`${count} token${count === 1 ? "" : "s"} of Age ${roman(i + 1)}`]));
+  return `loses ${tokens.join(" and ")}`;
 }
 
 export function playOption(play: Play): PlayOption {
@@ -124,7 +145,7 @@ export function playText(catalog: Catalog, play: Play, names: string[]): string 
     const paid = paymentText(playOption(play), play.seat, names);
     return paid === "no trade" ? `${card}` : `${card} · ${paid}`;
   }
-  const what = buildsStage(play.kind) ? "wonder stage" : "discard";
+  const what = buildsStage(play.kind) ? stageText({ kind: play.kind }) : "discard";
   const trade = buildsStage(play.kind) ? paymentText(playOption(play), play.seat, names) : "no trade";
   const tail = trade === "no trade" || play.kind === "discard" ? "" : ` · ${trade}`;
   return card === null ? `${what}${tail}` : `${what} with ${card}${tail}`;
@@ -169,6 +190,8 @@ export function stepName(step: Step, turn: number): string {
       return "recruit";
     case "leader_power":
       return "leader power";
+    case "choose":
+      return "Edifice choice";
   }
 }
 

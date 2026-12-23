@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, ApiError, type Catalog, type Game, type Step, type TrackError, type View } from "./api";
 import { Entry } from "./Entry";
-import { cardById, leaderById, leaderPlayText, playText, roman, stepLabels, stepName } from "./game";
+import { cardById, leaderById, leaderPlayText, pickText, playText, roman, stepLabels, stepName } from "./game";
 import { LeaderEntry } from "./LeaderEntry";
 
 interface Props {
@@ -70,7 +70,7 @@ export function History({ catalog, game, error, onSteps }: Props) {
             <li key={index} className={broken ? "broken" : ""}>
               {newAge && <h3 className="age">Age {roman(label.age)}</h3>}
               {editing?.index === index ? (
-                step.type === "turn" || step.type === "discard_build" ? (
+                step.type === "turn" || step.type === "discard_build" || step.type === "choose" ? (
                   <Entry
                     catalog={catalog}
                     game={{ ...game, steps: game.steps.slice(0, index), hand: null }}
@@ -93,13 +93,16 @@ export function History({ catalog, game, error, onSteps }: Props) {
                 <div className="history-row">
                   <span className="when small">{stepName(step, label.turn)}</span>
                   <div className="what">
-                    <StepDetail catalog={catalog} step={step} names={names} />
+                    <StepDetail catalog={catalog} game={game} step={step} names={names} />
                     {broken && <p className="error">{error?.message}</p>}
                   </div>
                   <span className="row-actions">
-                    <button type="button" onClick={() => void edit(index)}>
-                      edit
-                    </button>
+                    {/* An Edifice's choice comes from a followed table only: it has no entry form. */}
+                    {step.type !== "choose" && (
+                      <button type="button" onClick={() => void edit(index)}>
+                        edit
+                      </button>
+                    )}
                     <button type="button" onClick={() => remove(index)} aria-label={`Delete step ${index + 1}`}>
                       delete
                     </button>
@@ -116,7 +119,7 @@ export function History({ catalog, game, error, onSteps }: Props) {
 }
 
 /** What a logged step says: your hand and each seat's play, or a draft pick. */
-function StepDetail({ catalog, step, names }: { catalog: Catalog; step: Step; names: string[] }) {
+function StepDetail({ catalog, game, step, names }: { catalog: Catalog; game: Game; step: Step; names: string[] }) {
   const leaderChips = (label: string, ids: number[]) => (
     <div className="chips">
       <span className="small muted">{label}</span>
@@ -169,6 +172,16 @@ function StepDetail({ catalog, step, names }: { catalog: Catalog; step: Step; na
             </span>
           </div>
         </>
+      );
+    case "choose":
+      return (
+        <div className="plays">
+          {step.picks.map((pick) => (
+            <span key={pick.seat}>
+              {names[pick.seat]} <span className="muted">→</span> {pickText(catalog, game, pick)}
+            </span>
+          ))}
+        </div>
       );
     case "recruit":
     case "leader_power":

@@ -35,6 +35,7 @@ from py7wonders_ml.tracker_cli import (
     question,
     rejection,
     render,
+    play_name,
     row_name,
     science_counts,
     search_progress,
@@ -99,6 +100,22 @@ def test_leader_moves_are_named_by_the_leader():
     assert headline(catalog, {**move, "kind": "discard"}, game) == ("discard", "Midas", "for 3 coins")
     assert row_name(catalog, {**move, "kind": "recruit"}, game) == ("Midas", "recruit")
     assert row_name(catalog, {**move, "kind": "wonder", "stage": 1, "left": 2}, game) == ("Wonder 2", "bury Midas, 2 to Bo")
+
+
+def test_edifice_moves_say_what_joins_and_what_is_lost():
+    catalog = Catalog(CATALOG.cards, CATALOG.boards, edifices={3: "Belvedere", 7: "Factory", 11: "Concentric Castle"})
+    game = {"players": PLAYERS, "viewer": 0, "edifices": [3, 7, 11]}
+    move = {"card": 1, "stage": 1, "left": 0, "right": 0, "free": "paid"}
+    assert headline(catalog, {**move, "kind": "wonder_join"}, game)[:2] == ("build", "Wonder 2 join")
+    assert headline(catalog, {**move, "kind": "wonder"}, game)[:2] == ("build", "Wonder 2")
+    assert row_name(catalog, {**move, "kind": "wonder_second_join", "effect": "coins", "pawnAge": 3}, game) == ("Wonder 2 join", "coins, pawn to III, bury Altar")
+    assert play_name(catalog, "wonder_join", None, False) == "wonder, joined"
+    pick = {"card": None, "left": 0, "right": 0, "free": "paid"}
+    assert headline(catalog, {**pick, "kind": "age", "picked": [2]}, game) == ("join", "Age II", "pawn to Factory")
+    assert headline(catalog, {**pick, "kind": "card", "picked": [2]}, {**game, "bga": {}})[:2] == ("lose", "West Trading Post")
+    assert headline(catalog, {**pick, "kind": "tokens", "picked": [1, 0, 1]}, game)[:2] == ("lose", "1 Age I + 1 Age III")
+    assert question(table_model("choose"))[0] == "search"
+    assert question(table_model("choose", acting=(1,))) is None
 
 
 def test_a_full_hand_on_your_turn_asks_a_search_with_it():

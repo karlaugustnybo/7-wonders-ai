@@ -1,6 +1,6 @@
 import type { Catalog, Game, SeatView, View } from "./api";
 import { Combobox, type Item } from "./Combobox";
-import { allWonders, cardById, leaderById, leaderCard, leaderCostText, passing, roman, seatsFrom, wonderLabel } from "./game";
+import { cardById, leaderById, leaderCard, leaderCostText, passing, roman, seatsFrom, wonderLabel } from "./game";
 import { CardTip } from "./Symbols";
 
 const COLOUR_ORDER = ["brown", "grey", "yellow", "blue", "red", "green", "purple"];
@@ -25,9 +25,10 @@ const WONDER_ALIASES: Record<string, string> = {
   Rhodos: "Rhodes",
 };
 
-/** The boards to pick from; the Leaders boards only in a Leaders game. */
-export function wonderItems(catalog: Catalog, leaders: boolean): Item[] {
-  return (leaders ? allWonders(catalog) : catalog.wonders).map((w) => {
+/** The boards to pick from; an expansion's own boards only in its game. */
+export function wonderItems(catalog: Catalog, leaders: boolean, edifice: boolean): Item[] {
+  const boards = [...catalog.wonders, ...(leaders ? catalog.leaderWonders : []), ...(edifice ? catalog.edificeWonders : [])];
+  return boards.map((w) => {
     const alias = WONDER_ALIASES[w.name];
     return { key: String(w.id), label: `${w.name} · ${w.side}`, alias: alias === undefined ? undefined : `${alias} · ${w.side}` };
   });
@@ -51,7 +52,7 @@ export function SeatPanel({ catalog, game, view, seat, place, compact = false, o
         className="wonder small"
         label={`${player.name}'s wonder board`}
         value={wonderLabel(catalog, player.wonder)}
-        items={wonderItems(catalog, game.leaders === true)}
+        items={wonderItems(catalog, game.leaders === true, game.edifices !== undefined)}
         onPick={(item) => onWonder(seat, Number(item.key))}
       />
       <div className="stats">
@@ -161,13 +162,14 @@ const CATEGORIES = ["military", "treasury", "wonder", "civilian", "science", "co
 
 /** Points so far by category, best total first. */
 export function Scores({ game, view }: { catalog: Catalog; game: Game; view: View }) {
+  const categories = game.edifices === undefined ? CATEGORIES : [...CATEGORIES, "edifice" as const];
   const order = [...view.seats.keys()].sort((a, b) => view.seats[b]!.points.total - view.seats[a]!.points.total);
   return (
     <table className="scores">
       <thead>
         <tr>
           <th>{view.next === "game_over" ? "final" : "so far"}</th>
-          {CATEGORIES.map((c) => (
+          {categories.map((c) => (
             <th key={c} className="n">
               {c}
             </th>
@@ -179,7 +181,7 @@ export function Scores({ game, view }: { catalog: Catalog; game: Game; view: Vie
         {order.map((seat) => (
           <tr key={seat} className={seat === game.viewer ? "you" : ""}>
             <td>{game.players[seat]?.name}</td>
-            {CATEGORIES.map((c) => (
+            {categories.map((c) => (
               <td key={c} className="n">
                 {view.seats[seat]!.points[c]}
               </td>
@@ -227,6 +229,8 @@ export function statusText(view: View): string {
       return `age ${roman(view.age)} · leader power`;
     case "discard_build":
       return `age ${roman(view.age)} · discard build`;
+    case "choose":
+      return `age ${roman(view.age)} · Edifice choice`;
     default:
       return `age ${roman(view.age)} · turn ${view.turn}`;
   }

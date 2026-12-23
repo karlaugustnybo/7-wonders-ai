@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Advice as AdviceReply, type Catalog, type CardMove, type CatalogCard, type Game, type Move, type PaymentEvent, type Play, type SearchResult } from "./api";
-import { buildsStage, cardById, leaderById, paymentText } from "./game";
+import { cardById, joinsEdifice, leaderById, paymentText, pickText, roman } from "./game";
 import { CardSymbols } from "./Symbols";
 
 const ROWS_SHOWN = 6;
@@ -25,7 +25,7 @@ interface Props {
   game: Game;
   /** The move to suggest: the search's leader once it ran, else the network's.
    * `final` once nothing will change it: the network has answered and the
-   * search has run to the end. Null on a leader step: only cards are played for you. */
+   * search has run to the end. Null on a leader step or an Edifice's choice: only cards are played for you. */
   onSuggest: (play: Play | null, final: boolean) => void;
 }
 
@@ -49,7 +49,6 @@ export interface Searched {
  * column per batch of worlds, each square as large as the move did well in
  * that batch. With a confidence meter: how sure the pick is. */
 export function Advice({ catalog, game, onSuggest }: Props) {
-  const names = game.players.map((p) => p.name);
   const key = JSON.stringify(game);
   const [advice, setAdvice] = useState<{ key: string; reply: AdviceReply } | null>(null);
   const [searched, setSearched] = useState<{ key: string; search: Searched } | null>(null);
@@ -86,7 +85,7 @@ export function Advice({ catalog, game, onSuggest }: Props) {
   const best = moves[lead] ?? null;
 
   // Keyed by content: a new move object with the same play suggests nothing new.
-  const suggestion = best === null || best.leader !== undefined ? "" : JSON.stringify(toPlay(best, game.viewer));
+  const suggestion = best === null || best.card === null ? "" : JSON.stringify(toPlay(best, game.viewer));
   const final = current !== null && finished === key;
   useEffect(() => {
     onSuggest(suggestion === "" ? null : (JSON.parse(suggestion) as Play), final);
@@ -144,8 +143,8 @@ export function Advice({ catalog, game, onSuggest }: Props) {
       {best !== null && current !== null && (
         <>
           <div className="headline">
-            <div className="big">{moveText(catalog, best, game.viewer, names)}</div>
-            {best.leader === undefined && best.free === "discard" && <DiscardLook card={cardById(catalog, best.card)} />}
+            <div className="big">{moveText(catalog, best, game)}</div>
+            {best.card !== null && best.free === "discard" && <DiscardLook card={cardById(catalog, best.card)} />}
             <div className="small">
               {leading
                 ? `${percent(leading.win)} to win · ${leading.points.toFixed(1)} pts avg · beats ${percent(leading.rank)} of the table`
@@ -215,7 +214,6 @@ interface BoardProps {
  * square sized by the move's mean rank score in that batch. The leader's
  * row is ink, the rest grey, and moves out of the race fade. */
 function Board({ catalog, game, moves, shown, search, lead }: BoardProps) {
-  const names = game.players.map((p) => p.name);
   // When every searched move wins equally often (all 100%, say), points are what tell them apart.
   const wins = new Set(search.results.flatMap((result) => (result === null ? [] : [result.win])));
   const byPoints = wins.size === 1;
@@ -228,13 +226,13 @@ function Board({ catalog, game, moves, shown, search, lead }: BoardProps) {
         const sums = search.sums[i];
         return (
           <div
-            key={`${move.kind}-${move.leader ?? move.card}-${move.left}-${move.right}-${move.free}`}
+            key={`${move.kind}-${move.leader ?? move.card ?? move.picked?.join(",")}-${move.left}-${move.right}-${move.free}`}
             role="row"
             className={`board-row ${i === lead ? "lead" : ""} ${out !== null || result === null ? "out" : ""}`}
             title={result ? `win ${percent(result.win)} · ${result.points.toFixed(1)} pts · beats ${percent(result.rank)} ± ${percent(SPREADS * result.spread)}` : "not searched"}
           >
-            <span role="cell" className={`name chip ${move.leader === undefined ? cardById(catalog, move.card).colour : "leader"}`}>
-              <span>{moveText(catalog, move, game.viewer, names)}</span>
+            <span role="cell" className={`name chip ${chipColour(catalog, move)}`}>
+              <span>{moveText(catalog, move, game)}</span>
             </span>
             <span role="cell" className="cells" aria-hidden="true">
               {search.filled.map((worlds, column) => (
@@ -371,17 +369,32 @@ function DiscardLook({ card }: { card: CatalogCard }) {
   );
 }
 
-export function moveText(catalog: Catalog, move: Move, seat: number, names: string[]): string {
+/** The chip of a move: its card's colour, or a leader's; an Edifice's
+ * choice has the colour of the card it loses, if it is one. */
+function chipColour(catalog: Catalog, move: Move): string {
+  if (move.leader !== undefined) return "leader";
+  if (move.picked === undefined) return cardById(catalog, move.card).colour;
+  return move.kind === "card" ? cardById(catalog, move.picked[0]!).colour : "face";
+}
+
+export function moveText(catalog: Catalog, move: Move, game: Game): string {
+  if (move.picked !== undefined) {
+    const text = pickText(catalog, game, move);
+    return `${text[0]!.toUpperCase()}${text.slice(1)}`;
+  }
   const card = move.leader === undefined ? cardById(catalog, move.card).name : leaderById(catalog, move.leader).name;
   if (move.kind === "keep") return `Keep ${card}`;
   if (move.kind === "recruit") return `Recruit ${card}`;
   if (move.kind === "entomb") return `Entomb ${card}`;
   if (move.kind === "discard") return `Discard ${card}`;
   if (move.free === "discard") return `Build ${card} from the discard pile`;
-  const paid = paymentText({ kind: move.kind, left: move.left, right: move.right, free: move.free }, seat, names);
+  const paid = paymentText({ kind: move.kind, left: move.left, right: move.right, free: move.free }, game.viewer, game.players.map((p) => p.name));
   const tail = paid === "no trade" ? "" : ` · ${paid}`;
   const effect = move.effect === undefined ? "" : ` for ${move.effect}`;
-  return buildsStage(move.kind) ? `Wonder stage ${(move.stage ?? 0) + 1}${effect} with ${card}${tail}` : `Play ${card}${tail}`;
+  if (move.kind === "build") return `Play ${card}${tail}`;
+  const joining = joinsEdifice(move.kind) ? ", joining the Edifice," : "";
+  const pawn = move.leader === undefined && move.pawnAge !== undefined ? ` · pawn to Age ${roman(move.pawnAge)}` : "";
+  return `Wonder stage ${(move.stage ?? 0) + 1}${effect}${joining} with ${card}${pawn}${tail}`;
 }
 
 const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));

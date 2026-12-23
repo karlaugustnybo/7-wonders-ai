@@ -410,6 +410,8 @@ function optionText(option: LeaderOption, seat: number, names: string[]): string
       return "discard for 3 coins";
     case "wonder":
     case "wonder_second":
+    case "wonder_join":
+    case "wonder_second_join":
       return `${stageText(option)} · ${paymentText({ kind: "wonder", left: option.left, right: option.right, free: "paid" }, seat, names)}`;
   }
 }

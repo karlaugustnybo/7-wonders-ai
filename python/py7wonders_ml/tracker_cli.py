@@ -121,7 +121,8 @@ TIME_ALLOTTED_OPTION = "204"  # time per player at a fixed time limit: any clock
 # The search's gate and race, as the web app's Advice.tsx draws them.
 SEARCH_Z = 1.0  # the network's top move stands unless another beats it at z > this
 LEADER_STEPS = ("draft", "recruit", "leader_power")
-STEP_NAMES = {"discard_build": "discard build", "draft": "leader draft", "recruit": "recruit leaders", "leader_power": "leader power"}
+STEP_NAMES = {"discard_build": "discard build", "draft": "leader draft", "recruit": "recruit leaders", "leader_power": "leader power", "choose": "Edifice choice"}
+STAGE_PLAYS = (*bga_games.STAGE_KINDS, *bga_games.JOIN_KINDS.values())  # every way to build a stage, joining the Age's Edifice or not
 LEADER_KINDS = {"keep": "from this draft hand", "recruit": "into your city", "entomb": "in your wonder"}  # and the words beside each
 SPREADS = 2  # a move is out once its score + this many spreads is below the leader's floor
 EASE_S = 0.25  # time constant of the bars' easing toward the latest chunk
@@ -133,6 +134,7 @@ SIDE_NAMES = ("Day", "Night")
 TRADING_POSTS = {"East Trading Post": "West Trading Post", "West Trading Post": "East Trading Post"}
 CATEGORY_TITLES = {"military": "military", "treasury": "coins", "wonder": "wonder", "civilian": "civic", "science": "science", "commercial": "trade", "guild": "guilds"}
 CATEGORIES = tuple(CATEGORY_TITLES)
+EDIFICE_TITLE = {"edifice": "edifice"}  # a column of its own, at Edifice tables only
 WIDE = 80  # from this width on, rows also say how a move is paid or what a seat played
 SCENE_WIDTH_MIN = 84  # a narrower window would cut into the wonder itself
 BAND_SEP = "      "
@@ -327,12 +329,14 @@ class Catalog:
     cards: dict[int, tuple[str, int, str, list[dict]]]
     boards: dict[int, tuple[str, str]]
     leaders: dict[int, str] = field(default_factory=dict)
+    edifices: dict[int, str] = field(default_factory=dict)
 
     @classmethod
     def from_reply(cls, reply: dict) -> Catalog:
         cards = {int(c["id"]): (str(c["name"]), int(c["age"]), str(c["colour"]), list(c["effects"])) for c in reply["cards"]}
-        boards = {int(w["id"]): (str(w["name"]), str(w["side"])) for w in [*reply["wonders"], *reply["leaderWonders"]]}
-        return cls(cards, boards, {int(leader["id"]): str(leader["name"]) for leader in reply["leaders"]})
+        boards = {int(w["id"]): (str(w["name"]), str(w["side"])) for w in [*reply["wonders"], *reply["leaderWonders"], *reply["edificeWonders"]]}
+        leaders, edifices = ({int(entry["id"]): str(entry["name"]) for entry in reply[key]} for key in ("leaders", "edifices"))
+        return cls(cards, boards, leaders, edifices)
 
     def card_name(self, card: int, bga: bool) -> str:
         """BGA's West Trading Post is the engine's East one and the other way
@@ -891,8 +895,8 @@ def question(model: Model) -> tuple[str, str, dict] | None:
         return None
     if view["next"] == "draft" and len(game.get("leaderHand") or []) != len(view["leader_draft"]):
         return None  # the hand you pick from is not known yet
-    if view["next"] in ("discard_build", *LEADER_STEPS):
-        # The pile is public, and the game carries the leaders you hold: no hand.
+    if view["next"] in ("discard_build", "choose", *LEADER_STEPS):
+        # The pile and the city are public, and the game carries the leaders you hold: no hand.
         asked = {**game, "hand": None}
         return "search", json.dumps(["search", asked]), {"game": asked}
     hand = model.hand
@@ -1050,6 +1054,8 @@ def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
     """The pick as a verb, a title and what comes with it: ("build",
     "Caravansery", "pay 2 coins to Bo"), ("build", "Wonder 2", "bury Altar,
     free by chain")."""
+    if "picked" in move:
+        return pick_words(catalog, move, game)
     card = catalog.played_name(move, "bga" in game)
     if move["kind"] in LEADER_KINDS:
         return move["kind"], card, LEADER_KINDS[move["kind"]]
@@ -1058,15 +1064,19 @@ def headline(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
     if move["free"] == "discard":
         return "build from the pile", card, discard_look(catalog, move["card"], game.get("pile"))
     paid = payment_text(move, game, pay=True) or "no trade needed"
-    if move["kind"] in bga_games.STAGE_KINDS:
+    if move["kind"] in STAGE_PLAYS:
         effect = f"for {move['effect']}{BAND_SEP}" if "effect" in move else ""
-        return "build", f"Wonder {move.get('stage', 0) + 1}", f"{effect}bury {card}{BAND_SEP}{paid}"
+        pawn = f"pawn to Age {ROMAN[move['pawnAge']]}{BAND_SEP}" if "pawnAge" in move else ""
+        return "build", stage_name(move), f"{effect}{pawn}bury {card}{BAND_SEP}{paid}"
     return "build", card, paid
 
 
 def row_name(catalog: Catalog, move: dict, game: dict) -> tuple[str, str]:
     """A move's row label and how it is made: ("Caravansery", "2 to Bo"),
     ("Wonder 2", "bury Altar")."""
+    if "picked" in move:
+        verb, title, detail = pick_words(catalog, move, game)
+        return title, detail if move["kind"] == "age" else verb
     card = catalog.played_name(move, "bga" in game)
     if move["kind"] == "discard" or move["kind"] in LEADER_KINDS:
         return card, move["kind"]
@@ -1074,10 +1084,29 @@ def row_name(catalog: Catalog, move: dict, game: dict) -> tuple[str, str]:
         place = pile_place(move["card"], game.get("pile"))
         return card, f"{place} in the pile" if place else "from the pile"
     paid = payment_text(move, game, pay=False)
-    if move["kind"] in bga_games.STAGE_KINDS:
+    if move["kind"] in STAGE_PLAYS:
         effect = f"{move['effect']}, " if "effect" in move else ""
-        return f"Wonder {move.get('stage', 0) + 1}", f"{effect}bury {card}" + (f", {paid}" if paid else "")
+        pawn = f"pawn to {ROMAN[move['pawnAge']]}, " if "pawnAge" in move else ""
+        return stage_name(move), f"{effect}{pawn}bury {card}" + (f", {paid}" if paid else "")
     return card, paid or "no trade"
+
+
+def stage_name(move: dict) -> str:
+    """ "Wonder 2", or "Wonder 2 join" where it also joins the Age's Edifice."""
+    return f"Wonder {move.get('stage', 0) + 1}" + (" join" if move["kind"] in bga_games.JOIN_KINDS.values() else "")
+
+
+def pick_words(catalog: Catalog, move: dict, game: dict) -> tuple[str, str, str]:
+    """An Edifice's choice, as ``headline`` says it: the Age whose Edifice
+    Ur's pawn joins, or what a penalty takes, a card or victory tokens."""
+    picked = move["picked"]
+    if move["kind"] == "age":
+        age = picked[0]
+        return "join", f"Age {ROMAN[age]}", f"pawn to {catalog.edifices[game['edifices'][age - 1]]}"
+    if move["kind"] == "card":
+        return "lose", catalog.card_name(picked[0], "bga" in game), "the Edifice's penalty"
+    tokens = " + ".join(f"{count} Age {ROMAN[age]}" for age, count in enumerate(picked, 1) if count)
+    return "lose", tokens, "victory tokens, the Edifice's penalty"
 
 
 def payment_text(move: dict, game: dict, pay: bool) -> str:
@@ -1607,7 +1636,7 @@ def move_lines(model: Model, search: Search, lead: int, width: int, now: float) 
     seen = set()
     for i in ranked_moves(search, lead):
         move = search.actions[i]
-        kind = move["kind"] if move["kind"] in bga_games.STAGE_KINDS else (move["kind"], move["card"], move.get("leader"))
+        kind = move["kind"] if move["kind"] in STAGE_PLAYS else (move["kind"], move["card"], move.get("leader"), *move.get("picked", ()))
         if kind not in seen and len(shown) < MOVES_SHOWN and (not search.results or search.results[i] is not None):
             seen.add(kind)
             shown.append(i)
@@ -1880,13 +1909,14 @@ def chance_table(model: Model, width: int) -> list[Line]:
 def score_table(model: Model, width: int) -> list[Line]:
     game, view = model.game, model.view
     assert game is not None and view is not None
-    columns = [Column("player", "<"), *(Column(CATEGORY_TITLES[c], ">", 1) for c in CATEGORIES), Column("total", ">")]
-    best = {c: max(seat["points"][c] for seat in view["seats"]) for c in CATEGORIES}
+    titles = CATEGORY_TITLES | (EDIFICE_TITLE if game.get("edifices") else {})
+    columns = [Column("player", "<"), *(Column(title, ">", 1) for title in titles.values()), Column("total", ">")]
+    best = {c: max(seat["points"][c] for seat in view["seats"]) for c in titles}
     rows: list[Line] = []
     for seat in standings(model):
         points, style = view["seats"][seat]["points"], "bright" if seat == game["viewer"] else "normal"
         cells: Line = [(cut(game["players"][seat]["name"], 14), style)]
-        cells += [(str(points[c]), "gold" if points[c] == best[c] > 0 else "normal") for c in CATEGORIES]
+        cells += [(str(points[c]), "gold" if points[c] == best[c] > 0 else "normal") for c in titles]
         rows.append([*cells, (str(points["total"]), "bright")])
     return [heading("WHERE THE POINTS CAME FROM", "best in gold", width), *table_lines(columns, rows, width)]
 
@@ -1917,10 +1947,11 @@ def prediction(model: Model, seat: int) -> tuple[int, int, float] | None:
 
 
 def play_name(catalog: Catalog, kind: str, card: int | None, bga: bool) -> str:
+    stage = "wonder, joined" if kind in bga_games.JOIN_KINDS.values() else "wonder"
     if card is None:  # face down
-        return "wonder stage" if kind in bga_games.STAGE_KINDS else "discard"
+        return "wonder stage" if kind in bga_games.STAGE_KINDS else stage if kind in STAGE_PLAYS else "discard"
     name = catalog.card_name(card, bga)
-    return name if kind == "build" else f"wonder with {name}" if kind in bga_games.STAGE_KINDS else f"discard {name}"
+    return name if kind == "build" else f"{stage} with {name}" if kind in STAGE_PLAYS else f"discard {name}"
 
 
 # ---- The app: threads post events, the screen loop applies them ----------------------------

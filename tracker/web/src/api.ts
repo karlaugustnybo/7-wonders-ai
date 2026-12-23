@@ -1,8 +1,9 @@
 // The local engine API (python/py7wonders_ml/tracker_api.py). Every request
 // carries the whole game log; the server replays it from scratch.
 
-/** "wonder_second" builds a stage for the second of the two effects it offers (Carthage). */
-export type StageKind = "wonder" | "wonder_second";
+/** "wonder_second" builds a stage for the second of the two effects it offers
+ * (Carthage); a "_join" kind also joins the Age's Edifice. */
+export type StageKind = "wonder" | "wonder_second" | "wonder_join" | "wonder_second_join";
 export type Kind = "build" | StageKind | "discard";
 export type Free = "paid" | "chain" | "wonder";
 
@@ -27,13 +28,24 @@ export interface LeaderPlay {
   right: number;
 }
 
+/** What an Edifice makes a seat pick: the Age (1-3) whose Edifice Ur's pawn
+ * joins, or what a penalty takes, a card or victory tokens per Age. */
+export interface Pick {
+  seat: number;
+  kind: PickKind;
+  picked: number[];
+}
+
+export type PickKind = "age" | "card" | "tokens";
+
 /** `drawn` lists the leaders you drew from the box (Roma's wonder stage). */
 export type Step =
   | { type: "turn"; hand: number[] | null; plays: Play[]; drawn?: number[] }
   | { type: "discard_build"; seat: number; card: number | null } // null: declined
   | { type: "draft"; hand: number[]; keep: number | null } // null: a followed table's log does not tell
   | { type: "recruit"; hand: number[]; plays: LeaderPlay[]; drawn?: number[] }
-  | { type: "leader_power"; plays: LeaderPlay[] };
+  | { type: "leader_power"; plays: LeaderPlay[] }
+  | { type: "choose"; picks: Pick[] };
 
 export interface Player {
   name: string;
@@ -50,6 +62,8 @@ export interface Game {
   leaders?: boolean;
   /** The Expert leaders are in the deck. */
   expertLeaders?: boolean;
+  /** At an Edifice table, its three Edifices in Age order. */
+  edifices?: number[];
   /** The leaders the viewer picks from on the draft round being entered. */
   leaderHand?: number[] | null;
   /** The BGA table the log follows, when it came from one. */
@@ -86,6 +100,8 @@ export interface Points {
   commercial: number;
   guild: number;
   wonder: number;
+  /** From Edifices joined; 0 at other tables. */
+  edifice: number;
   total: number;
 }
 
@@ -109,7 +125,7 @@ export interface SeatView {
 }
 
 export interface View {
-  next: "turn" | "discard_build" | "draft" | "recruit" | "leader_power" | "game_over";
+  next: "turn" | "discard_build" | "draft" | "recruit" | "leader_power" | "choose" | "game_over";
   age: number;
   turn: number;
   acting: number[];
@@ -143,19 +159,31 @@ export interface LeaderOption {
   right: number;
 }
 
-/** A move plays a card or, on a leader step, a `leader` (its card is null). */
-export type Move = CardMove | LeaderMove;
+/** A move plays a card or, on a leader step, a `leader`, or answers an
+ * Edifice's choice with what it `picked`; its card is null in the last two. */
+export type Move = CardMove | LeaderMove | PickMove;
 
 export interface CardMove extends MoveBase {
   kind: Kind;
   card: number;
   leader?: undefined;
+  picked?: undefined;
+  /** The Age (1-3) whose Edifice Ur's pawn should join, on the stage that sends it. */
+  pawnAge?: number;
 }
 
 export interface LeaderMove extends MoveBase {
   kind: LeaderKind | "keep";
   card: null;
   leader: number;
+  picked?: undefined;
+}
+
+export interface PickMove extends MoveBase {
+  kind: PickKind;
+  card: null;
+  leader?: undefined;
+  picked: number[];
 }
 
 interface MoveBase {
@@ -282,12 +310,21 @@ export interface CatalogLeader {
   effects: CardEffect[];
 }
 
+export interface CatalogEdifice {
+  id: number;
+  name: string;
+  age: number;
+}
+
 export interface Catalog {
   cards: CatalogCard[];
   wonders: CatalogWonder[];
   leaders: CatalogLeader[];
   /** Boards only the Leaders expansion brings. */
   leaderWonders: CatalogWonder[];
+  edifices: CatalogEdifice[];
+  /** Boards only the Edifice expansion brings. */
+  edificeWonders: CatalogWonder[];
 }
 
 /** One saved game, replayed by the server. `next` is null and `error` set

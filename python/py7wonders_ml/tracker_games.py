@@ -26,7 +26,7 @@ from pathlib import Path  # noqa: E402
 import py7wonders  # noqa: E402
 
 from . import bga_games  # noqa: E402
-from .tracker_api import GAMES_DIR, BadGame, track  # noqa: E402
+from .tracker_api import GAMES_DIR, STAGE_PLAYS, BadGame, track  # noqa: E402
 
 TURNS_PER_AGE = 6
 CATEGORIES = ["civilian", "military", "treasury", "science", "commercial", "guild", "wonder", "total"]
@@ -56,7 +56,7 @@ def dump(record: dict) -> dict:
     """The saved ``record`` with card, board and seat names filled in."""
     game = record["game"]
     cards_raw, wonders_raw = py7wonders.catalog()
-    wonders_raw = [*wonders_raw, *py7wonders.leader_catalog()[1], *py7wonders.additional_boards()]
+    wonders_raw = [*wonders_raw, *py7wonders.leader_catalog()[1], *py7wonders.additional_boards(), *py7wonders.edifice_catalog()[1]]
     cards = {i: name for i, name, *_ in cards_raw}
     wonders = {i: f"{name} ({side})" for i, name, side in wonders_raw}
     names = [p["name"] for p in game["players"]]
@@ -77,6 +77,9 @@ def dump(record: dict) -> dict:
             entry["hand"] = [LEADERS[leader] for leader in step["hand"]]
             played = {"kind": "keep", "leader": step["keep"], "seat": viewer}
             entry["plays"] = {names[viewer]: play_text(played, cards, names)}
+        elif step["type"] == "choose":
+            entry["plays"] = {names[p["seat"]]: play_text(p, cards, names) for p in step["picks"]}
+            played = next((p for p in step["picks"] if p["seat"] == viewer), None)
         else:
             entry["play"] = {k: v for k, v in step.items() if k != "type"}
             played = None
@@ -116,6 +119,8 @@ def decision_text(decision: dict, played: dict | None, cards: dict[int, str], na
 
 
 def same_move(action: dict, play: dict) -> bool:
+    if action.get("picked") != play.get("picked"):
+        return False
     # A leader's move has no card, a card's no leader, and a draft pick no payment.
     if action["kind"] != play["kind"] or action["card"] != play.get("card") or action.get("leader") != play.get("leader"):
         return False
@@ -124,13 +129,17 @@ def same_move(action: dict, play: dict) -> bool:
 
 def action_text(action: dict, cards: dict[int, str], names: list[str], viewer: int) -> str:
     text = play_text({**action, "seat": viewer}, cards, names)
-    if action["kind"] in bga_games.STAGE_KINDS:
+    if action["kind"] in STAGE_PLAYS:
         effect = f" for {action['effect']}" if "effect" in action else ""
+        effect += ", joining the Edifice" if action["kind"] in bga_games.JOIN_KINDS.values() else ""
+        effect += f", pawn to Age {action['pawnAge']}" if "pawnAge" in action else ""
         text = text.replace(f"{action['kind']} ", f"wonder stage {action.get('stage', 0) + 1}{effect} with ", 1)
     return text + (f" [free: {action['free']}]" if action.get("free") not in (None, "paid") else "")
 
 
 def play_text(play: dict, cards: dict[int, str], names: list[str]) -> str:
+    if "picked" in play:
+        return pick_text(play["kind"], play["picked"], cards)
     if play.get("leader") is not None:
         card = LEADERS[play["leader"]]
     else:
@@ -139,6 +148,15 @@ def play_text(play: dict, cards: dict[int, str], names: list[str]) -> str:
     seat = play["seat"]
     paid = [f"{coins} to {names[(seat + side) % players]}" for side, coins in ((1, play.get("left", 0)), (-1, play.get("right", 0))) if coins]
     return f"{play['kind']} {card}" + (f" ({', '.join(paid)})" if paid else "")
+
+
+def pick_text(kind: str, picked: list[int], cards: dict[int, str]) -> str:
+    """An Edifice's choice: Ur's pawn, or what a penalty takes."""
+    if kind == "age":
+        return f"pawn joins the Age {picked[0]} Edifice"
+    if kind == "card":
+        return f"loses {cards[picked[0]]}"
+    return "loses victory tokens: " + ", ".join(f"{count} of Age {age}" for age, count in enumerate(picked, 1) if count)
 
 
 def turn_labels(game: dict) -> dict[int, str]:
@@ -155,7 +173,8 @@ def score(game: dict, names: list[str]) -> dict | str:
         return f"the log does not replay: step {error.step}: {error.message}"
     if view["next"] != "game_over":
         return f"not over: {view['next']}, age {view['age']}"
-    return {name: {c: seat["points"][c] for c in CATEGORIES} for name, seat in zip(names, view["seats"])}
+    categories = [*CATEGORIES, "edifice"] if game.get("edifices") else CATEGORIES
+    return {name: {c: seat["points"][c] for c in categories} for name, seat in zip(names, view["seats"])}
 
 
 if __name__ == "__main__":
