@@ -166,8 +166,8 @@ LEADERS_ADDITIONAL_ROLLOUTS = f"checkpoints_hub/lpf3-a/best.pt@1^0.05:{LEADERS_A
 LEADERS_ADDITIONAL_SEARCH_SETTINGS = {players: SearchSettings(256, 8, LEADERS_ADDITIONAL_ROLLOUTS) for players in range(3, 8)}
 # An Edifice game's networks read the Edifices too. Such a table always deals
 # Carthage and Ur, so one network advises in every seat.
-EDIFICE_MODEL = "checkpoints_hub/ed1-a/best.pt"
-EDIFICE_ROLLOUTS = f"checkpoints_hub/epf1-a/best.pt@1^0.05:{EDIFICE_MODEL}"
+EDIFICE_MODEL = "checkpoints_hub/ed2-a/best.pt"
+EDIFICE_ROLLOUTS = f"checkpoints_hub/epf2-a/best.pt@1^0.05:{EDIFICE_MODEL}"
 EDIFICE_SEARCH_SETTINGS = {players: SearchSettings(256, 8, EDIFICE_ROLLOUTS) for players in range(3, 8)}
 PICK_Z = 1.0  # the search's pick must beat the network's top move at z > this (the clients' SEARCH_Z)
 # When either neighbour could be paid at the same cost, the network's list

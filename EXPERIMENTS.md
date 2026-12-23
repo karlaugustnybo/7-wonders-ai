@@ -4475,6 +4475,35 @@ Written before anything runs:
 - Carthage's seat alone has few tables (82 and about 110), so its own
   numbers will be wide.
 
+### Result: 1833 for Leaders, 1897 with Carthage dealt
+
+**The check passed.** ls6-new-56 gives 70.2 ± 3.3 strength at 5p (38.8% wins,
+70.7 points against 64.0) and 69.4 ± 3.3 at 6p (33.1%, 71.6 against 65.2). At
+ly's mix of tables, direct play is worth 1661 and the chain reads 1635
+[1619, 1650]: 26 low, inside 60. The rms over seven checks is 30, and twice
+that is added to each interval below. lv was then read once.
+
+| | tables | the app | people as played |
+|---|---|---|---|
+| Leaders (lv) | 419 | **1833 [1768, 1897]** | 1564 |
+| Leaders, Carthage's seat | | 1864 [1783, 1956] | 1603 |
+| base game with Carthage dealt (av) | 130 | **1897 [1823, 1973]** | 1541 |
+| its Carthage seat | | 1807 [1714, 1907] | 1518 |
+| base game, for comparison | 1,000 | 1867 [1804, 1930] | 1532 |
+
+| the app at | 3p | 4p | 5p | 6p | 7p |
+|---|---|---|---|---|---|
+| Leaders | 1904 | 1863 | 1832 | 1822 | 1770 |
+| base game with Carthage dealt | 1994 | 1887 | 1919 | 1801 | 1884 |
+
+- The app gains 10.5 points a game at Leaders tables (0.65 [0.59, 0.70] real
+  points per point the search claims) and 11.4 with Carthage (0.81).
+- The three app ratings lie within each other's intervals: no difference
+  between the variants is shown. 7p is the weakest count at Leaders, as in
+  the base game.
+- Not in the Leaders number: whatever the app gains in the draft. The checks
+  used simulated players, never real ones, so "probably" stays.
+
 ## 2026-12-23: Edifice, the first agent (ed1, epf1, es1, molab)
 
 Groundwork is in: the engine, the network's inputs, the GPU engine and the

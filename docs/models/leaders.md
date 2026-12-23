@@ -30,12 +30,15 @@ own first move at z > 1. The other seats play `lpf3-a@1^0.05:ADVISOR`.
 | no search, at the imitation network's table | 97.9, 96.1%, 78.3 (52.7) | 94.1, 86.0%, 73.9 (53.1) | 93.9, 78.2%, 75.8 (53.9) |
 
 - The people model, on validation: log-loss 0.987, top move 60.1%.
+- **Estimated BGA rating: 1833 [1768, 1897]**, from 419 validation tables,
+  where the people themselves rate 1564. By player count from 3 to 7: 1904,
+  1863, 1832, 1822, 1770. Carthage's seat alone: 1864 [1783, 1956].
 
 **Test set:** not evaluated.
 
 **Known limits**
-- The strength against real players is not measured; the field is a model of
-  them.
+- The rating is an estimate from people's finished games, checked on simulated
+  players only. It leaves out what the app gains in the leader draft.
 - The win chances the app shows are calibrated on the base game.
 - Five more hours of this recipe were worth about 1 strength, so it has
   levelled off.

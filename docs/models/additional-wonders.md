@@ -25,11 +25,15 @@ other seats `pf5-a-bref@1^0.05:aw1-forks`.
 - Carthage pooled: +3.2 ± 2.5.
 - Without search it gains 12.0 / 6.8 / 6.9 on the Night side at 3 / 4 / 7
   players, and 5.5 / 0.5 / 3.6 on the Day side.
+- **Estimated BGA rating at tables with an additional wonder: 1897
+  [1823, 1973]**, from 130 validation tables, where the people themselves rate
+  1541. Carthage's seat alone, which this network plays: 1807 [1714, 1907].
 - pf5-a-bref on `additional-v1` validation: log-loss 1.000, top move 58.8%.
 
 **Test set:** not evaluated.
 
 **Known limits**
 - Searched at 4 and 7 players only; 3, 5 and 6 are assumed alike.
-- The strength against real players is not measured at these tables.
+- The rating is an estimate from people's finished games, checked on simulated
+  players only.
 - Ur, the other additional wonder, needs Edifice and is not played.
