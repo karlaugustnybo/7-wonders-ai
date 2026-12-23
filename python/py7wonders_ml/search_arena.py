@@ -208,7 +208,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--wonder-sides", choices=("day", "night", "random"), default="day", help="boards dealt; random flips a coin per board")
     ap.add_argument("--leaders", choices=LEADER_DECKS, default="off", help="play the Leaders expansion; random shuffles the Expert leaders into half the deals")
     ap.add_argument("--additional-wonders", action="store_true", help="deal Carthage among the boards, as BGA's additional wonders do")
-    ap.add_argument("--seat-additional", action="store_true", help="the searcher sits at the additional wonder; of the --tables dealt, those without one are left out")
+    ap.add_argument("--edifice", action="store_true", help="play the Edifice expansion, which deals Carthage and Ur among the boards")
+    ap.add_argument("--seat-additional", action="store_true", help="the searcher sits at the additional wonder (Carthage); of the --tables dealt, those without one are left out")
     ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
     ap.add_argument("--worlds", type=int, default=256, help="worlds per candidate")
     # The tie probe (x6a): the policy's pick between close moves was right
@@ -286,7 +287,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args = ap.parse_args(argv)
     args.players = [int(p) for p in args.players.split(",")]
     assert args.candidates >= 1, "--candidates 1 is no search"
-    assert not args.seat_additional or args.additional_wonders, "--seat-additional needs --additional-wonders"
+    assert not args.seat_additional or args.additional_wonders or args.edifice, "--seat-additional needs --additional-wonders or --edifice"
     assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one decision forks too many worlds"
     if args.search_worlds_max:
         assert args.search_worlds_max > args.worlds, "--search-worlds-max is above --worlds"
@@ -576,6 +577,7 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
         threads=observe_threads(),
         leaders=args.leaders,
         additional_wonders=args.additional_wonders,
+        edifice=args.edifice,
     )
     for network in networks:
         action_net.fit_to_tables(network, venv)

@@ -61,6 +61,7 @@ ACTION_FEATURES_V3 = 46  # schema v3's per-action floats
 # The column that is 1 for each kind of leader move, named as ``bga_leaders``
 # logs them (schema_leaders.rs).
 LEADER_COLUMNS = {"wonder": 1, "discard": 2, "keep": 47, "recruit": 48, "entomb": 49}
+LEADERS_FEATURES = (528, 6)  # what VecEnv(leaders=...) appends to a decision and to an action
 PASS_GAIN_FEATURES = 25  # VecEnv(pass_gain=True) appends these: the card's gain to the next holder
 HAND_SEATS = 6  # other seats per hand block, as VecEnv.hands orders them
 HAND_CARDS = 7  # card slots per hand
@@ -384,16 +385,21 @@ def add_pass_gain(model) -> None:
 
 
 def fit_to_tables(model, venv: py7wonders.VecEnv) -> None:
-    """Widen ``model`` to a Leaders ``venv``'s inputs: the leader columns after
-    the observation's and the actions' own, and the leaders' ids after the
-    cards'. The new weights and embeddings start at zero, so a base-game
-    checkpoint plays cards as before and sees a leader only through what it
-    gives. A ``venv`` without leaders leaves the model as it is."""
+    """Widen ``model`` to an expansion ``venv``'s inputs: its columns after
+    the observation's and the actions' own, and its ids after the cards'. The
+    new weights and embeddings start at zero, so a checkpoint plays cards as
+    before and sees a leader, or an Edifice, only through what it gives. The
+    columns stack base, Leaders, Edifice: a base-game network fits any table,
+    a Leaders one those with Leaders and Edifice too. A base-game ``venv``
+    leaves the model as it is."""
     config = model.config
     if config["obs_size"] == venv.observation_size or venv.observation_size == OBSERVATION_FEATURES_V3:
         return
-    assert isinstance(model, ActionScoringNet), "only ActionScoringNet reads leaders"
-    assert config["obs_size"] == OBSERVATION_FEATURES_V3 and config["action_size"] == ACTION_FEATURES_V3, "unexpected input widths"
+    assert isinstance(model, ActionScoringNet), "only ActionScoringNet reads expansions"
+    widths = [(OBSERVATION_FEATURES_V3, ACTION_FEATURES_V3)]
+    if venv.leaders:
+        widths.append((OBSERVATION_FEATURES_V3 + LEADERS_FEATURES[0], ACTION_FEATURES_V3 + LEADERS_FEATURES[1]))
+    assert (config["obs_size"], config["action_size"]) in widths, "a network trained with an expansion this table does not play"
     assert model.belief_head is None, "the belief head's outputs are cards"
     model.state_encoder[0][0] = _insert_inputs(model.state_encoder[0][0], config["obs_size"], venv.observation_size)
     model.action_encoder[0][0] = _insert_inputs(model.action_encoder[0][0], config["action_size"], venv.action_size)

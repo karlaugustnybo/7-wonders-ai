@@ -4,6 +4,7 @@ import copy
 
 import numpy as np
 import py7wonders
+import pytest
 import torch
 
 from py7wonders_ml import action_net
@@ -84,3 +85,31 @@ def test_a_searcher_may_roll_out_with_a_base_game_network():
     args.rollout_bury_model = None
     outcome = play(args, base_model(), Field(["tuned"], [0], ["tuned"]), 3, np.random.default_rng(0))
     assert np.isfinite(outcome.points).all()
+
+
+def edifice_venv(leaders="off"):
+    return py7wonders.VecEnv(num_envs=8, players=4, seed=1, wonder_sides="random", canonical_payments=True, leaders=leaders, edifice=True)
+
+
+@pytest.mark.parametrize("leaders", ["off", "random"])
+def test_a_network_grown_to_edifice_plays_as_before(leaders):
+    # Leaders' columns come before Edifice's, so its networks grow too.
+    base = base_model()
+    action_net.fit_to_tables(base, venv(leaders))
+    grown = copy.deepcopy(base)
+    tables = edifice_venv(leaders)
+    action_net.fit_to_tables(grown, tables)
+    assert grown.config["card_vocab"] == tables.card_vocab_size > base.config["card_vocab"]
+    rows, _ = observe_rows(tables, None, False, 0)
+    with torch.no_grad():
+        obs, features, ids, _ = rows.batch(torch.arange(len(rows)), torch.device("cpu"))
+        old_obs, old_features = obs[:, : base.config["obs_size"]], features[..., : base.config["action_size"]]
+        for before, after in zip(base.heads(old_obs, old_features, ids), grown.heads(obs, features, ids)):
+            torch.testing.assert_close(before, after)
+
+
+def test_a_network_is_refused_at_a_table_without_its_expansion():
+    model = base_model()
+    action_net.fit_to_tables(model, venv())
+    with pytest.raises(AssertionError, match="does not play"):
+        action_net.fit_to_tables(model, edifice_venv())
