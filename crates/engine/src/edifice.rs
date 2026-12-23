@@ -179,6 +179,19 @@ fn is_scoring(effect: &Effect) -> bool {
     )
 }
 
+/// Whether `player` can pay `penalty` in full; if not they take a Debt token.
+pub fn can_pay_penalty(state: &GameState, player: PlayerId, penalty: Penalty) -> bool {
+    let p = state.player(player);
+    match penalty {
+        Penalty::Coins(coins) => p.coins >= coins,
+        Penalty::RemoveCard(color) => p
+            .built_cards
+            .iter()
+            .any(|id| state.card_def(id).color == color),
+        Penalty::LoseVictoryTokens(n) => p.victory_token_count() >= n,
+    }
+}
+
 /// Apply `age`'s penalty when its Edifice is unfinished. Coins are paid at
 /// once; a card or tokens to return become decisions. A player who cannot
 /// pay the full penalty loses nothing and takes a Debt token of the Age
@@ -196,15 +209,7 @@ pub fn apply_penalties(state: &mut GameState, age: Age) -> bool {
         if state.player(player).edifice.pawns[age.index()] > 0 {
             continue;
         }
-        let p = state.player(player);
-        let able = match penalty {
-            Penalty::Coins(coins) => p.coins >= coins,
-            Penalty::RemoveCard(color) => p
-                .built_cards
-                .iter()
-                .any(|id| state.card_def(id).color == color),
-            Penalty::LoseVictoryTokens(n) => p.victory_token_count() >= n,
-        };
+        let able = can_pay_penalty(state, player, penalty);
         let p = state.player_mut(player);
         if !able {
             p.edifice.debts[age.index()] += 1;

@@ -253,7 +253,8 @@ pub fn encode_action_v3(state: &GameState, player: PlayerId, action: &Action, ou
     out.fill(0.0);
     let mut w = Writer { out, at: 0 };
     // v3 predates the Armada and Edifice choices: a pick encodes as all
-    // zeros, and the naval and Edifice parts only through the payment.
+    // zeros, and the naval and Edifice parts only through the payment
+    // (`schema_edifice` adds the Edifice's).
     let Some(card) = action.card() else {
         return;
     };

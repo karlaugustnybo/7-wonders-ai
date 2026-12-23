@@ -40,7 +40,7 @@ use std::sync::Arc;
 
 use content::BaseContent;
 use engine::actions::{
-    Action, PlayerAction, canonical_payments_given, decisions_into, payment_of, same_play,
+    Action, Pick, PlayerAction, canonical_payments_given, decisions_into, payment_of, same_play,
 };
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
@@ -48,6 +48,7 @@ use engine::edifice::EdificeRegistry;
 use engine::leaders::LeaderRegistry;
 use engine::rng::RngState;
 use engine::rules::{LEADERS_STARTING_COINS, advance_decisions, setup_with_leaders};
+use engine::schema_edifice::{self, EDIFICE_ACTION, EDIFICE_OBSERVATION};
 use engine::schema_leaders::{self, LEADER_ACTION, LEADER_OBSERVATION};
 use engine::schema_v3::{
     ACTION_FEATURES_V3, HAND_CARDS_V3, HAND_SEATS_V3, OBSERVATION_SIZE_V3, PASS_GAIN_FEATURES_V3,
@@ -100,6 +101,8 @@ pub struct PyVecEnv {
     leaders: Arc<LeaderRegistry>,
     /// The leaders dealt; None without the expansion.
     leader_deck: Option<LeaderDeck>,
+    /// The Edifices drawn from; empty without the expansion.
+    edifices: Arc<EdificeRegistry>,
     envs: Vec<GameState>,
     /// Seed each table's current game was dealt from.
     seeds: Vec<u64>,
@@ -134,7 +137,7 @@ pub struct PyVecEnv {
 #[pymethods]
 impl PyVecEnv {
     #[new]
-    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false, restart_share=0.0, pass_gain=false, threads=1, leaders="off", additional_wonders=false))]
+    #[pyo3(signature = (num_envs, players=3, seed=0, wonder_sides="day", canonical_payments=false, restart_share=0.0, pass_gain=false, threads=1, leaders="off", additional_wonders=false, edifice=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
@@ -147,6 +150,7 @@ impl PyVecEnv {
         threads: usize,
         leaders: &str,
         additional_wonders: bool,
+        edifice: bool,
     ) -> PyResult<Self> {
         if !(1..=THREADS_MAX).contains(&threads) {
             return Err(PyValueError::new_err(format!(
@@ -184,10 +188,16 @@ impl PyVecEnv {
                 "pass_gain is not defined for leader actions",
             ));
         }
+        if edifice && pass_gain {
+            return Err(PyValueError::new_err(
+                "pass_gain is not defined for an Edifice's picks",
+            ));
+        }
         let content = BaseContent::build();
         let mut config = GameConfig::standard(players);
         config.wonder_sides = crate::parse_wonder_sides(wonder_sides)?;
         config.expansions.additional_wonders = additional_wonders;
+        config.expansions.edifice = edifice;
         if leader_deck.is_some() {
             config.expansions.leaders = true;
             config.starting_coins = LEADERS_STARTING_COINS;
@@ -198,6 +208,11 @@ impl PyVecEnv {
             wonders: content.wonders,
             leaders: content.leaders,
             leader_deck,
+            edifices: if edifice {
+                content.edifice
+            } else {
+                Arc::new(EdificeRegistry::new())
+            },
             envs: Vec::with_capacity(num_envs),
             seeds: Vec::with_capacity(num_envs),
             next_seed: seed,
@@ -250,6 +265,13 @@ impl PyVecEnv {
         self.config.expansions.additional_wonders
     }
 
+    /// Whether the tables play the Edifice expansion, which deals the
+    /// additional wonders too.
+    #[getter]
+    fn edifice(&self) -> bool {
+        self.config.expansions.edifice
+    }
+
     #[getter]
     fn observation_size(&self) -> usize {
         self.widths().observation
@@ -262,7 +284,9 @@ impl PyVecEnv {
 
     #[getter]
     fn card_vocab_size(&self) -> usize {
-        if self.config.expansions.leaders {
+        if self.config.expansions.edifice {
+            schema_edifice::vocab_size(&self.envs[0])
+        } else if self.config.expansions.leaders {
             schema_leaders::vocab_size(&self.envs[0])
         } else {
             card_vocab_size_v3(&self.envs[0])
@@ -533,6 +557,7 @@ impl PyVecEnv {
             wonders: self.wonders.clone(),
             leaders: self.leaders.clone(),
             leader_deck: self.leader_deck,
+            edifices: self.edifices.clone(),
             seeds: tables.iter().map(|&t| self.seeds[t]).collect(),
             next_seed: 0,
             legal: vec![Vec::new(); count * players],
@@ -698,7 +723,7 @@ impl PyVecEnv {
 
     /// Score breakdown of each table's last finished game, int16 bytes
     /// `[E, P, 7]`: civilian, military, treasury, science, commercial
-    /// (guilds and leaders included), wonder, total. Zero until a table finishes; read
+    /// (guilds, leaders and Edifices included), wonder, total. Zero until a table finishes; read
     /// it after the `step` that reports `done`, before that table finishes again.
     fn finished_breakdowns<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         let bytes: Vec<u8> = self.finished.iter().flat_map(|v| v.to_ne_bytes()).collect();
@@ -805,13 +830,14 @@ impl PyVecEnv {
         for p in 0..players {
             let b = score_breakdown(state, p as PlayerId);
             // Guild points are scored with the commercial ones; `guild` stays 0.
-            // Leaders join them, so the categories still add up to the total.
+            // Leaders and Edifices join them, so the categories still add up
+            // to the total.
             let row = [
                 b.civilian,
                 b.military,
                 b.treasury,
                 b.science,
-                b.commercial + b.leader,
+                b.commercial + b.leader + b.edifice,
                 b.wonder,
                 b.total(),
             ];
@@ -837,7 +863,7 @@ impl PyVecEnv {
             self.cards.clone(),
             self.wonders.clone(),
             self.leaders.clone(),
-            Arc::new(EdificeRegistry::new()),
+            self.edifices.clone(),
             Arc::new(BabelTileRegistry::new()),
             Arc::new(GreatProjectRegistry::new()),
             Seed(seed),
@@ -883,18 +909,24 @@ impl PyVecEnv {
     }
 
     fn widths(&self) -> Widths {
+        let expansions = &self.config.expansions;
         let mut widths = Widths {
             observation: OBSERVATION_SIZE_V3,
             action: ACTION_FEATURES_V3,
-            extra: ActionExtra::None,
+            pass_gain: self.pass_gain,
+            leaders: expansions.leaders,
+            edifice: expansions.edifice,
         };
-        if self.config.expansions.leaders {
+        if widths.pass_gain {
+            widths.action += PASS_GAIN_FEATURES_V3;
+        }
+        if widths.leaders {
             widths.observation += LEADER_OBSERVATION;
             widths.action += LEADER_ACTION;
-            widths.extra = ActionExtra::Leaders;
-        } else if self.pass_gain {
-            widths.action += PASS_GAIN_FEATURES_V3;
-            widths.extra = ActionExtra::PassGain;
+        }
+        if widths.edifice {
+            widths.observation += EDIFICE_OBSERVATION;
+            widths.action += EDIFICE_ACTION;
         }
         widths
     }
@@ -918,20 +950,15 @@ enum LeaderDeck {
     Random,
 }
 
-/// Floats per encoded row and per action, v3's plus any blocks after them.
+/// Floats per encoded row and per action: v3's, then the blocks that follow
+/// them, in this order. `pass_gain` never meets an expansion's block.
 #[derive(Clone, Copy)]
 struct Widths {
     observation: usize,
     action: usize,
-    extra: ActionExtra,
-}
-
-/// The block that follows v3's action features.
-#[derive(Clone, Copy)]
-enum ActionExtra {
-    None,
-    PassGain,
-    Leaders,
+    pass_gain: bool,
+    leaders: bool,
+    edifice: bool,
 }
 
 /// A uniform draw in [0, 1).
@@ -1103,11 +1130,8 @@ impl RowEncoding<'_> {
     /// Encode `rows` (ascending, acting) into slices sized for exactly them.
     fn encode(self, rows: &[usize], obs: &mut [f32], features: &mut [f32], ids: &mut [i32]) {
         let players = self.players;
-        let Widths {
-            observation,
-            action: width,
-            extra: block,
-        } = self.widths;
+        let widths = self.widths;
+        let (observation, width) = (widths.observation, widths.action);
         let mut seats = vec![0.0f32; players * SEAT_FEATURES_V3];
         let mut seats_table = usize::MAX;
         let mut at = 0;
@@ -1124,33 +1148,57 @@ impl RowEncoding<'_> {
                 );
                 seats_table = table;
             }
-            let (base, leaders) =
+            let (base, mut blocks) =
                 obs[k * observation..(k + 1) * observation].split_at_mut(OBSERVATION_SIZE_V3);
             encode_observation_from_seats_v3(state, seat, &seats, base);
-            if !leaders.is_empty() {
+            if widths.leaders {
+                let leaders = take(&mut blocks, LEADER_OBSERVATION);
                 schema_leaders::encode_observation(state, seat, leaders);
+            }
+            if widths.edifice {
+                let edifice = take(&mut blocks, EDIFICE_OBSERVATION);
+                schema_edifice::encode_observation(state, seat, edifice);
             }
             for action in &self.legal[row] {
                 let row_features = &mut features[at * width..(at + 1) * width];
-                let (base, extra) = row_features.split_at_mut(ACTION_FEATURES_V3);
-                if let Some(leader) = action.leader() {
-                    ids[at] = schema_leaders::leader_id(state, leader) as i32;
-                } else {
+                let (base, mut blocks) = row_features.split_at_mut(ACTION_FEATURES_V3);
+                ids[at] = action_id(state, action) as i32;
+                if action.leader().is_none() {
                     encode_action_v3(state, seat, action, base);
-                    ids[at] = action_card_id_v3(action) as i32;
                 }
-                match block {
-                    ActionExtra::None => {}
-                    ActionExtra::PassGain => encode_pass_gain_v3(state, seat, action, extra),
-                    ActionExtra::Leaders => {
-                        schema_leaders::encode_action(state, seat, action, base, extra);
-                    }
+                if widths.pass_gain {
+                    let gain = take(&mut blocks, PASS_GAIN_FEATURES_V3);
+                    encode_pass_gain_v3(state, seat, action, gain);
+                }
+                if widths.leaders {
+                    let leaders = take(&mut blocks, LEADER_ACTION);
+                    schema_leaders::encode_action(state, seat, action, base, leaders);
+                }
+                if widths.edifice {
+                    let edifice = take(&mut blocks, EDIFICE_ACTION);
+                    schema_edifice::encode_action(state, seat, action, base, edifice);
                 }
                 at += 1;
             }
         }
         debug_assert_eq!(at, ids.len());
     }
+}
+
+/// The embedding id of `action`: a card's, a leader's, or a returned card's.
+fn action_id(state: &GameState, action: &Action) -> u32 {
+    match action {
+        Action::Leader(play) => schema_leaders::leader_id(state, play.leader()),
+        Action::Choose(Pick::Card(card)) => schema_edifice::removed_id(state, *card),
+        _ => action_card_id_v3(action),
+    }
+}
+
+/// The first `len` floats of `rest`, which keeps the others.
+fn take<'a>(rest: &mut &'a mut [f32], len: usize) -> &'a mut [f32] {
+    let (block, tail) = std::mem::take(rest).split_at_mut(len);
+    *rest = tail;
+    block
 }
 
 fn validate_choices(legal: &[Vec<Action>], choices: &[i32]) -> PyResult<()> {
