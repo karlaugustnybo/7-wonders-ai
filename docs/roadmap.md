@@ -605,6 +605,12 @@ On the test set (B6):
 
 ## Phase 3: Leaders
 
+**Status 2026-12-23.** Done but for the final test. The Leaders network beats
+the base agent (67 to 73 strength at its tables) and plain imitation (94 to 98),
+the people models predict Leaders moves as well as the base game's do theirs,
+and the app plays with both (`docs/models/leaders.md`). Longer self-play no
+longer pays. The test set is still sealed.
+
 **Before any training:**
 - **The expert deck.** It is not modelled (`content/src/leaders.rs`), and
   most BGA Leaders tables use it: about 3,700 of the about 5,500 complete
@@ -638,12 +644,14 @@ validation targets, and the Leaders model cards and test-ledger line exist.
 
 This comes after Leaders (decided 2026-12-18).
 
-**Status 2026-12-22.** The boards are Carthage alone: Ur needs Edifice, Rome
-and Abu Simbel came with Leaders. The engine, the trainer
-(`--additional-wonders`), the converter, the datasets (`additional-v1`,
+**Status 2026-12-23.** Done but for the final test. The boards are Carthage
+alone: Ur needs Edifice, Rome and Abu Simbel came with Leaders. The engine, the
+trainer (`--additional-wonders`), the converter, the datasets (`additional-v1`,
 `leaders-all-v1`), the live tracker and the GPU engine play it; 96% of the
-recorded tables replay to BGA's scores. Open: the fine-tuned agent
-(`aw1-forks` is training) and the people models.
+recorded tables replay to BGA's scores. The fine-tuned agent gains in
+Carthage's seat and ties B-ref elsewhere, so the app uses it there only
+(`docs/models/additional-wonders.md`). A people fit gained nothing; the base
+game's serves. The test set is still sealed.
 
 - **Inventory the boards.** List BGA's additional boards from the snapshot
   and check each against `content`.

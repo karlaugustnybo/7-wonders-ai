@@ -4440,3 +4440,9 @@ Under search, ld4-all-a against ld3-forks-a, both with lpf3-a in the rollouts:
 - **The app** now advises a Leaders game with ld3-forks-a, and with ld4-all-a
   when the user plays Carthage; a base game with B-ref, and with aw1-forks when
   the user plays Carthage. lpf3-a and pf5-a-bref play the other seats.
+
+**Against plain imitation** (`ld1-scratch/first-best.pt`: 5 minutes of copying
+the tuned bot at Leaders tables, agreement 0.84), greedy, 4,096 tables per count
+at 3p / 4p / 7p: ld3-forks-a scores 97.9 / 94.1 / 93.9 at its table (96.1% /
+86.0% / 78.2% wins, 78.3 / 73.9 / 75.8 points to 52.7 / 53.1 / 53.9); it scores
+2.2 / 6.6 / 5.7 at ld3-forks-a's. That was Phase 3's last comparison.
