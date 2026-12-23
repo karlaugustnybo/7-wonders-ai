@@ -94,7 +94,7 @@ import torch  # noqa: E402
 
 import py7wonders  # noqa: E402
 
-from . import action_net, personas  # noqa: E402
+from . import action_net, gpu_engine, personas  # noqa: E402
 from .personas import Persona  # noqa: E402
 from .trainer import (  # noqa: E402
     BRANCH_TABLES_MAX,
@@ -208,6 +208,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--wonder-sides", choices=("day", "night", "random"), default="day", help="boards dealt; random flips a coin per board")
     ap.add_argument("--leaders", choices=LEADER_DECKS, default="off", help="play the Leaders expansion; random shuffles the Expert leaders into half the deals")
     ap.add_argument("--additional-wonders", action="store_true", help="deal Carthage among the boards, as BGA's additional wonders do")
+    ap.add_argument("--seat-additional", action="store_true", help="the searcher sits at the additional wonder; of the --tables dealt, those without one are left out")
     ap.add_argument("--candidates", type=int, default=4, help="1: no search (baseline)")
     ap.add_argument("--worlds", type=int, default=256, help="worlds per candidate")
     # The tie probe (x6a): the policy's pick between close moves was right
@@ -285,6 +286,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args = ap.parse_args(argv)
     args.players = [int(p) for p in args.players.split(",")]
     assert args.candidates >= 1, "--candidates 1 is no search"
+    assert not args.seat_additional or args.additional_wonders, "--seat-additional needs --additional-wonders"
     assert args.candidates * args.worlds <= BRANCH_TABLES_MAX, "one decision forks too many worlds"
     if args.search_worlds_max:
         assert args.search_worlds_max > args.worlds, "--search-worlds-max is above --worlds"
@@ -533,6 +535,7 @@ class Outcome(NamedTuple):
     roles: np.ndarray  # who sat where [tables, players]: -1 the searcher, else a style index (seat_roles)
     seat_rank: np.ndarray  # every seat's rank score [tables, players]
     seat_points: np.ndarray  # every seat's points [tables, players]
+    board: np.ndarray  # the searcher's board, by engine id
 
 
 def play(args, model, field: Field, players: int, rng) -> Outcome:
@@ -540,13 +543,16 @@ def play(args, model, field: Field, players: int, rng) -> Outcome:
 
     ``VecEnv`` holds at most ``ROUND_TABLES_MAX`` tables, so larger counts
     play in rounds. Table ``t`` always gets deal ``DEAL_BASE + t`` and seat
-    ``t % players``, so a run's first N tables match any shorter run's."""
+    ``t % players``, so a run's first N tables match any shorter run's. With
+    ``--seat-additional`` the searcher sits at the additional wonder instead,
+    and tables dealt without one are missing from the results."""
     rounds = [
         play_round(args, model, field, players, start, min(ROUND_TABLES_MAX, args.tables - start), rng)
         for start in range(0, args.tables, ROUND_TABLES_MAX)
     ]
     outcome = Outcome(*(np.concatenate(parts) for parts in zip(*rounds)))
-    assert len(outcome.rank) == args.tables
+    assert len(outcome.rank) == args.tables or args.seat_additional
+    assert len(outcome.rank) > 0, "no table was dealt the additional wonder"
     assert (outcome.breakdown[:, -1] == outcome.points).all(), "breakdown total disagrees with the score"
     searcher = outcome.roles == -1
     assert (searcher.sum(1) == 1).all(), "one searcher per table"
@@ -581,7 +587,12 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
                 action_net.fit_to_tables(network, venv)
     tables = venv.num_envs
     table_index = start + np.arange(tables)
-    roles = seat_roles(field, players, table_index, table_index % players)
+    boards = seat_boards(venv)
+    seat, played = table_index % players, np.ones(tables, bool)
+    if args.seat_additional:
+        additional = np.isin(boards, [board for board, _, _ in py7wonders.additional_boards()])
+        seat, played = additional.argmax(1), additional.any(1)
+    roles = seat_roles(field, players, table_index, seat)
     searcher = roles < 0
     # The random bot's draws depend only on the deals, not on --seed.
     bot_rng = np.random.default_rng(DEAL_BASE + start)
@@ -594,20 +605,22 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
     # Every table plays one deal; tables re-dealt after finishing are ignored.
     started = time.perf_counter()
     for turn in range(64):
-        if not np.isnan(rank).any():
+        if not np.isnan(rank[played]).any():
             break
         # A long arena prints nothing else until it ends; this line shows it is alive.
         if not args.quiet:
-            print(f"    turn {turn}  tables finished {tables - np.isnan(rank).sum()}/{tables}  ({time.perf_counter() - started:.0f} s)", flush=True)
+            print(f"    turn {turn}  tables finished {played.sum() - np.isnan(rank[played]).sum()}/{played.sum()}  ({time.perf_counter() - started:.0f} s)", flush=True)
         rows, seat_index = observe_rows(venv, None, half=False, hand_slots=hand_slots)
         choices = np.full(tables * players, -1, np.int32)
-        mine = searcher[seat_index]
+        choices[seat_index] = 0  # tables left out take any legal move, so they cost no search
+        played_row = played[seat_index // players]
+        mine = searcher[seat_index] & played_row
         for style_index, style in enumerate(field.styles):
-            theirs = np.nonzero(roles[seat_index] == style_index)[0]
+            theirs = np.nonzero((roles[seat_index] == style_index) & played_row)[0]
             if len(theirs) == 0:
                 continue
             if isinstance(style, Spoiler):
-                target = (start + seat_index[theirs] // players) % players  # the searcher's seat
+                target = seat[seat_index[theirs] // players]  # the searcher's seat
                 choices[seat_index[theirs]] = spoil(args, style, venv, rows, seat_index, theirs, target, bot_rng)
             elif isinstance(style, Planner):
                 choices[seat_index[theirs]] = plan(args, style, venv, rows, seat_index, theirs, bot_rng)
@@ -617,15 +630,23 @@ def play_round(args, model, field: Field, players: int, start: int, count: int, 
         done, rank_score, scores = step(venv, choices)
         finished = np.frombuffer(venv.finished_breakdowns(), np.int16).reshape(tables, players, len(BREAKDOWN))
         for e in np.nonzero(done & np.isnan(rank))[0]:
-            seat = (start + e) % players
-            rank[e] = rank_score[e, seat]
-            points[e] = scores[e, seat]
-            others[e] = (scores[e].sum() - scores[e, seat]) / (players - 1)
-            breakdown[e] = finished[e, seat]
+            rank[e] = rank_score[e, seat[e]]
+            points[e] = scores[e, seat[e]]
+            others[e] = (scores[e].sum() - scores[e, seat[e]]) / (players - 1)
+            breakdown[e] = finished[e, seat[e]]
             seat_rank[e] = rank_score[e]
             seat_points[e] = scores[e]
-    assert not np.isnan(rank).any(), "a table did not finish"
-    return Outcome(rank, points, others, breakdown, roles.reshape(tables, players), seat_rank, seat_points)
+    assert not np.isnan(rank[played]).any(), "a table did not finish"
+    board = boards[np.arange(tables), seat]
+    outcome = Outcome(rank, points, others, breakdown, roles.reshape(tables, players), seat_rank, seat_points, board)
+    return Outcome(*(column[played] for column in outcome))
+
+
+def seat_boards(venv) -> np.ndarray:
+    """Every seat's board, by engine id [tables, players]."""
+    words = np.frombuffer(venv.export_states(), np.int32).reshape(venv.num_envs, -1)
+    first = gpu_engine.HEADER_WORDS
+    return words[:, first : first + venv.players * gpu_engine.SEAT_WORDS : gpu_engine.SEAT_WORDS].copy()
 
 
 def seat_roles(field: Field, players: int, table_index: np.ndarray, seat: np.ndarray) -> np.ndarray:

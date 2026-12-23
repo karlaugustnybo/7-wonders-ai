@@ -3004,7 +3004,7 @@ def expansion_strength(model: ActionScoringNet, opponent: str, leaders: str, add
     candidate = copy.deepcopy(model).eval()
     other = copy.deepcopy(champion(opponent)).to(device_of(model))
     field = search_arena.Field([personas.Persona(other)], [0], [opponent])
-    greedy = argparse.Namespace(candidates=1, wonder_sides="random", leaders=leaders, additional_wonders=additional_wonders, tables=EXPANSION_EVAL_TABLES, quiet=True)
+    greedy = argparse.Namespace(candidates=1, wonder_sides="random", leaders=leaders, additional_wonders=additional_wonders, seat_additional=False, tables=EXPANSION_EVAL_TABLES, quiet=True)
     rng = np.random.default_rng(0)
     ranks = [search_arena.play(greedy, candidate, field, players, rng).rank.mean() for players in (3, 7)]
     return 100 * float(np.mean(ranks))
