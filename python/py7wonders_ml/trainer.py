@@ -106,14 +106,14 @@ def main(argv: list[str] | None = None) -> None:
         return
     if argv[:1] in (["real-regret"], ["synthetic-val"]):
         # A measurement: the search judged on exported BGA games, or on
-        # synthetic games with known hands, its decisions in regret.json
-        # inside the run folder.
+        # synthetic games with known hands, its decisions game by game in
+        # regret/ inside the run folder.
         from . import real_regret, synthetic_val
 
         rest = argv[1:]
         out = Path(rest[rest.index("--out") + 1])
         out.mkdir(parents=True, exist_ok=True)
-        rest[rest.index("--out") + 1] = str(out / "regret.json")
+        rest[rest.index("--out") + 1] = str(out / "regret")
         if argv[0] == "real-regret":
             real_regret.main(["judge", *rest])
         else:

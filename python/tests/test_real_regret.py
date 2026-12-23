@@ -4,7 +4,7 @@ import numpy as np
 import py7wonders
 import pytest
 
-from py7wonders_ml import action_net, personas, real_regret, split, synthetic_val
+from py7wonders_ml import action_net, personas, real_regret, split, synthetic_val, val_rating
 from py7wonders_ml.tracker_api import ADDITIONAL_BOARDS
 
 
@@ -63,3 +63,20 @@ def test_each_seat_is_judged_once_by_its_own_advisor(monkeypatch):
     calls.clear()
     real_regret.judge_game_wide(args, "usual", game, 1, None)
     assert calls == [("usual", 1, [0, 1])]
+
+
+def test_every_judged_game_is_a_file_of_its_own_and_reads_back(tmp_path):
+    # One growing file filled the hub: each ten-minute mirror stored all of it again.
+    args = type("Args", (), {})()
+    args.out = str(tmp_path / "regret")
+    args.held_ruler = object()  # a network, which JSON cannot hold
+    real_regret.write_game(args, "val", 7, [{"game": 7, "seat": 0}, {"game": 7, "seat": 1}])
+    first = (tmp_path / "regret/game-0007.json").stat().st_mtime_ns
+    real_regret.write_game(args, "val", 12, [])
+    real_regret.write_game(args, "val", 100, [{"game": 100, "seat": 2}])
+    assert (tmp_path / "regret/game-0007.json").stat().st_mtime_ns == first
+    assert [d["game"] for d in val_rating.stream_decisions(tmp_path / "regret")] == [7, 7, 100]
+    assert list(val_rating.stream_decisions(tmp_path / "regret/game-0007.json")) == [{"game": 7, "seat": 0}, {"game": 7, "seat": 1}]
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(AssertionError, match="no judged games"):
+        next(val_rating.stream_decisions(tmp_path / "empty"))

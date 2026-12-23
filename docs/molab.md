@@ -141,6 +141,12 @@ A run ends with the log line `done; best quick strength X; checkpoints in ...`.
 Rough timing: 200 selfplay iterations at `--num-envs 256` take about
 10 minutes, quick-arena evals included. An eval plays all its games at once and batches the network on the training device; the old one-game-at-a-time eval took about 270 s per check on a busy molab server.
 
+The private repo holds at most 100 GB, counting every old version of every
+file. When it is full, uploads fail with "Private storage limit reached" in
+`train.log`, and runs lose their results when the server stops (2026-12-23).
+So a run must not rewrite a large file: write new files instead, as
+`real_regret` does with one per game.
+
 ## Getting results without the browser
 
 `hub_sync` uploads `best.pt`, `latest.pt`, `train.log` and `command.txt`

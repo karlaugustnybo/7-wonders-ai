@@ -65,7 +65,7 @@ SCALES = np.arange(100.0, 2001.0, 10.0)
 def main() -> None:
     ap = argparse.ArgumentParser(prog="py7wonders_ml.val_rating")
     ap.add_argument("games", type=Path, help="real_regret export of the split (e.g. base-v2-val-games.json.gz)")
-    ap.add_argument("regret", type=Path, help="real_regret judge output on those games")
+    ap.add_argument("regret", type=Path, help="real_regret judge output on those games: its folder, or one file")
     ap.add_argument("--z", type=float, default=1.0, help="the app's gate (real_regret_analysis --z)")
     ap.add_argument("--boot", type=int, default=500)
     ap.add_argument("--advisor", help="a wide judge's pick variant, e.g. top8@256, or K@W[zG] from its pick statistics")
@@ -135,7 +135,15 @@ def elo_check(pairs: np.ndarray, rng, boot: int) -> None:
 
 
 def stream_decisions(path: Path) -> Iterator[dict]:
-    """The judge output's decisions one at a time; the whole list as objects would not fit in 4 GB."""
+    """The judge output's decisions one at a time; the whole list as objects would not fit in 4 GB.
+
+    ``path`` is the judge's folder, one file per game, or a single file, as runs before 2026-12-23 wrote."""
+    if path.is_dir():
+        files = sorted(path.glob("*.json"))
+        assert files, f"no judged games in {path}"
+        for file in files:
+            yield from stream_decisions(file)
+        return
     text = path.read_text()
     marker = '"decisions": ['
     position = text.index(marker) + len(marker)

@@ -2,7 +2,7 @@
 
 usage: cd python && uv run python -m py7wonders_ml.real_regret export \\
            --snapshot ../data/bga-snapshots/2026-12-18 --dataset base-v2 --split val --out GAMES.json.gz
-       cd python && uv run python -m py7wonders_ml.real_regret judge --games GAMES.json.gz --out OUT.json \\
+       cd python && uv run python -m py7wonders_ml.real_regret judge --games GAMES.json.gz --out DIR \\
            [--worlds 64] [--candidates 4] [--games-max N] [--skip N] [--minutes M]
            [--model PATH] [--rollouts SPEC] [--continuation y5|people] [--device cpu|cuda]
            [--pick-candidates 8 --pick-worlds 256 --rollout-device gpu]
@@ -18,7 +18,9 @@ does (y5 advising, ``--rollouts`` in the other seats, common random numbers
 from that seat's view), the network's top moves plus the move the person
 made. Per decision it saves each searched move's per-world rank score and
 points, which one the person played, the network's value, and the seat's real
-final points and rank. Games are numbered, seats are indices.
+final points and rank. Games are numbered, seats are indices. ``--out`` is a folder
+with one file per game: a stopped run keeps every finished game, and the hub
+mirror stores each once. ``val_rating.stream_decisions`` reads the folder.
 
 ``--rollouts`` is a field spec with one persona (``search_arena.load_field``:
 ``PATH@T`` or ``PATH@T^WEIGHT:ANCHOR``). ``--continuation`` picks who plays
@@ -165,23 +167,37 @@ def judge(args) -> None:
     advisor = Advisor(model, opponents)
     additional = advisor if args.additional_model is None else load_additional(args)
     rng = np.random.default_rng(0)
-    records = []  # one dict per searched decision
+    decisions = 0
     start = time.time()
     games = exported["games"][args.skip : args.skip + args.games_max]
     for number, game in enumerate(games, start=args.skip + 1):
         if args.pick_candidates:
-            records.extend(judge_game_wide(args, advisor, game, number, rng, additional=additional))
+            records = judge_game_wide(args, advisor, game, number, rng, additional=additional)
         else:
-            records.extend(judge_game(args, model, opponents, game, number, rng))
-        print(f"game {number} ({len(game['wonders'])}p) done: {len(records)} decisions, {time.time() - start:.0f} s", flush=True)
-        # Atomic, after every game: a stopped run keeps the last complete file.
-        partial = args.out + ".tmp"
-        with open(partial, "w") as f:
-            json.dump({"args": {k: v for k, v in vars(args).items() if k != "held_ruler"}, "split": exported["split"], "decisions": records}, f)
-        os.replace(partial, args.out)
+            records = judge_game(args, model, opponents, game, number, rng)
+        write_game(args, exported["split"], number, records)
+        decisions += len(records)
+        print(f"game {number} ({len(game['wonders'])}p) done: {decisions} decisions, {time.time() - start:.0f} s", flush=True)
         if 0 < args.minutes <= (time.time() - start) / 60:
             print(f"stopping after {args.minutes} minutes", flush=True)
             break
+
+
+def write_game(args, split: str, number: int, records: list[dict]) -> None:
+    """One game's decisions, one dict each, as a file of its own in ``args.out``.
+
+    Never one growing file: ``hub_sync`` uploads a changed file whole and the
+    hub keeps every version, which once filled its 100 GB."""
+    folder = Path(args.out)
+    folder.mkdir(parents=True, exist_ok=True)
+    partial = folder / f"game-{number:04d}.tmp"
+    with open(partial, "w") as f:
+        json.dump({"args": public_args(args), "split": split, "decisions": records}, f)
+    os.replace(partial, partial.with_suffix(".json"))
+
+
+def public_args(args) -> dict:
+    return {k: v for k, v in vars(args).items() if k != "held_ruler"}
 
 
 def load_additional(args) -> Advisor:

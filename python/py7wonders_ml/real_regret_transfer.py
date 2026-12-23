@@ -1,7 +1,6 @@
 """Does each kind of mistake cost real points? Seat-level regression of real
 points relative to the table on the seat's regret per group (relative to the
 table), bootstrapped by game. usage: cd python && uv run python -m py7wonders_ml.real_regret_transfer SEARCH.json MOVES.json"""
-import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -9,10 +8,12 @@ from pathlib import Path
 import numpy as np
 import py7wonders
 
+from py7wonders_ml.val_rating import stream_decisions
+
 cards, _ = py7wonders.catalog()
 colour = {c[0]: c[3] for c in cards}
-search = json.loads(Path(sys.argv[1]).read_text())["decisions"]
-moves = {(d["game"], d["seat"], d["turn"]): d for d in json.loads(Path(sys.argv[2]).read_text())["decisions"]}
+search = list(stream_decisions(Path(sys.argv[1])))
+moves = {(d["game"], d["seat"], d["turn"]): d for d in stream_decisions(Path(sys.argv[2]))}
 rng = np.random.default_rng(0)
 
 def advice_index(rank, points, top):

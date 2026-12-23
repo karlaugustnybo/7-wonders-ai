@@ -28,6 +28,7 @@ import torch
 
 from py7wonders_ml import action_net, bga_games, resources
 from py7wonders_ml.tracker_api import network_moves
+from py7wonders_ml.val_rating import stream_decisions
 
 WIDTH = 5  # y5's top 4 plus the person's move
 TOP = 4  # real_regret's --candidates in the runs this reads
@@ -56,8 +57,7 @@ def main(argv: list[str] | None = None) -> None:
 
 def compact(source: Path, target: Path) -> None:
     """The fields ``fit`` reads from one regret file, padded to ``WIDTH`` moves."""
-    with open(source) as f:
-        decisions = json.load(f)["decisions"]
+    decisions = list(stream_decisions(source))
     n = len(decisions)
     key = np.zeros((n, 3), np.int64)
     searched = np.full((n, WIDTH), -1, np.int64)

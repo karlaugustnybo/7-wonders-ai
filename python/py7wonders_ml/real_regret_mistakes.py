@@ -10,12 +10,13 @@ search advised), a move's type being its kind and, for builds, the card's
 colour; then by card.
 """
 import argparse
-import json
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import py7wonders
+
+from py7wonders_ml.val_rating import stream_decisions
 
 ap = argparse.ArgumentParser()
 ap.add_argument("search")
@@ -31,8 +32,8 @@ name = {c[0]: c[1] for c in cards}
 age = {c[0]: c[2] for c in cards}
 colour = {c[0]: c[3] for c in cards}
 
-search = json.loads(Path(args.search).read_text())["decisions"]
-moves = {(d["game"], d["seat"], d["turn"]): d for d in json.loads(Path(args.moves).read_text())["decisions"]}
+search = list(stream_decisions(Path(args.search)))
+moves = {(d["game"], d["seat"], d["turn"]): d for d in stream_decisions(Path(args.moves))}
 
 
 def advice_index(rank, points, top, z_min):

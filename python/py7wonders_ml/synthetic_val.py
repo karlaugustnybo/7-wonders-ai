@@ -1,6 +1,6 @@
 """Can the val judge see past the spectator's missing cards? A synthetic control.
 
-usage: cd python && uv run python -m py7wonders_ml.synthetic_val --out OUT.json \\
+usage: cd python && uv run python -m py7wonders_ml.synthetic_val --out DIR \\
            --people SPEC --variant true|lowest|seeded [--games 125] [--skip 0] [--seed 0] \\
            [the wide judge's options: --model --rollouts --ruler-rollouts --worlds --pick-candidates ...]
        on molab: trainer synthetic-val ... (--out is the run folder)
@@ -15,7 +15,7 @@ wide judge then scores the same decisions on one of three tables:
 (a uniform guess, ``--fill-seed``). The games and the judge's random numbers
 depend only on ``--seed`` and the game's number, so the three variants run
 as separate jobs and pair game by game. ``val_rating`` reads the output with
-``--games`` set to the companion ``games.json.gz`` this writes (every seat
+``--games`` set to ``DIR-games.json.gz``, which this writes too (every seat
 rated 1500).
 
 ``--people pikl@LAMBDA:SPEC`` seats ``search_arena``'s planner instead, with
@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> None:
 def judge(args, model, people, opponents) -> None:
     advisor = real_regret.Advisor(model, opponents)
     out = Path(args.out)
-    games, records = [], []
+    games, decisions = [], 0
     start = time.time()
     for number in range(args.skip + 1, args.skip + args.games + 1):
         game_rng = np.random.default_rng([args.seed, number])
@@ -120,10 +120,11 @@ def judge(args, model, people, opponents) -> None:
         # The judge's random numbers depend on the game alone, so the variants pair.
         judge_rng = np.random.default_rng([args.seed, number, 1])
         true_states = states if args.variant == "true" else None
-        records.extend(real_regret.judge_game_wide(args, advisor, game, number, judge_rng, states=true_states))
-        print(f"game {number} ({len(game['wonders'])}p) done: {len(records)} decisions, {time.time() - start:.0f} s", flush=True)
-        write_atomic(out, {"args": public_args(args), "split": "synthetic", "decisions": records})
-        write_games(out.with_name(out.stem + "-games.json.gz"), games, args.skip)
+        records = real_regret.judge_game_wide(args, advisor, game, number, judge_rng, states=true_states)
+        real_regret.write_game(args, "synthetic", number, records)
+        decisions += len(records)
+        print(f"game {number} ({len(game['wonders'])}p) done: {decisions} decisions, {time.time() - start:.0f} s", flush=True)
+        write_games(out.with_name(out.name + "-games.json.gz"), games, args.skip)
         if 0 < args.minutes <= (time.time() - start) / 60:
             print(f"stopping after {args.minutes} minutes", flush=True)
             break
@@ -282,13 +283,6 @@ def is_discard_build(plays: list[dict]) -> bool:
     return any(discard)
 
 
-def write_atomic(path: Path, body: dict) -> None:
-    partial = path.with_suffix(".tmp")
-    with open(partial, "w") as f:
-        json.dump(body, f)
-    os.replace(partial, path)
-
-
 def write_games(path: Path, games: list[dict], skip: int) -> None:
     """The games as ``real_regret export`` writes them, padded so that game
     number n (1-based, as the judge numbers it) sits at index n - 1."""
@@ -304,10 +298,6 @@ def strip_free(step: dict) -> dict:
     if "plays" not in step:
         return step
     return {**step, "plays": [{k: v for k, v in p.items() if k != "free"} for p in step["plays"]]}
-
-
-def public_args(args) -> dict:
-    return {k: v for k, v in vars(args).items() if k != "held_ruler"}
 
 
 if __name__ == "__main__":

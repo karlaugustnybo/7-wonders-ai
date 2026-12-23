@@ -12,11 +12,12 @@ one point per point of regret relative to the table's seats (slope -1).
 """
 import argparse
 import itertools
-import json
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+
+from py7wonders_ml.val_rating import stream_decisions
 
 ap = argparse.ArgumentParser()
 ap.add_argument("results")
@@ -24,7 +25,7 @@ ap.add_argument("--z", type=float, default=1.0)
 ap.add_argument("--boot", type=int, default=2000)
 args = ap.parse_args()
 
-decisions = json.loads(Path(args.results).read_text())["decisions"]
+decisions = list(stream_decisions(Path(args.results)))
 rng = np.random.default_rng(0)
 
 
