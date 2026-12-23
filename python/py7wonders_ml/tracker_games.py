@@ -48,6 +48,10 @@ def main(argv: list[str] | None = None) -> None:
     print(json.dumps(dump(json.loads(path.read_text())), indent=1))
 
 
+# Leaders have ids of their own; the Expert deck holds the standard one.
+LEADERS = {leader: name for leader, name, *_ in py7wonders.leader_catalog(expert=True)[0]}
+
+
 def dump(record: dict) -> dict:
     """The saved ``record`` with card, board and seat names filled in."""
     game = record["game"]
@@ -62,10 +66,17 @@ def dump(record: dict) -> dict:
     steps = []
     for index, step in enumerate(game["steps"]):
         entry: dict = {"step": index, "type": step["type"], "turn": turns.get(index)}
-        if step["type"] == "turn":
-            entry["hand"] = None if step.get("hand") is None else [cards[c] for c in step["hand"]]
+        if step["type"] in ("turn", "recruit", "leader_power"):
+            held = cards if step["type"] == "turn" else LEADERS
+            entry["hand"] = None if step.get("hand") is None else [held[c] for c in step["hand"]]
             entry["plays"] = {names[p["seat"]]: play_text(p, cards, names) for p in step["plays"]}
+            if step.get("drawn"):
+                entry["drawn"] = [LEADERS[leader] for leader in step["drawn"]]
             played = next((p for p in step["plays"] if p["seat"] == viewer), None)
+        elif step["type"] == "draft":
+            entry["hand"] = [LEADERS[leader] for leader in step["hand"]]
+            played = {"kind": "keep", "leader": step["keep"], "seat": viewer}
+            entry["plays"] = {names[viewer]: play_text(played, cards, names)}
         else:
             entry["play"] = {k: v for k, v in step.items() if k != "type"}
             played = None
@@ -105,7 +116,10 @@ def decision_text(decision: dict, played: dict | None, cards: dict[int, str], na
 
 
 def same_move(action: dict, play: dict) -> bool:
-    return action["kind"] == play["kind"] and action["card"] == play["card"] and action["left"] == play["left"] and action["right"] == play["right"]
+    # A leader's move has no card, a card's no leader, and a draft pick no payment.
+    if action["kind"] != play["kind"] or action["card"] != play.get("card") or action.get("leader") != play.get("leader"):
+        return False
+    return action["left"] == play.get("left", 0) and action["right"] == play.get("right", 0)
 
 
 def action_text(action: dict, cards: dict[int, str], names: list[str], viewer: int) -> str:
@@ -117,7 +131,10 @@ def action_text(action: dict, cards: dict[int, str], names: list[str], viewer: i
 
 
 def play_text(play: dict, cards: dict[int, str], names: list[str]) -> str:
-    card = "?" if play.get("card") is None else cards[play["card"]]
+    if play.get("leader") is not None:
+        card = LEADERS[play["leader"]]
+    else:
+        card = "?" if play.get("card") is None else cards[play["card"]]
     players = len(names)
     seat = play["seat"]
     paid = [f"{coins} to {names[(seat + side) % players]}" for side, coins in ((1, play.get("left", 0)), (-1, play.get("right", 0))) if coins]
