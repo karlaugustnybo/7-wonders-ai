@@ -302,7 +302,7 @@ impl PyVecEnv {
     /// GPU engine (`crate::gpu_export` has the layout), which continues the
     /// games, RNG stream included, exactly as this env would.
     fn export_states<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        let words = crate::gpu_export::state_words(self.players(), self.config.expansions.leaders);
+        let words = crate::gpu_export::state_words(self.players(), self.config.expansions);
         let mut out = vec![0i32; self.envs.len() * words];
         for ((env, &retired), chunk) in self
             .envs

@@ -57,17 +57,25 @@ def test_games_finish_and_every_choice_is_shown(players, leaders):
     assert (picks > 0).all(), f"Ur's Age, a card and tokens: {picks}"
 
 
-def test_the_moves_of_one_choice_never_look_alike():
-    venv = make(players=5, num_envs=64)
+@pytest.mark.parametrize("leaders", ["off", "random"])
+def test_the_moves_of_one_choice_never_look_alike(leaders):
+    """With leaders, a recruitment's stages may join the coming Age's Edifice too."""
+    venv = make(players=5, num_envs=64, leaders=leaders)
+    act_at = BASE_ACTION + LEADERS_ACTION * (leaders != "off")
+    recruits_joining = 0
     rng = np.random.default_rng(1)
     for _ in range(60):
         counts, _, features, ids = observe(venv)
+        if leaders != "off":
+            recruits = features[:, BASE_ACTION : act_at].any(axis=1)
+            recruits_joining += int((recruits & (features[:, act_at + JOINS] == 1)).sum())
         ends = np.cumsum(counts)
         for start, end in zip(ends - counts, ends):
             rows = {(int(i), row.tobytes()) for i, row in zip(ids[start:end], features[start:end])}
             assert len(rows) == end - start
         choices = np.where(counts > 0, rng.integers(0, np.maximum(counts, 1)), -1).astype(np.int32)
         venv.step(choices.tobytes())
+    assert (recruits_joining > 0) == (leaders != "off")
 
 
 @pytest.mark.parametrize("agent", ["greedy", "heuristic", "tuned"])

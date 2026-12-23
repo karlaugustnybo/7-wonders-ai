@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import weakref
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -21,25 +22,26 @@ from torch import nn
 import py7wonders
 
 from .action_net import ActionScoringNet
+from .gpu_edifice import EdificeContent, EdificeEngine
 from .gpu_engine import (
+    ACTION_FEATURES,
     COL_COINS,
     COL_PAYMENT,
     COL_VP_CONDITIONAL,
-    OBSERVATION_SIZE,
     PHASE_OVER,
     PILE_MAX,
     STAGES_MAX,
     VERB_DISCARD,
     VERB_WONDER,
-    VERB_WONDER_SECOND,
     Content,
     Engine,
     Legal,
     State,
+    takes_second,
 )
 from .gpu_leaders import LeadersContent, LeadersEngine
 
-STEPS_MAX = 64  # a base game takes 18-24 steps from the start, Leaders up to ~35; the bound only guards a stall
+STEPS_MAX = 64  # a base game takes 18-24 steps from the start, Leaders up to ~35, Edifice up to 9 more to pick; the bound only guards a stall
 # Legal (seat, slot) pairs scored per network pass. A 32768-table batch has
 # about 2M; scored at once, each [pairs, hidden] float32 tensor took 1 GiB and
 # a process peaked near 10 GB, which the caching allocator then keeps, so a
@@ -107,15 +109,16 @@ class GreedyPolicy:
         """Fold the action encoder's first layer over the static features.
 
         A drafting action's features are its card and verb's static row, the
-        stage's row for a Wonder stage, and 8 columns that depend on the
-        table (`Engine.action_dynamic`). The first layer is linear, so it is
-        a table lookup per (card, verb) and per (Wonder, stage) plus an
-        [8, H] product, and no [.., 46] feature tensor is built.
+        stage's row for a Wonder stage, and the columns that depend on the
+        table (`Engine.action_dynamic`): 8, then an expansion's own. The first
+        layer is linear, so it is a table lookup per (card, verb) and per
+        (Wonder, stage) plus a small product, and no feature tensor is built.
         """
         dynamic = [COL_VP_CONDITIONAL, COL_COINS, *range(COL_PAYMENT, COL_PAYMENT + 6)]
         assert COL_PAYMENT + 6 <= self.width, "payment columns close the card features"
+        assert content.ACTION_EXTRA in (0, self.width - ACTION_FEATURES), "the network reads this game's own columns"
         # A Leaders network's columns past these are zero for cards.
-        weight = self.weight_features.float()[: COL_PAYMENT + 6]  # [46, H]
+        weight, weight_extra = self.weight_features.float().split([ACTION_FEATURES, self.width - ACTION_FEATURES])
         static = content.act_static.clone()  # [cards, verbs, 46]
         stages = content.stage_feat.clone()  # [board rows, stages, 46]
         self.verbs, self.slots, self.stage_second = content.verbs, content.slots, content.stage_second
@@ -129,7 +132,7 @@ class GreedyPolicy:
         assert card_table.shape[0] > content.num_cards, "the vocabulary covers the base cards"
         self.slot_table = (card_table[1 : 1 + content.num_cards].unsqueeze(1) + static @ weight).to(self.dtype)
         self.stage_table = (stages @ weight).to(self.dtype)
-        self.weight_dynamic = weight[dynamic].contiguous().to(self.dtype)
+        self.weight_dynamic = torch.cat([weight[dynamic], weight_extra[: content.ACTION_EXTRA].to(weight.device)]).to(self.dtype)
 
     def state(self, obs: torch.Tensor) -> torch.Tensor:
         """The state encoding [B, H] (float32) of observations [B, D]."""
@@ -183,8 +186,8 @@ class GreedyPolicy:
         card = state.hand.reshape(b, -1)[row, slot // self.verbs]
         stage = state.stages.clamp(max=STAGES_MAX).reshape(b)[row]
         wonder = state.wonder.reshape(b)[row]
-        if self.verbs > VERB_WONDER_SECOND:
-            wonder = torch.where(verb == VERB_WONDER_SECOND, self.stage_second[wonder, stage], wonder)
+        if self.verbs > VERB_WONDER + 1:  # some boards here have a stage with two effects
+            wonder = torch.where(takes_second(verb), self.stage_second[wonder, stage], wonder)
         a = torch.addmm(self.slot_table[card, verb], dynamic.reshape(b, self.slots, -1)[row, slot].to(self.dtype), self.weight_dynamic)
         a = torch.where((verb >= VERB_WONDER).unsqueeze(1), a + self.stage_table[wonder, stage], a)
         a = _run(self.action_rest, a).relu_()
@@ -279,10 +282,11 @@ class MixedPolicy:
         own = torch.log_softmax((logits / scale).masked_fill(~mask, -torch.inf), 1)
         other = self.policies[self.bury].draft_logits(h, state, legal, dynamic, seats).float()
         verbs = self.policies[self.bury].verbs
-        # A stage is one kind of move, whichever of its effects it takes.
-        verb = (torch.arange(logits.shape[1], device=logits.device) % verbs).clamp(max=VERB_WONDER)
+        verb = torch.arange(logits.shape[1], device=logits.device) % verbs
+        # A stage is one kind of move whichever of its effects it takes, and another when it joins an Edifice.
+        verb = torch.where(takes_second(verb), verb - 1, verb)
         mixed = own
-        for kind in (VERB_DISCARD, VERB_WONDER):
+        for kind in (VERB_DISCARD, *range(VERB_WONDER, verbs, 2)):
             inside = mask & (verb == kind)
             # A row with no move of this kind selects nothing here, so its NaNs never land.
             share = torch.logsumexp(own.masked_fill(~inside, -torch.inf), 1, keepdim=True)
@@ -367,11 +371,23 @@ def choose(engine: Engine, state: State, d, legal, policy: GreedyPolicy) -> torc
 
 # -- search backend ------------------------------------------------------------
 
-# Card content per (device, Leaders, additional wonders), engines per those and
-# the player count, and policies per network, its extra columns and the
-# additional wonders, built on first use.
-_CONTENTS: dict[tuple[str, bool, bool], Content] = {}
-_ENGINES: dict[tuple[str, int, bool, bool], Engine] = {}
+class Expansions(NamedTuple):
+    """What a table plays beside the base game."""
+
+    leaders: bool = False
+    additional_wonders: bool = False
+    edifice: bool = False
+
+    @classmethod
+    def of(cls, venv: py7wonders.VecEnv) -> Expansions:
+        return cls(venv.leaders, venv.additional_wonders, venv.edifice)
+
+
+# Card content per device and expansions, engines per those and the player
+# count, and policies per network, its extra columns and the expansions, built
+# on first use.
+_CONTENTS: dict[tuple[str, Expansions], Content] = {}
+_ENGINES: dict[tuple[str, int, Expansions], Engine] = {}
 _POLICIES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
@@ -428,24 +444,23 @@ def rollout_results(
     assert bury is None or personas is not None, "the bury network picks persona seats' buried cards"
     assert soft >= 0, "a soft score's noise is not negative"
     players = branches[0].players
-    leaders, additional_wonders = branches[0].leaders, branches[0].additional_wonders
+    expansions = Expansions.of(branches[0])
     assert all(branch.players == players for branch in branches), "one batch has one player count"
-    assert all(branch.leaders == leaders for branch in branches), "one batch plays one game"
-    assert all(branch.additional_wonders == additional_wonders for branch in branches), "one batch deals one set of boards"
+    assert all(Expansions.of(branch) == expansions for branch in branches), "one batch plays one game"
     # concatenate copies, so torch gets a writable array.
     words = np.concatenate([np.frombuffer(branch.export_states(), np.int32).reshape(branch.num_envs, -1) for branch in branches])
     assert len(words) == len(seats), "one root seat per table"
     device = next(model.parameters()).device
-    engine = _engine(device, players, leaders, additional_wonders)
+    engine = _engine(device, players, expansions)
     with torch.no_grad():
         state = engine.from_words(torch.from_numpy(words))
         roots = torch.as_tensor(seats, dtype=torch.int64, device=device)
         choice = forced_choices(engine, state, roots, torch.as_tensor(forced, device=device), torch.as_tensor(counts, device=device))
         if personas is None and temperature == 0 and own is None:
-            policy = _policy(model, None, additional_wonders)
+            policy = _policy(model, None, expansions)
         else:
             assert rng is not None, "sampled seats draw their seed from a generator"
-            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)), own, roots_persona, bury, additional_wonders)
+            policy = mixed_policy(model, personas, continuation, temperature, roots, players, int(rng.integers(2**62)), own, roots_persona, bury, expansions)
         # Read before play_out moves the state on.
         turns_left = (2 - state.age) * 6 + (7 - state.turn).clamp_min(1)
         result = play_out(engine, state, policy, choice)
@@ -487,7 +502,7 @@ def mixed_policy(
     own: ActionScoringNet | None = None,
     roots_persona: bool = False,
     bury: ActionScoringNet | None = None,
-    additional_wonders: bool = False,
+    expansions: Expansions = Expansions(),
 ) -> MixedPolicy:
     """`rollout_values`' seats as a `MixedPolicy`: persona 0, `own` (or
     `model`) greedy, at the roots, unless `roots_persona`; persona 1 +
@@ -525,7 +540,7 @@ def mixed_policy(
     generator = torch.Generator(device=device)
     generator.manual_seed(seed)
     bury_index = None if bury is None else index_of(networks, bury)
-    return MixedPolicy([_policy(network, extra, additional_wonders) for network, extra in networks], weights.to(device), temperatures.to(device), who, generator, bury_index)
+    return MixedPolicy([_policy(network, extra, expansions) for network, extra in networks], weights.to(device), temperatures.to(device), who, generator, bury_index)
 
 
 def index_of(networks: list, model: ActionScoringNet) -> int:
@@ -545,33 +560,34 @@ def share_device(device: str | torch.device) -> None:
         torch.cuda.set_per_process_memory_fraction(GPU_MEMORY_SHARE_MAX, index)
 
 
-def _engine(device: torch.device, players: int, leaders: bool, additional_wonders: bool) -> Engine:
-    key = (str(device), players, leaders, additional_wonders)
+def _engine(device: torch.device, players: int, expansions: Expansions) -> Engine:
+    key = (str(device), players, expansions)
     if key not in _ENGINES:
         # Sides only pick the deal; branch copies arrive dealt and never re-deal.
         # A search's chunks are small for a GPU (32768 tables at most), so
         # there fused kernels matter most; compiling on the CPU only costs time.
-        engine = LeadersEngine if leaders else Engine
-        _ENGINES[key] = engine(_content(device, leaders, additional_wonders), players, "day", "compiled" if device.type == "cuda" else "eager")
+        engine = EdificeEngine if expansions.edifice else LeadersEngine if expansions.leaders else Engine
+        _ENGINES[key] = engine(_content(device, expansions), players, "day", "compiled" if device.type == "cuda" else "eager")
     return _ENGINES[key]
 
 
-def _content(device: torch.device, leaders: bool, additional_wonders: bool) -> Content:
-    key = (str(device), leaders, additional_wonders)
+def _content(device: torch.device, expansions: Expansions) -> Content:
+    key = (str(device), expansions)
     if key not in _CONTENTS:
-        _CONTENTS[key] = (LeadersContent if leaders else Content)(device, additional_wonders)
+        if expansions.edifice:
+            assert not expansions.leaders, "the GPU engine does not play Leaders and Edifice together"
+            _CONTENTS[key] = EdificeContent(device)  # which deals the additional wonders too
+        else:
+            _CONTENTS[key] = (LeadersContent if expansions.leaders else Content)(device, expansions.additional_wonders)
     return _CONTENTS[key]
 
 
-def _policy(model: ActionScoringNet, extra: np.ndarray | None, additional_wonders: bool) -> GreedyPolicy:
+def _policy(model: ActionScoringNet, extra: np.ndarray | None, expansions: Expansions) -> GreedyPolicy:
     """The cached policy of `model` reading the constant columns `extra`."""
     policies = _POLICIES.setdefault(model, {})
-    key = (_policy_key(model, extra)[1], additional_wonders)
+    key = (_policy_key(model, extra)[1], expansions)
     if key not in policies:
-        device = next(model.parameters()).device
-        # A network grown to the leader columns plays Leaders tables only.
-        leaders = model.config["obs_size"] > OBSERVATION_SIZE
-        policies[key] = GreedyPolicy(model, _content(device, leaders, additional_wonders), extra=extra)
+        policies[key] = GreedyPolicy(model, _content(next(model.parameters()).device, expansions), extra=extra)
     return policies[key]
 
 

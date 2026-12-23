@@ -12,7 +12,8 @@ one shard per ``--games-per-shard`` games so memory stays bounded. See
 ``people`` for what a row means. Shards hold no names or table ids.
 
 A Leaders dataset (``bga_leaders``) adds a row per recruitment and leader
-power; the draft is hidden, so nobody's picks are rows.
+power; the draft is hidden, so nobody's picks are rows. An Edifice dataset
+adds the picks that follow a turn: a pawn's Age, a card or tokens to give back.
 """
 
 from __future__ import annotations
@@ -34,7 +35,9 @@ from .people import SHARD_VERSION
 from .trainer import Rows, acting_hand_slots, concat, observe_rows, observe_threads
 
 NIGHT_WONDERS = frozenset(
-    index for index, _name, side in [*py7wonders.catalog()[1], *py7wonders.additional_boards(), *py7wonders.leader_catalog()[1]] if side == "night"
+    index
+    for index, _name, side in [*py7wonders.catalog()[1], *py7wonders.additional_boards(), *py7wonders.leader_catalog()[1], *py7wonders.edifice_catalog()[1]]
+    if side == "night"
 )
 
 
@@ -133,27 +136,28 @@ def game_rows(games, game: dict, flags: dict, outcomes: dict):
     """One ``(Rows, seats, turn)`` per step that people choose in: each seat's
     decision that had a choice, with ``policy_target`` spread over the moves
     that fit what it played, the seat behind each row, and the turn's index
-    (0-17). Babylon's extra turn and a board's leader power share the turn
-    before them, a recruitment the turn after it."""
+    (0-17). Babylon's extra turn, a board's leader power and an Edifice's pick
+    share the turn before them, a recruitment the turn after it."""
     count = len(game["wonders"])
     leaders = "standard" if "expert" in game else "off"  # either deck reads the same
+    edifice = "edifices" in game
     turn = -1
     for k, step in enumerate(game["steps"]):
-        if step["type"] not in ("turn", "recruit", "leader_power"):
+        if step["type"] not in ("turn", "recruit", "leader_power", "choose"):
             continue
         if step["type"] == "turn" and not babylon_extra(step, game["wonders"]):
             turn += 1
         shown = turn + 1 if step["type"] == "recruit" else max(turn, 0)
         assert 0 <= shown < bga_games.TURNS, f"turn {shown} out of range"
         state = games.replay(game, before=k)
-        venv = py7wonders.VecEnv(1, players=count, seed=0, canonical_payments=flags["canonical"], pass_gain=flags["pass_gain"], threads=observe_threads(), leaders=leaders)
+        venv = py7wonders.VecEnv(1, players=count, seed=0, canonical_payments=flags["canonical"], pass_gain=flags["pass_gain"], threads=observe_threads(), leaders=leaders, edifice=edifice)
         venv.load(0, state)
         observed, seats = observe_rows(venv, None, half=True, hand_slots=flags["hand_slots"])
-        env = py7wonders.SevenWondersEnv(players=count, seed=0, leaders=leaders != "off")
+        env = py7wonders.SevenWondersEnv(players=count, seed=0, leaders=leaders != "off", edifice=edifice)
         env.reset()
         env.restore(state)
         kept, seats_kept = [], []
-        for play in step["plays"]:
+        for play in step["picks"] if step["type"] == "choose" else step["plays"]:
             if play["seat"] in game["skipped"]:
                 outcomes["skipped_seat"] += 1
                 continue
@@ -162,10 +166,11 @@ def game_rows(games, game: dict, flags: dict, outcomes: dict):
             offset, width = int(observed.offsets[position]), int(observed.counts[position])
             moves = slice(offset, offset + width)
             actions = env.legal_actions(play["seat"], canonical=flags["canonical"])
-            first_id = 1 if step["type"] == "turn" else venv.first_leader_id
-            assert [a[1] for a in actions] == (observed.action_ids[moves] - first_id).tolist(), "the network's moves are in another order"
+            assert action_ids(actions, step["type"], venv) == observed.action_ids[moves].tolist(), "the network's moves are in another order"
             if step["type"] == "turn":
                 played = played_moves(actions, play, flags["canonical"])
+            elif step["type"] == "choose":
+                played = [actions.index(chosen(play))]
             else:
                 played = played_leader_moves(actions, play)
             if width == 1:
@@ -179,6 +184,26 @@ def game_rows(games, game: dict, flags: dict, outcomes: dict):
                 seats_kept.append(play["seat"])
         if kept:
             yield observed.select(torch.tensor(kept)), seats_kept, shown
+
+
+def action_ids(actions: list[tuple], step: str, venv: py7wonders.VecEnv) -> list[int]:
+    """The card ids the network reads for ``actions``, a seat's moves at a
+    ``step`` of this type. Only a card given back has one among the picks."""
+    if step == "choose":
+        first_id = py7wonders.edifice_content()["first_removed_id"]
+        return [first_id + value if kind == "card" else 0 for _, kind, value in actions]
+    first_id = 1 if step == "turn" else venv.first_leader_id
+    return [first_id + action[1] for action in actions]
+
+
+def chosen(pick: dict) -> tuple:
+    """A log's ``pick`` as the engine lists it among the legal moves. A pawn's
+    Age is logged as 1-3."""
+    if pick["kind"] == "age":
+        return ("choose", "age", pick["picked"][0] - 1)
+    if pick["kind"] == "card":
+        return ("choose", "card", pick["picked"][0])
+    return ("choose", "tokens", list(pick["picked"]))
 
 
 def played_moves(actions: list[tuple], play: dict, canonical: bool) -> list[int]:
@@ -201,9 +226,14 @@ def played_leader_moves(actions: list[tuple], play: dict) -> list[int]:
 
 
 def logged_kind(action: tuple) -> str:
-    """What a log calls ``action``: a stage by the effect its builder picks."""
+    """What a log calls ``action``: a stage by the effect its builder picks
+    and whether it joins the Age's Edifice."""
     kind = {"wonder_leader": "wonder", "discard_leader": "discard"}.get(action[0], action[0])
-    return "wonder_second" if kind == "wonder" and action[-1] == 1 else kind
+    if kind != "wonder":
+        return kind
+    *_, joins, option = action
+    kind = "wonder_second" if option == 1 else kind
+    return bga_games.JOIN_KINDS[kind] if joins else kind
 
 
 def payment(action: tuple) -> tuple:

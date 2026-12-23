@@ -38,7 +38,8 @@ SPLITS = ("train", "val", "test")
 # Games per split for each variant's first dataset (docs/roadmap.md,
 # "Each dataset has a round size after filtering").
 COUNTS = {"base": {"train": 10_000, "val": 1_000, "test": 1_000}, "leaders": {"train": 1_400, "val": 180, "test": 160},
-    "additional-wonders": {"train": 1_150, "val": 130, "test": 120}, "leaders-all": {"train": 3_450, "val": 420, "test": 380}}
+    "additional-wonders": {"train": 1_150, "val": 130, "test": 120}, "leaders-all": {"train": 3_450, "val": 420, "test": 380},
+    "edifice": {"train": 3_600, "val": 420, "test": 0}}  # 0: that split stays unread, for a later version to freeze
 # The tables a dataset's variant takes, by their own (`variant`): those the
 # engine can replay, so can check. Leaders has too few to split by deck.
 # "additional-wonders" is the base game with BGA's additional boards dealt.
@@ -191,6 +192,7 @@ def build(snapshot: Path, name: str, chosen_variant: str, folder: Path) -> None:
     complete = collections.Counter()  # (variant, split) -> complete tables
     reasons = collections.Counter()  # train-only failure reasons
     eligible: dict[str, list[str]] = {split: [] for split in SPLITS}
+    counts = COUNTS[chosen_variant]
     paths = bga_watch.record_paths(snapshot / "tables")
     for number, path in enumerate(paths):
         raw = path.read_bytes()
@@ -202,7 +204,7 @@ def build(snapshot: Path, name: str, chosen_variant: str, folder: Path) -> None:
         split = split_of(table)
         kind = variant(record)
         complete[(kind, split)] += 1
-        if kind not in REPLAYABLE[chosen_variant]:
+        if kind not in REPLAYABLE[chosen_variant] or counts[split] == 0:
             continue
         reason = eligibility(record, own)
         if reason == "eligible":
@@ -211,7 +213,6 @@ def build(snapshot: Path, name: str, chosen_variant: str, folder: Path) -> None:
             reasons[reason] += 1
         if number % 2000 == 0:
             print(f"split: {number} of {len(paths)} records", flush=True)
-    counts = COUNTS[chosen_variant]
     dataset = {"name": name, "variant": chosen_variant, "snapshot": snapshot.name, "converter_commit": commit, "counts": counts, "splits": {}, "reserve": {}}
     for split in SPLITS:
         dataset["splits"][split], dataset["reserve"][split] = select(eligible[split], counts[split])
@@ -227,7 +228,7 @@ def build(snapshot: Path, name: str, chosen_variant: str, folder: Path) -> None:
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
     out.write_text(json.dumps(dataset) + "\n")
     print(f"split: {len(paths)} records; eligible {chosen_variant} " + " / ".join(f"{split} {len(eligible[split])}" for split in SPLITS), flush=True)
-    for split in SPLITS:
+    for split in (split for split in SPLITS if counts[split] > 0):
         replayable = sum(n for (kind, s), n in complete.items() if kind in REPLAYABLE[chosen_variant] and s == split)
         print(f"split: {split} replays {len(eligible[split])} of {replayable} complete ({len(eligible[split]) / max(replayable, 1):.1%})", flush=True)
     for reason, n in reasons.most_common():

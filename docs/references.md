@@ -179,9 +179,10 @@ replay to BGA's own final scores.
 When several discard builds are owed at once they resolve one at a time:
 Solomon, Halikarnassos, Carthage, then the Forging Agency (official FAQ).
 
-**ML limitation.** Observation schemas v1–v3 predate Armada and Edifice: they
-do not encode fleets, Islands, pawns, naval or Edifice options, or the Choose
-decisions (encoded as zeros). Training on these expansions needs a schema v4.
+**ML limitation.** Observation schemas v1–v3 predate Armada and Edifice.
+`engine::schema_edifice` appends Edifice's columns to v3 (pawns, joining, and
+the picks), and the GPU engine plays it (`gpu_edifice`). Fleets, Islands and
+naval options are still not encoded, so Armada needs columns of its own.
 
 ### Babel (2014, first edition)
 - **File**: `docs/rules/ubg-babel.md`

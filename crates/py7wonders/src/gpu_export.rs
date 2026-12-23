@@ -1,5 +1,6 @@
 //! Exports for the GPU engine (`py7wonders_ml.gpu_engine`, with Leaders in
-//! `gpu_leaders`), which reimplements the game in PyTorch and is tested against this engine step by step.
+//! `gpu_leaders` and Edifice in `gpu_edifice`), which reimplements the game in
+//! PyTorch and is tested against this engine step by step.
 //!
 //! `base_content()` hands over the card and Wonder definitions, so the GPU
 //! tables are built from the reference data rather than a second copy.
@@ -7,12 +8,15 @@
 //! below); everything else the GPU engine keeps (production, science,
 //! discounts, pending points) it derives from the built cards and stages.
 
+use engine::edifice::Penalty;
 use engine::effects::Effect;
 use engine::leaders::{LeaderCost, LeaderEffect};
 use engine::resources::Cost;
 use engine::schema_leaders;
-use engine::state::{GamePhase, GameState};
-use engine::types::{CardCategory, Direction, LeaderId, ResourceCategory, Target};
+use engine::state::{Decision, GamePhase, GameState, PlayerState};
+use engine::types::{
+    Age, CardCategory, Direction, ExpansionSet, LeaderId, ResourceCategory, Target,
+};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -42,26 +46,39 @@ pub const LEADER_HAND_MAX: usize = 7;
 pub const LEADER_DRAFT_MAX: usize = 4;
 pub const LEADER_SEAT_WORDS: usize = 3 + 2 * LEADER_HAND_MAX + LEADER_DRAFT_MAX + 5;
 
-pub fn state_words(players: usize, leaders: bool) -> usize {
-    let base = HEADER_WORDS + players * SEAT_WORDS + PILE_MAX;
-    if leaders {
-        base + 1 + LEADER_BOX_MAX + players * LEADER_SEAT_WORDS
-    } else {
-        base
+/// Edifice, after the pile: the Edifice of each Age and the pawns left on
+/// each, then per seat its pawns, whether it joined and its debts (each per
+/// Age), and what it must pick (0 nothing, 1 a pawn's Age, 2 a card, 3 tokens).
+pub const EDIFICE_TABLE_WORDS: usize = 6;
+pub const EDIFICE_SEAT_WORDS: usize = 3 * 3 + 1;
+
+pub fn state_words(players: usize, expansions: ExpansionSet) -> usize {
+    let mut words = HEADER_WORDS + players * SEAT_WORDS + PILE_MAX;
+    if expansions.leaders {
+        words += 1 + LEADER_BOX_MAX + players * LEADER_SEAT_WORDS;
     }
+    if expansions.edifice {
+        words += EDIFICE_TABLE_WORDS + players * EDIFICE_SEAT_WORDS;
+    }
+    words
 }
 
 /// Write `state` into `out` (`state_words` words). Unused slots hold -1.
-/// Fails on anything the GPU engine does not model: expansions, decisions,
-/// out-of-order stages.
+/// Fails on anything the GPU engine does not model: other expansions and
+/// their decisions, Leaders with Edifice, out-of-order stages.
 pub fn encode_state(state: &GameState, retired: bool, out: &mut [i32]) -> PyResult<()> {
     let players = state.num_players();
-    let leaders = state.config.expansions.leaders;
+    let expansions = state.config.expansions;
     assert_eq!(
         out.len(),
-        state_words(players, leaders),
+        state_words(players, expansions),
         "caller sizes the output"
     );
+    if expansions.leaders && expansions.edifice {
+        return Err(PyValueError::new_err(
+            "the GPU engine plays Leaders or Edifice, not both",
+        ));
+    }
     out.fill(-1);
     let phase = match &state.phase {
         GamePhase::Drafting { .. } => 0,
@@ -70,6 +87,8 @@ pub fn encode_state(state: &GameState, retired: bool, out: &mut [i32]) -> PyResu
         GamePhase::LeaderDraft { .. } => 3,
         GamePhase::LeaderRecruitment { .. } => 4,
         GamePhase::LeaderPower { .. } => 5,
+        GamePhase::Choice { .. } if expansions.edifice => 6,
+        GamePhase::EdificePenalty { .. } => 7,
         other => {
             return Err(PyValueError::new_err(format!(
                 "the GPU engine does not model {other:?}"
@@ -102,9 +121,6 @@ pub fn encode_state(state: &GameState, retired: bool, out: &mut [i32]) -> PyResu
                 "the GPU engine builds stages in order",
             ));
         }
-        if !player.decisions.is_empty() {
-            return Err(PyValueError::new_err("the GPU engine has no decisions"));
-        }
         let hand = &state.hands[p];
         let built: Vec<_> = player.built_cards.iter().collect();
         if hand.len() > HAND_MAX || built.len() > BUILT_MAX {
@@ -135,10 +151,51 @@ pub fn encode_state(state: &GameState, retired: bool, out: &mut [i32]) -> PyResu
     for (slot, card) in state.discarded.iter().enumerate() {
         pile[slot] = card.0 as i32;
     }
-    if leaders {
+    if expansions.leaders {
         encode_leaders(state, &mut pile[PILE_MAX..])?;
     }
+    if expansions.edifice {
+        encode_edifices(state, &mut pile[PILE_MAX..])?;
+    }
     Ok(())
+}
+
+/// The Edifice words of `state`, laid out as at `EDIFICE_TABLE_WORDS`.
+fn encode_edifices(state: &GameState, out: &mut [i32]) -> PyResult<()> {
+    let (table, seats) = out.split_at_mut(EDIFICE_TABLE_WORDS);
+    for age in Age::ALL {
+        let index = age.index();
+        let id = state.edifice_cards[index].expect("every Age has an Edifice");
+        table[index] = i32::from(id);
+        table[3 + index] = i32::from(state.edifice_pawns_remaining[index]);
+    }
+    for (player, seat) in state
+        .players
+        .iter()
+        .zip(seats.chunks_mut(EDIFICE_SEAT_WORDS))
+    {
+        for age in 0..3 {
+            seat[age] = i32::from(player.edifice.pawns[age]);
+            seat[3 + age] = i32::from(player.edifice.participated[age]);
+            seat[6 + age] = i32::from(player.edifice.debts[age]);
+        }
+        seat[9] = pick_word(player)?;
+    }
+    Ok(())
+}
+
+/// What `player` must pick; see `EDIFICE_TABLE_WORDS`. What a card or token
+/// pick asks for follows from the Edifice.
+fn pick_word(player: &PlayerState) -> PyResult<i32> {
+    match player.decisions.as_slice() {
+        [] => Ok(0),
+        [Decision::PawnAge] => Ok(1),
+        [Decision::RemoveCard(_)] => Ok(2),
+        [Decision::LoseVictoryTokens(_)] => Ok(3),
+        other => Err(PyValueError::new_err(format!(
+            "the GPU engine does not model {other:?}"
+        ))),
+    }
 }
 
 /// The leader words of `state`, laid out as at `LEADER_BOX_MAX`.
@@ -288,6 +345,37 @@ pub fn leader_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
     Ok(out.into_any().unbind())
 }
 
+/// The Edifices as plain Python data, in id order: `id`, `name`, `age` (0-2),
+/// `cost`, `reward` (effect tuples as in `base_content`) and `penalty`, a
+/// tuple `(kind, a)`: `coins` and `tokens` with how many, `card` with the
+/// colour. `first_removed_id` is the embedding id of giving card 0 back at a
+/// table without Leaders.
+#[pyfunction]
+pub fn edifice_content(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let content = BaseContent::build();
+    let edifices = pyo3::types::PyList::empty(py);
+    for id in 0..content.edifice.count() as u8 {
+        let def = content.edifice.get(id);
+        let edifice = PyDict::new(py);
+        edifice.set_item("id", def.id)?;
+        edifice.set_item("name", def.name)?;
+        edifice.set_item("age", def.age.index())?;
+        edifice.set_item("cost", def.cost)?;
+        edifice.set_item("reward", effects_to_py(&def.reward))?;
+        let penalty = match def.penalty {
+            Penalty::Coins(coins) => ("coins", usize::from(coins)),
+            Penalty::RemoveCard(color) => ("card", color as usize),
+            Penalty::LoseVictoryTokens(n) => ("tokens", usize::from(n)),
+        };
+        edifice.set_item("penalty", penalty)?;
+        edifices.append(edifice)?;
+    }
+    let out = PyDict::new(py);
+    out.set_item("first_removed_id", content.cards.all().len() + 1)?;
+    out.set_item("edifices", edifices)?;
+    Ok(out.into_any().unbind())
+}
+
 /// A leader's effect as `(kind, a, b)`; see `leader_content`. Categories are
 /// `category_index`'s, sets of them bit masks.
 fn leader_power(effect: &LeaderEffect) -> (String, i32, i32) {
@@ -426,6 +514,18 @@ fn effect_to_py(effect: &Effect) -> EffectWords {
         Effect::DrawLeaders(n) => kind("draw_leaders", i32::from(*n), 0, 0),
         Effect::RecruitLeader => kind("recruit_leader", 0, 0, 0),
         Effect::EntombLeader => kind("entomb_leader", 0, 0, 0),
+        // The Age, -1 where the player picks it.
+        Effect::EdificePawn(age) => kind(
+            "edifice_pawn",
+            age.map_or(-1, |age| age.index() as i32),
+            0,
+            0,
+        ),
+        Effect::VictoryToken(age) => kind("victory_token", age.index() as i32, 0, 0),
+        Effect::DiscardDefeatTokens => kind("clear_defeats", 0, 0, 0),
+        Effect::PointsPerBrownGreySet(n) => kind("points_per_brown_grey_set", i32::from(*n), 0, 0),
+        Effect::PointsPerDistinctColor(n) => kind("points_per_color", i32::from(*n), 0, 0),
+        Effect::CopyGuild => kind("copy_guild", 0, 0, 0),
         other => (format!("other:{other:?}"), 0, 0, 0),
     }
 }

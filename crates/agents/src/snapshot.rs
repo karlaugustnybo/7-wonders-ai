@@ -15,12 +15,12 @@ use engine::actions::place_without_cost;
 use engine::apply::apply_leader_effect;
 use engine::babel::{BabelTileRegistry, GreatProjectRegistry};
 use engine::cards::CardRegistry;
-use engine::edifice::EdificeRegistry;
+use engine::edifice::{self, EdificeRegistry, EdificeState, Penalty};
 use engine::effects::Effect;
 use engine::leaders::LeaderRegistry;
 use engine::rng::RngState;
 use engine::rules::{LEADERS_PER_PLAYER, TURNS_PER_AGE, setup_with_leaders};
-use engine::state::{DiscardBuild, GameConfig, GamePhase, GameState, PlayerState};
+use engine::state::{Decision, DiscardBuild, GameConfig, GamePhase, GameState, PlayerState};
 use engine::types::{
     Age, CardColor, CardId, ExpansionSet, LeaderId, PlayerId, Seed, StageIndex, WonderId,
 };
@@ -66,6 +66,36 @@ pub enum LeaderStep {
     Power,
 }
 
+/// What a table of the Edifice expansion has besides.
+#[derive(Clone, Debug)]
+pub struct Edifices {
+    /// The Edifice of each Age, by id.
+    pub cards: [u8; 3],
+    /// Pawns left on each; none left: it is constructed.
+    pub pawns_left: [u8; 3],
+    pub seats: Vec<EdificeSeat>,
+    /// The choice the viewer is asked for, None on any other step.
+    pub step: Option<EdificeStep>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EdificeSeat {
+    /// Pawns held of each Age, those Ur took from the box included.
+    pub pawns: [u8; 3],
+    /// Whether it paid to join, per Age.
+    pub participated: [bool; 3],
+    pub debts: [u8; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdificeStep {
+    /// Ur (Day) picks the Age of its pawn, after the snapshot's turn.
+    PawnAge,
+    /// The snapshot's age is over, its Edifice unfinished: the viewer gives
+    /// up a card or tokens.
+    Penalty,
+}
+
 /// A table as it stands before a play.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -85,6 +115,8 @@ pub struct Snapshot {
     pub pile: Option<Vec<CardId>>,
     /// None at a base-game table.
     pub leaders: Option<Leaders>,
+    /// None at a table without the Edifice expansion.
+    pub edifices: Option<Edifices>,
     pub seed: u64,
 }
 
@@ -93,13 +125,22 @@ impl Snapshot {
         self.leaders.as_ref().and_then(|leaders| leaders.step)
     }
 
+    fn edifice_step(&self) -> Option<EdificeStep> {
+        self.edifices.as_ref().and_then(|edifices| edifices.step)
+    }
+
     fn over(&self) -> bool {
-        self.turn == 0 && self.pile.is_none() && self.leader_step().is_none()
+        self.turn == 0
+            && self.pile.is_none()
+            && self.leader_step().is_none()
+            && self.edifice_step().is_none()
     }
 
     /// Whether the viewer acts between two turns, with no hand to play from.
     fn between_turns(&self) -> bool {
-        self.pile.is_some() || self.leader_step() == Some(LeaderStep::Power)
+        self.pile.is_some()
+            || self.leader_step() == Some(LeaderStep::Power)
+            || self.edifice_step().is_some()
     }
 }
 
@@ -109,6 +150,7 @@ pub fn rebuild(
     cards: Arc<CardRegistry>,
     wonders: Arc<WonderRegistry>,
     leaders: Arc<LeaderRegistry>,
+    edifices: Arc<EdificeRegistry>,
 ) -> Result<GameState, String> {
     let players = snapshot.wonders.len();
     if !(3..=7).contains(&players) {
@@ -123,8 +165,13 @@ pub fn rebuild(
     if snapshot.turn > TURNS_PER_AGE + 1 {
         return Err(format!("an age has no turn {}", snapshot.turn));
     }
-    if snapshot.pile.is_some() && snapshot.leader_step().is_some() {
-        return Err("the viewer picks from the pile or plays a leader, not both".into());
+    let steps = [
+        snapshot.pile.is_some(),
+        snapshot.leader_step().is_some(),
+        snapshot.edifice_step().is_some(),
+    ];
+    if steps.into_iter().filter(|&open| open).count() > 1 {
+        return Err("the viewer has one step to play at a time".into());
     }
     let mut config = GameConfig::standard(players as u8);
     if let Some(leaders) = &snapshot.leaders {
@@ -133,13 +180,14 @@ pub fn rebuild(
             ..ExpansionSet::LEADERS
         };
     }
+    config.expansions.edifice = snapshot.edifices.is_some();
     config.forced_wonders = Some(snapshot.wonders.clone());
     let mut state = setup_with_leaders(
         config,
         cards,
         wonders,
         leaders,
-        Arc::new(EdificeRegistry::new()),
+        edifices,
         Arc::new(BabelTileRegistry::new()),
         Arc::new(GreatProjectRegistry::new()),
         Seed(snapshot.seed),
@@ -148,6 +196,9 @@ pub fn rebuild(
     state.age = snapshot.age;
     for (index, seat) in snapshot.seats.iter().enumerate() {
         place_city(&mut state, index as PlayerId, seat)?;
+    }
+    if let Some(edifices) = &snapshot.edifices {
+        place_edifices(&mut state, edifices)?;
     }
     let owed = power_owed(&state, snapshot.viewer);
     // Once every city stands: some leaders gave or took from other seats.
@@ -176,6 +227,11 @@ fn set_step(
 ) -> Result<(), String> {
     let (age, turn) = (snapshot.age, snapshot.turn);
     state.turn = turn;
+    if snapshot.edifice_step() == Some(EdificeStep::Penalty) {
+        owe_penalties(state, snapshot.viewer, age)?;
+        state.phase = GamePhase::EdificePenalty { age };
+        return Ok(());
+    }
     let viewer = state.player_mut(snapshot.viewer);
     state.phase = match snapshot.leader_step() {
         Some(LeaderStep::Recruitment) => {
@@ -190,6 +246,10 @@ fn set_step(
                 _ => return Err("the viewer's board has no leader power yet".into()),
             }
             GamePhase::LeaderPower { age, turn }
+        }
+        None if snapshot.edifice_step().is_some() => {
+            viewer.decisions.push(Decision::PawnAge);
+            GamePhase::Choice { age, turn }
         }
         None if snapshot.over() => GamePhase::GameOver,
         None if snapshot.pile.is_some() => {
@@ -229,12 +289,72 @@ fn place_city(state: &mut GameState, seat: PlayerId, city: &Seat) -> Result<(), 
     Ok(())
 }
 
+/// Lay the Edifices and every seat's pawns and debts, with the rewards of
+/// those constructed.
+fn place_edifices(state: &mut GameState, edifices: &Edifices) -> Result<(), String> {
+    if edifices.seats.len() != state.num_players() {
+        return Err("every seat needs its pawns".into());
+    }
+    let pawns_max = edifice::pawn_count(state.config.players);
+    for age in Age::ALL {
+        let index = age.index();
+        let (id, left) = (edifices.cards[index], edifices.pawns_left[index]);
+        if !state.edifice.for_age(age).contains(&id) {
+            return Err(format!("{id} is not an Age {age:?} Edifice"));
+        }
+        if left > pawns_max {
+            return Err(format!("an Edifice has {pawns_max} pawns, not {left}"));
+        }
+        state.edifice_cards[index] = Some(id);
+        state.edifice_pawns_remaining[index] = left;
+    }
+    for (seat, held) in edifices.seats.iter().enumerate() {
+        let seat = seat as PlayerId;
+        // In place of the pawns Ur's stages just took.
+        state.player_mut(seat).edifice = EdificeState::default();
+        for age in Age::ALL {
+            for _ in 0..held.pawns[age.index()] {
+                edifice::gain_pawn(state, seat, age);
+            }
+        }
+        let edifice = &mut state.player_mut(seat).edifice;
+        edifice.participated = held.participated;
+        edifice.debts = held.debts;
+    }
+    Ok(())
+}
+
+/// Ask every seat the unfinished Edifice of `age` still punishes for its pick.
+/// Coins and debts are settled as the age ends, so they show already.
+fn owe_penalties(state: &mut GameState, viewer: PlayerId, age: Age) -> Result<(), String> {
+    let id = state.edifice_cards[age.index()].expect("the snapshot lays every Edifice");
+    let penalty = state.edifice.get(id).penalty;
+    let decision = match penalty {
+        Penalty::RemoveCard(color) => Decision::RemoveCard(color),
+        Penalty::LoseVictoryTokens(count) => Decision::LoseVictoryTokens(count),
+        Penalty::Coins(_) => return Err("this Edifice's penalty leaves no choice".into()),
+    };
+    let finished = edifice::is_constructed(state, age);
+    for seat in 0..state.num_players() as PlayerId {
+        let held = &state.player(seat).edifice;
+        let settled = held.pawns[age.index()] > 0 || held.debts[age.index()] > 0;
+        if !finished && !settled && edifice::can_pay_penalty(state, seat, penalty) {
+            state.player_mut(seat).decisions.push(decision.clone());
+        }
+    }
+    if state.player(viewer).decisions.is_empty() {
+        return Err("the viewer owes the Edifice nothing".into());
+    }
+    Ok(())
+}
+
 /// The coins, tokens, builds and leaders those effects gave are long settled.
 fn settle_city(player: &mut PlayerState, city: &Seat) {
     player.coins = city.coins;
     player.discard_builds_owed = 0;
     player.leader_recruits_pending = 0;
     player.entombs_pending = 0;
+    player.decisions.clear();
     player.victory_tokens = city.victories;
     player.defeat_tokens = city.defeats;
 }
@@ -440,7 +560,10 @@ fn deal_unseen(
 }
 
 fn hand_size(state: &GameState, snapshot: &Snapshot, seat: usize) -> usize {
-    if snapshot.over() || snapshot.leader_step() == Some(LeaderStep::Recruitment) {
+    let no_hands = snapshot.over()
+        || snapshot.leader_step() == Some(LeaderStep::Recruitment)
+        || snapshot.edifice_step() == Some(EdificeStep::Penalty);
+    if no_hands {
         return 0;
     }
     let between = snapshot.between_turns();

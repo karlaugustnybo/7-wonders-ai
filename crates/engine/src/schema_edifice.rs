@@ -29,7 +29,7 @@
 //! negated: the player loses them. Its id is one of its own, after every
 //! other id, so that losing a card is never read as playing it.
 
-use crate::actions::{Action, Pick};
+use crate::actions::{Action, LeaderRecruitAction, Pick, leader_age};
 use crate::edifice::{
     DEBT_POINTS, Penalty, can_pay_penalty, is_constructed, participation_cost, pawn_count,
 };
@@ -113,13 +113,15 @@ pub fn encode_observation(state: &GameState, viewer: PlayerId, out: &mut [f32]) 
 
 /// What this Age's Edifice costs to join, and what it takes when unfinished.
 fn encode_current(w: &mut Writer, state: &GameState, viewer: PlayerId) {
-    let index = state.age.index();
+    // A recruitment's stages join the coming Age's.
+    let age = leader_age(state);
+    let index = age.index();
     let id = state.edifice_cards[index].expect("every Age has an Edifice");
     let penalty = state.edifice.get(id).penalty;
-    w.push(f32::from(participation_cost(state, state.age)) / 5.0);
+    w.push(f32::from(participation_cost(state, age)) / 5.0);
     encode_penalty(w, penalty);
     w.push(f32::from(DEBT_POINTS[index]) / 5.0);
-    let spared = is_constructed(state, state.age) || state.player(viewer).edifice.pawns[index] > 0;
+    let spared = is_constructed(state, age) || state.player(viewer).edifice.pawns[index] > 0;
     w.flag(!spared);
     w.flag(can_pay_penalty(state, viewer, penalty));
 }
@@ -153,7 +155,13 @@ pub fn encode_action(
             option,
             edifice,
             ..
-        } => {
+        }
+        | Action::Leader(LeaderRecruitAction::BuildWonderWithLeader {
+            stage,
+            option,
+            edifice,
+            ..
+        }) => {
             let wonder = state.wonder_def(state.player(player).wonder);
             let effects = wonder.stage_effects(*stage as usize, *option);
             encode_stage(state, player, effects, *edifice, extra);
@@ -196,13 +204,14 @@ fn encode_stage(
         .iter()
         .any(|&age| pawns[age.index()] > 0 && is_constructed(state, age));
     if joins {
-        let index = state.age.index();
+        let age = leader_age(state);
+        let index = age.index();
         let left = state.edifice_pawns_remaining[index];
         let held = state.player(player).edifice.pawns[index];
         let last = left == 1;
         let mut w = Writer { out: extra, at: 0 };
         w.flag(true);
-        w.push(f32::from(participation_cost(state, state.age)) / 5.0);
+        w.push(f32::from(participation_cost(state, age)) / 5.0);
         w.flag(last);
         w.push(f32::from(left) / f32::from(pawn_count(state.config.players)));
         if held == 0 {

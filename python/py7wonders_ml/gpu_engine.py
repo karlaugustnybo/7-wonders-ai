@@ -28,7 +28,8 @@ of second effects taken, and `State.wonder` moves to the row that fits.
 Halikarnassos' discard builds index pile positions, on the rare tables in
 that phase.
 
-`gpu_leaders` extends these classes with the Leaders expansion.
+`gpu_leaders` extends these classes with the Leaders expansion, and
+`gpu_edifice` with Edifice.
 """
 
 from __future__ import annotations
@@ -42,9 +43,9 @@ import torch
 import py7wonders
 
 HAND_MAX = 7
-# The last, a stage's second effect, only exists with the additional wonders
-# (`Content.verbs`).
-VERB_DISCARD, VERB_BUILD, VERB_WONDER, VERB_WONDER_SECOND = 0, 1, 2, 3
+# A stage's second effect only exists with the additional wonders, and a stage
+# that joins the Age's Edifice (either effect) with Edifice (`Content.verbs`).
+VERB_DISCARD, VERB_BUILD, VERB_WONDER, VERB_WONDER_SECOND, VERB_JOIN, VERB_JOIN_SECOND = 0, 1, 2, 3, 4, 5
 PILE_MAX = 152
 # Every card dealt can end in the pile, and the base game deals at most 21
 # per seat: so a pile never overflows and no step needs to check it.
@@ -85,6 +86,12 @@ COL_STAGE = 14
 COL_VP_CONDITIONAL = 16
 COL_COINS = 36
 COL_PAYMENT = 40
+DYNAMIC = 8  # columns `action_dynamic` fills in the base game: 16, 36 and 40-45
+
+
+def takes_second(verb: torch.Tensor) -> torch.Tensor:
+    """Which slots' verbs take a stage's second effect."""
+    return (verb >= VERB_WONDER) & (verb % 2 == 1)
 
 
 def state_words(players: int) -> int:
@@ -130,6 +137,8 @@ class Content:
     EXPANSIONS = ("",)  # the modules whose Wonders are dealt
     # Stage effects beyond the base game's, which a subclass applies itself.
     STAGE_POWERS: tuple[str, ...] = ()
+    JOINS = False  # a stage may join an Edifice
+    ACTION_EXTRA = 0  # action columns per drafting slot after the base game's
 
     def __init__(self, device: torch.device | str = "cpu", additional_wonders: bool = False):
         self.device = torch.device(device)
@@ -146,6 +155,9 @@ class Content:
         self.num_wonders = len(wonders)
         # A slot per verb and hand position; the fourth verb costs every table, so only where a board needs it.
         self.verbs = 1 + (VERB_WONDER_SECOND if any(w["second_mask"] for w in wonders) else VERB_WONDER)
+        if self.JOINS:
+            assert self.verbs == VERB_JOIN, "Edifice deals a board whose stages offer a second effect"
+            self.verbs = 1 + VERB_JOIN_SECOND
         self.slots = HAND_MAX * self.verbs
         for w in wonders:
             assert w["expansion"] or w["power"] == [], "base boards have no powers beyond stages"
@@ -263,7 +275,7 @@ class Content:
         act_static = np.zeros((nc, self.verbs, ACTION_FEATURES), np.float32)
         for c in cards:
             i = c["id"]
-            for verb, kind in enumerate((2, 0, 1, 1)[: self.verbs]):  # discard, build, a stage's effects
+            for verb, kind in enumerate((2, 0, 1, 1, 1, 1)[: self.verbs]):  # discard, build, then the stages
                 row = act_static[i, verb]
                 row[kind] = 1.0
                 row[4 + c["color"]] = 1.0
@@ -749,6 +761,8 @@ def _shuffle(
 class Engine:
     """Batched base-game tables on one device; see the module docstring."""
 
+    WILDCARDS_MAX = 2  # science wildcards one seat can score
+
     def __init__(self, content: Content, players: int, sides: str = "day", mode: str = "eager"):
         assert 3 <= players <= 7
         assert sides in SIDES
@@ -772,11 +786,11 @@ class Engine:
         self.seat_ids = torch.arange(n, device=self.device)
         self.token_values = torch.tensor([1, 3, 5], device=self.device)
         options = [(0, 0, 0)]
-        for w in (1, 2):
+        for w in range(1, self.WILDCARDS_MAX + 1):
             options += [
                 o for o in itertools.product(range(w + 1), repeat=3) if sum(o) == w
             ]
-        self.wild_options = torch.tensor(options, device=self.device)  # [10, 3]
+        self.wild_options = torch.tensor(options, device=self.device)  # [10, 3] with two wildcards
         self.wild_count = self.wild_options.sum(1)
         self.decks = {}
         for age in range(3):
@@ -990,7 +1004,7 @@ class Engine:
         )
 
     def _science(self, symbols, wildcards):
-        counts = symbols.unsqueeze(2) + self.wild_options  # [T, N, 10, 3]
+        counts = symbols.unsqueeze(2) + self.wild_options  # [T, N, options, 3]
         score = (counts * counts).sum(3) + 7 * counts.min(3).values
         allowed = self.wild_count == wildcards.unsqueeze(2)
         return torch.where(allowed, score, -1).max(2).values
@@ -1081,17 +1095,24 @@ class Engine:
             [*stage_paid[:3], torch.zeros_like(flat), *stage_paid[3:]], 2
         )
 
-        verbs = [position_ok, build_legal, wonder_legal]
-        if c.verbs > VERB_WONDER_SECOND:
-            verbs.append(wonder_legal & self._has_second(state).unsqueeze(2))
-        mask = torch.stack(verbs, 3).reshape(t, n, c.slots)
+        stages, stages_pay = self._stage_verbs(state, wonder_legal, stage_pay)
+        mask = torch.stack([position_ok, build_legal, *stages], 3).reshape(t, n, c.slots)
         columns = stage_pay.shape[2]
         payment = torch.zeros(
             (t, n, HAND_MAX, c.verbs, columns), dtype=torch.int64, device=self.device
         )
         payment[:, :, :, VERB_BUILD] = build_pay
-        payment[:, :, :, VERB_WONDER:] = stage_pay.view(t, n, 1, 1, columns)
+        payment[:, :, :, VERB_WONDER:] = stages_pay.unsqueeze(2)
         return Legal(mask, payment.reshape(t, n, c.slots, columns), left_ahead, can_stage, stage_pay)
+
+    def _stage_verbs(self, state: State, wonder_legal: torch.Tensor, stage_pay: torch.Tensor):
+        """Which hand cards each verb that builds a stage may bury (masks
+        [T, N, 7]) and what it pays [T, N, verbs, columns], given both for
+        the plain stage."""
+        masks = [wonder_legal]
+        if self.c.verbs > VERB_WONDER_SECOND:
+            masks.append(wonder_legal & self._has_second(state).unsqueeze(2))
+        return masks, stage_pay.unsqueeze(2).expand(-1, -1, len(masks), -1)
 
     def _second_row(self, state: State) -> torch.Tensor:
         """The board row [T, N] the next stage's second effect leads to; the
@@ -1235,7 +1256,7 @@ class Engine:
         return out
 
     def features(self, state: State, d: Derived, legal: Legal):
-        """Action features [T, N, slots, 46] and card ids + 1 [T, N, slots] (0 = empty)."""
+        """Action features [T, N, slots, 46 + ACTION_EXTRA] and card ids + 1 [T, N, slots] (0 = empty)."""
         c = self.c
         t, n = state.tables, state.players
         card = state.hand.clamp(min=0)  # [T, N, 7]
@@ -1249,14 +1270,17 @@ class Engine:
         # a discard's dynamic columns are zero, as its static ones are.
         feat[:, :, :, COL_VP_CONDITIONAL] = dynamic[..., 0]
         feat[:, :, :, COL_COINS] = dynamic[..., 1]
-        feat[:, :, :, COL_PAYMENT:] = dynamic[..., 2:]
+        feat[:, :, :, COL_PAYMENT:] = dynamic[..., 2:DYNAMIC]
+        if c.ACTION_EXTRA:
+            feat = torch.cat([feat, dynamic[..., DYNAMIC:]], 3)
         feat = feat * legal.mask.unsqueeze(3)
         ids = (state.hand + 1).repeat_interleave(c.verbs, dim=2) * legal.mask
         return feat, ids
 
     def action_dynamic(self, state: State, d: Derived, legal: Legal) -> torch.Tensor:
         """The action features that depend on the table, [T, N, slots, 8]: value
-        (column 16), coins (36) and payment (40-45), zero for discards."""
+        (column 16), coins (36) and payment (40-45), zero for discards. A
+        subclass's own columns (`Content.ACTION_EXTRA`) follow."""
         c = self.c
         t, n = state.tables, state.players
         card = state.hand.clamp(min=0)  # [T, N, 7]
@@ -1268,7 +1292,7 @@ class Engine:
         ) + c.card_vp_if_complete[card] * complete
         build_coins = c.card_coins[card] + (c.card_coins_per[card] * around).sum(3)
         f = torch.float32
-        out = torch.zeros((t, n, HAND_MAX, c.verbs, 8), dtype=f, device=self.device)
+        out = torch.zeros((t, n, HAND_MAX, c.verbs, DYNAMIC), dtype=f, device=self.device)
         out[:, :, :, VERB_BUILD, 0] = _ratio(build_points, 5)
         out[:, :, :, VERB_BUILD, 1] = _ratio(build_coins, 5)
         for verb, wonder in self._stage_rows(state):
@@ -1284,23 +1308,27 @@ class Engine:
         # Payment columns: to the left, to the right, total coins, then the kind.
         out[:, :, :, 1:, 2:5] = _ratio(pay[..., [1, 2, 0]], 5)
         out[:, :, :, 1:, 5:] = torch.nn.functional.one_hot(pay[..., 3], 3).to(f)
-        return out.reshape(t, n, c.slots, 8)
+        return out.reshape(t, n, c.slots, DYNAMIC)
 
     def discard_build_features(self, state, d, tables, builder):
         """Features [M, PILE_MAX, 46] and ids for each pile card built by `builder`."""
-        c = self.c
         pile = state.pile[tables].clamp(min=0)
-        feat = c.act_static[pile, VERB_BUILD].clone()  # [M, P, 46]
-        around = d.around[tables, builder].unsqueeze(1)
-        complete = d.complete[tables, builder].unsqueeze(1)
-        points = (c.card_points_per[pile] * around).sum(2) + c.card_vp_if_complete[
-            pile
-        ] * complete
-        coins = c.card_coins[pile] + (c.card_coins_per[pile] * around).sum(2)
-        feat[:, :, COL_VP_CONDITIONAL] = _ratio(points, 5)
-        feat[:, :, COL_COINS] = _ratio(coins, 5)
+        feat = self.card_features(d, tables, builder, pile)
         feat[:, :, COL_PAYMENT + 5] = 1.0  # FreeReason::Discard
         return feat, pile + 1
+
+    def card_features(self, d: Derived, tables, seats, card) -> torch.Tensor:
+        """Features [M, P, 46] of building each of the cards `card` [M, P] at
+        seat (`tables`, `seats`) [M], its payment left at zero."""
+        c = self.c
+        feat = c.act_static[card, VERB_BUILD].clone()
+        around = d.around[tables, seats].unsqueeze(1)
+        complete = d.complete[tables, seats].unsqueeze(1)
+        points = (c.card_points_per[card] * around).sum(2) + c.card_vp_if_complete[card] * complete
+        coins = c.card_coins[card] + (c.card_coins_per[card] * around).sum(2)
+        feat[:, :, COL_VP_CONDITIONAL] = _ratio(points, 5)
+        feat[:, :, COL_COINS] = _ratio(coins, 5)
+        return feat
 
     # -- step ----------------------------------------------------------------
 
@@ -1366,7 +1394,7 @@ class Engine:
         old_stage = state.stages.clamp(max=STAGES_MAX)
         if c.verbs > VERB_WONDER_SECOND:
             # The row says which effect was taken, for everything read from here on.
-            state.wonder = torch.where(verb == VERB_WONDER_SECOND, self._second_row(state), state.wonder)
+            state.wonder = torch.where(takes_second(verb), self._second_row(state), state.wonder)
         gained = gained + torch.where(builds, c.card_coins[build_card], 0)
         gained = gained + torch.where(
             stage_built, c.stage_coins[state.wonder, old_stage], 0
@@ -1375,6 +1403,7 @@ class Engine:
             stage_built, c.stage_owe[state.wonder, old_stage], 0
         )
         state.stages = state.stages + stage_built
+        gained = gained + self._stage_pawns(state, verb, old_stage)
         # Coins per counted item see every seat's build this turn.
         post = self.derive(state)
         per = torch.where(builds.unsqueeze(2), c.card_coins_per[build_card], 0)
@@ -1415,6 +1444,16 @@ class Engine:
 
         return self._after_step(state, post, drafting | building)
 
+    def _stage_pawns(self, state: State, verb: torch.Tensor, old_stage: torch.Tensor):
+        """Apply the Edifice pawns the stages built this turn bring, and
+        return the coins [T, N] of their rewards. Nothing in the base game."""
+        return 0
+
+    def _penalties(self, state: State, age_end: torch.Tensor) -> torch.Tensor:
+        """What stands between an Age's last turn and its conflicts: returns
+        the tables of `age_end` [T] that go on to them at once."""
+        return age_end
+
     def _turn_powers(self, state: State, d: Derived, turn: Turn, gained: torch.Tensor):
         """Apply what leaders and their boards add to a card step, and return
         the extra coins [T, N] on top of the `gained` ones. Nothing in the
@@ -1436,6 +1475,8 @@ class Engine:
         return (shields > left).long() + (shields > right).long(), (shields < left).long() + (shields < right).long()
 
     def _after_step(self, state: State, post: Derived, stepped: torch.Tensor):
+        """Whatever the step opened comes first, then the next turn or the
+        end of the Age, for the tables in `stepped` [T]."""
         t, n = state.tables, state.players
         dev = self.device
         # A seat with nothing to build from the pile loses its discard builds.
@@ -1453,8 +1494,12 @@ class Engine:
         next_turn = moving & ((state.turn < TURNS) | extra)
         state.turn = state.turn + next_turn
         state.phase = torch.where(next_turn, PHASE_DRAFT, state.phase)
-        age_end = moving & ~next_turn
+        return self._finish_age(state, post, self._penalties(state, moving & ~next_turn))
 
+    def _finish_age(self, state: State, post: Derived, age_end: torch.Tensor):
+        """The conflicts, then the next Age or the final scores, for the tables in `age_end` [T]."""
+        t, n = state.tables, state.players
+        dev = self.device
         self._conflicts(state, post, age_end)
         over = age_end & (state.age == 2)
         # One host sync for the step's two rare branches: most steps end no age.

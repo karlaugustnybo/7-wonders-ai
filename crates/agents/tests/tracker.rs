@@ -1,15 +1,17 @@
 //! The tracker rebuilds engine games from one seat's log: at every step the
 //! rebuilt world must look the same to that seat as the real one.
 
-use agents::snapshot::{self, LeaderStep, Leaders, Seat, Snapshot};
+use agents::snapshot::{
+    self, EdificeSeat, EdificeStep, Edifices, LeaderStep, Leaders, Seat, Snapshot,
+};
 use agents::tracker::{
     LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step, open_last_card, track, track_before,
 };
 use agents::{Agent, HeuristicAgent};
 use content::BaseContent;
 use engine::actions::{
-    Action, LeaderPlayerAction, LeaderRecruitAction, Pick, PlayerAction, leader_legal_actions,
-    legal_actions,
+    Action, LeaderPlayerAction, LeaderRecruitAction, Pick, PlayerAction, decisions_into,
+    leader_legal_actions, legal_actions,
 };
 use engine::rules::{
     LEADERS_STARTING_COINS, advance, advance_leader_recruitment, decline_discard_build, setup,
@@ -973,7 +975,7 @@ fn a_snapshot_is_the_same_table_to_play() {
         let viewer = (0..players)
             .find(|&seat| state.wonder_def(state.player(seat).wonder).name == "Halikarnassos")
             .unwrap_or((seed % u64::from(players)) as PlayerId);
-        check_snapshots(state, viewer, seed, &mut steps);
+        check_snapshots(state, viewer, "Roma", seed, &mut steps);
     }
     assert!(steps.turns > 400, "too few turns were checked");
     assert!(steps.piles > 0, "no build from the pile was checked");
@@ -996,12 +998,37 @@ fn a_snapshot_is_the_same_leaders_table_to_play() {
         let players = 3 + (seed % 4) as usize;
         let state = new_leaders_game(&boards[..players], seed);
         let viewer = (seed / 4 % players as u64) as PlayerId;
-        check_snapshots(state, viewer, seed, &mut steps);
+        check_snapshots(state, viewer, "Roma", seed, &mut steps);
     }
     assert!(steps.turns > 400, "too few turns were checked");
     assert!(steps.piles > 0, "no build from the pile was checked");
     assert!(steps.recruitments > 80, "too few recruitments were checked");
     assert!(steps.powers > 10, "too few leader powers were checked");
+}
+
+/// The same at Edifice tables, base and Leaders: Ur's pick of an Age and the
+/// penalties among the steps.
+#[test]
+fn a_snapshot_is_the_same_edifice_table_to_play() {
+    let boards = [
+        ("Ur", WonderSide::Day),
+        ("Halikarnassos", WonderSide::Night),
+        ("Ur", WonderSide::Night),
+        ("Babylon", WonderSide::Night),
+        ("Carthage", WonderSide::Night),
+        ("Roma", WonderSide::Day),
+    ];
+    let mut steps = SnapshotSteps::default();
+    for seed in 0..48 {
+        let players = 3 + (seed % 4) as usize;
+        let leaders = seed % 3 == 0 || players == boards.len();
+        let state = new_edifice_game(&boards[..players], leaders, seed);
+        let viewer = (seed / 4 % players as u64) as PlayerId;
+        check_snapshots(state, viewer, "Ur", seed, &mut steps);
+    }
+    assert!(steps.turns > 400, "too few turns were checked");
+    assert!(steps.pawn_ages > 5, "too few of Ur's picks were checked");
+    assert!(steps.penalties > 10, "too few penalties were checked");
 }
 
 /// How many of each kind of step a snapshot was compared on.
@@ -1011,11 +1038,20 @@ struct SnapshotSteps {
     piles: usize,
     recruitments: usize,
     powers: usize,
+    pawn_ages: usize,
+    penalties: usize,
 }
 
 /// Play a game out, comparing it with its own snapshot at every step the
 /// viewer is asked for.
-fn check_snapshots(mut state: GameState, viewer: PlayerId, seed: u64, steps: &mut SnapshotSteps) {
+/// `eager` boards build stages when they can.
+fn check_snapshots(
+    mut state: GameState,
+    viewer: PlayerId,
+    eager: &str,
+    seed: u64,
+    steps: &mut SnapshotSteps,
+) {
     let mut agent = HeuristicAgent::tuned();
     for step in 0..200 {
         open_last_card(&mut state); // a snapshot comes from BGA, in its order
@@ -1026,6 +1062,7 @@ fn check_snapshots(mut state: GameState, viewer: PlayerId, seed: u64, steps: &mu
                 state.cards.clone(),
                 state.wonders.clone(),
                 state.leaders.clone(),
+                state.edifice.clone(),
             )
             .unwrap_or_else(|message| panic!("{context}: {message}"));
             assert_same_snapshot(&state, &rebuilt, viewer, &context);
@@ -1034,6 +1071,8 @@ fn check_snapshots(mut state: GameState, viewer: PlayerId, seed: u64, steps: &mu
                 GamePhase::DiscardBuild { .. } => steps.piles += 1,
                 GamePhase::LeaderRecruitment { .. } => steps.recruitments += 1,
                 GamePhase::LeaderPower { .. } => steps.powers += 1,
+                GamePhase::Choice { .. } => steps.pawn_ages += 1,
+                GamePhase::EdificePenalty { .. } => steps.penalties += 1,
                 _ => {}
             }
             let mut on = rebuilt;
@@ -1041,14 +1080,14 @@ fn check_snapshots(mut state: GameState, viewer: PlayerId, seed: u64, steps: &mu
                 if on.phase == GamePhase::GameOver {
                     break;
                 }
-                play_step(&mut on, &mut agent, viewer, Some("Roma"));
+                play_step(&mut on, &mut agent, viewer, Some(eager));
             }
             assert_eq!(on.phase, GamePhase::GameOver, "{context}: plays on");
         }
         if state.phase == GamePhase::GameOver {
             return;
         }
-        play_step(&mut state, &mut agent, viewer, Some("Roma"));
+        play_step(&mut state, &mut agent, viewer, Some(eager));
     }
     panic!("seed {seed}: the game does not end");
 }
@@ -1062,12 +1101,20 @@ fn snapshot_of(state: &GameState, viewer: PlayerId, seed: u64) -> Option<Snapsho
         GamePhase::DiscardBuild { age, turn } => (age, turn, None),
         GamePhase::LeaderRecruitment { age } => (age, 0, Some(LeaderStep::Recruitment)),
         GamePhase::LeaderPower { age, turn } => (age, turn, Some(LeaderStep::Power)),
+        GamePhase::Choice { age, turn } => (age, turn, None),
+        GamePhase::EdificePenalty { age } => (age, state.turn, None),
         GamePhase::GameOver => (Age::III, 0, None),
-        _ => panic!("{:?} in a Leaders game", state.phase),
+        _ => panic!("{:?} in a game with neither Babel nor Armada", state.phase),
+    };
+    let edifice_step = match state.phase {
+        GamePhase::Choice { .. } => Some(EdificeStep::PawnAge),
+        GamePhase::EdificePenalty { .. } => Some(EdificeStep::Penalty),
+        _ => None,
     };
     let building = matches!(state.phase, GamePhase::DiscardBuild { .. });
     let asked = match leader_step {
         Some(_) => !leader_legal_actions(state, viewer).is_empty(),
+        None if edifice_step.is_some() => !state.player(viewer).decisions.is_empty(),
         None => !building || !legal_actions(state, viewer).is_empty(),
     };
     let drafting = matches!(state.phase, GamePhase::Drafting { .. });
@@ -1105,6 +1152,20 @@ fn snapshot_of(state: &GameState, viewer: PlayerId, seed: u64) -> Option<Snapsho
             seen: Vec::new(),
             step: leader_step,
         }),
+        edifices: edifices_of(state).map(|cards| Edifices {
+            cards,
+            pawns_left: state.edifice_pawns_remaining,
+            seats: state
+                .players
+                .iter()
+                .map(|p| EdificeSeat {
+                    pawns: p.edifice.pawns,
+                    participated: p.edifice.participated,
+                    debts: p.edifice.debts,
+                })
+                .collect(),
+            step: edifice_step,
+        }),
         seed,
     })
 }
@@ -1122,10 +1183,18 @@ fn assert_same_snapshot(real: &GameState, rebuilt: &GameState, viewer: PlayerId,
             // Their powers wait their turn; only the viewer's is asked for.
             real.players[seat].leader_recruits_pending = 0;
         }
+        for state in [&mut real, &mut rebuilt] {
+            // Rewards add up in any order.
+            let scoring = &mut state.players[seat].edifice.scoring;
+            scoring.sort_by_key(|effect| format!("{effect:?}"));
+        }
         assert_same_seat(&real, &rebuilt, seat, &format!("{context}: seat {seat}"));
     }
     let moves = |state: &GameState| {
+        let mut picks = Vec::new();
+        decisions_into(state, viewer, &mut picks);
         let mut moves: Vec<String> = match state.phase.is_leader_phase() {
+            _ if !picks.is_empty() => picks.iter().map(|pick| format!("{pick:?}")).collect(),
             true => leader_legal_actions(state, viewer)
                 .iter()
                 .map(|action| format!("{action:?}"))

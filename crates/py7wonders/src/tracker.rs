@@ -24,7 +24,9 @@
 //! venv.load(0, state)   # continue it in a VecEnv: policy, search
 //! ```
 
-use agents::snapshot::{self, LeaderStep, Leaders, Seat, Snapshot};
+use agents::snapshot::{
+    self, EdificeSeat, EdificeStep, Edifices, LeaderStep, Leaders, Seat, Snapshot,
+};
 use agents::tracker::{self, LeaderPlay, LeaderPlayKind, Log, Play, PlayKind, Step};
 use content::BaseContent;
 use engine::actions::{Action, LeaderRecruitAction, Pick, leader_legal_actions, legal_actions};
@@ -136,12 +138,19 @@ type LeadersTuple = (
     Vec<(Vec<u32>, Vec<u32>)>,
 );
 
+/// Of an Edifice table: `(the Ages' Edifices, pawns left on each, step, per
+/// seat its pawns, whether it paid to join and its debts, each per Age)`. The
+/// step is `"age"` when the viewer picks a pawn's Age, `"penalty"` when they
+/// give up a card or tokens.
+type EdificesTuple = ([u8; 3], [u8; 3], Option<String>, Vec<EdificeSeatTuple>);
+type EdificeSeatTuple = ([u8; 3], [bool; 3], [u8; 3]);
+
 /// A table rebuilt from how it stands (`agents::snapshot`), for when its log
 /// does not replay. `hands` holds what is known of each hand, the viewer's
 /// whole; `pile` is the whole discard pile when the viewer builds from it.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (wonders, viewer, age, turn, seats, hands, discarded, pile=None, seed=0, leaders=None))]
+#[pyo3(signature = (wonders, viewer, age, turn, seats, hands, discarded, pile=None, seed=0, leaders=None, edifices=None))]
 pub fn table_state(
     wonders: Vec<u8>,
     viewer: u8,
@@ -153,6 +162,7 @@ pub fn table_state(
     pile: Option<Vec<u32>>,
     seed: u64,
     leaders: Option<LeadersTuple>,
+    edifices: Option<EdificesTuple>,
 ) -> PyResult<PyGameState> {
     let content = BaseContent::build();
     let count = content.cards.len();
@@ -208,11 +218,46 @@ pub fn table_state(
         discarded,
         pile: pile.map(cards),
         leaders,
+        edifices: edifices.map(parse_edifices).transpose()?,
         seed,
     };
-    snapshot::rebuild(&snapshot, content.cards, content.wonders, content.leaders)
-        .map(PyGameState)
-        .map_err(PyValueError::new_err)
+    snapshot::rebuild(
+        &snapshot,
+        content.cards,
+        content.wonders,
+        content.leaders,
+        content.edifice,
+    )
+    .map(PyGameState)
+    .map_err(PyValueError::new_err)
+}
+
+fn parse_edifices(told: EdificesTuple) -> PyResult<Edifices> {
+    let (cards, pawns_left, step, seats) = told;
+    let step = match step.as_deref() {
+        None => None,
+        Some("age") => Some(EdificeStep::PawnAge),
+        Some("penalty") => Some(EdificeStep::Penalty),
+        Some(other) => {
+            return Err(PyValueError::new_err(format!(
+                "{other:?} is not an Edifice step"
+            )));
+        }
+    };
+    let seats = seats
+        .into_iter()
+        .map(|(pawns, participated, debts)| EdificeSeat {
+            pawns,
+            participated,
+            debts,
+        })
+        .collect();
+    Ok(Edifices {
+        cards,
+        pawns_left,
+        seats,
+        step,
+    })
 }
 
 type SeatLeaders = (Vec<LeaderId>, Vec<LeaderId>);

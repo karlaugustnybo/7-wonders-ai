@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from py7wonders_ml import bga_games, bga_own, bga_watch, split
+from py7wonders_ml import bga_games, bga_own, bga_watch, people_label, split
 
 SEATS = {"10": 0, "11": 1, "12": 2}
 STOCKADE = 7  # any BGA card type
@@ -65,8 +65,8 @@ TABLES = Path(__file__).parents[2] / "data" / "bga-snapshots" / "2026-12-18" / "
 
 
 @pytest.mark.skipif(not TABLES.is_dir(), reason="no recorded tables here")
-def test_real_edifice_tables_replay():
-    own, outcomes = bga_own.load(), collections.Counter()
+def test_real_edifice_tables_replay_and_every_move_is_found():
+    own, outcomes, labels, kinds = bga_own.load(), collections.Counter(), collections.Counter(), collections.Counter()
     for path in bga_watch.record_paths(TABLES):
         record = bga_watch.read_record(path)
         if not record.get("complete") or split.variant(record) not in split.REPLAYABLE["edifice"]:
@@ -74,7 +74,8 @@ def test_real_edifice_tables_replay():
         if split.split_of(record["table"]["id"]) != "train" or own.holds(record):
             continue
         try:
-            bga_games.replay(bga_games.convert(record))
+            game = bga_games.convert(record)
+            bga_games.replay(game)
         except bga_games.Skip as error:  # mostly records without a whole game
             outcomes["scores differ" if "scores differ" in str(error) else "skipped"] += 1
             continue
@@ -82,7 +83,11 @@ def test_real_edifice_tables_replay():
             outcomes["no game fits"] += 1
             continue
         outcomes["replays"] += 1
+        list(people_label.game_rows(bga_games, game, {"canonical": True, "pass_gain": False, "hand_slots": 0}, labels))
+        kinds.update(move["kind"] for step in game["steps"] for move in step.get("picks", step.get("plays", [])))
         if sum(outcomes.values()) == 60:
             break
     assert outcomes["replays"] >= 50, outcomes
     assert outcomes["no game fits"] + outcomes["scores differ"] <= 2, outcomes
+    assert labels["unplayable"] == 0, labels
+    assert min(kinds[kind] for kind in ("wonder_join", "age", "card", "tokens")) > 0, kinds

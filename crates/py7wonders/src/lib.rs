@@ -118,7 +118,8 @@ fn pick_to_py(py: Python, pick: &Pick) -> Py<PyAny> {
         Pick::Island(island) => tuple(py, "island", island),
         Pick::Age(age) => tuple(py, "age", age.index() as u8),
         Pick::Card(card) => tuple(py, "card", card.0),
-        Pick::Tokens(tokens) => tuple(py, "tokens", tokens.to_vec()),
+        // Wider than u8, whose vectors become bytes in Python.
+        Pick::Tokens(tokens) => tuple(py, "tokens", tokens.map(u16::from).to_vec()),
     }
 }
 
@@ -1464,6 +1465,7 @@ fn py7wonders(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGameState>()?;
     m.add_function(wrap_pyfunction!(gpu_export::base_content, m)?)?;
     m.add_function(wrap_pyfunction!(gpu_export::leader_content, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu_export::edifice_content, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::track, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::table_state, m)?)?;
     m.add_function(wrap_pyfunction!(tracker::table_view, m)?)?;

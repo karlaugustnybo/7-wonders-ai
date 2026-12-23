@@ -217,6 +217,14 @@ alike. Some of its stages offer two effects: the second is a move of its own
 engine plays it too (`gpu_diff --additional-wonders`). `split build --variant
 additional-wonders` and `leaders-all` freeze datasets of those tables.
 
+`--edifice` (trainer and `search-arena`) plays Edifice, which always deals
+Carthage and Ur too. Joining the Age's Edifice makes another move of each
+stage (play kinds `wonder_join`, `wonder_second_join`), and what players then
+pick, a pawn's Age or what a penalty takes, is a step of its own (`choose`).
+`engine::schema_edifice` appends its columns, and `gpu_edifice.py` plays it on
+the GPU (`gpu_diff --edifice`), though not together with Leaders. `split build
+--variant edifice` freezes train and val only: its test split is unread.
+
 `VecEnv` exchanges whole batches as bytes for `np.frombuffer`, releases the
 GIL while stepping, and re-deals finished tables. `observe` returns actions
 back to back (no padding) and encodes only the seats a mask selects:
