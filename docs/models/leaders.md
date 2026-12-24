@@ -33,6 +33,7 @@ own first move at z > 1. The other seats play `lpf3-a@1^0.05:ADVISOR`.
 - **Estimated BGA rating: 1833 [1768, 1897]**, from 419 validation tables,
   where the people themselves rate 1564. By player count from 3 to 7: 1904,
   1863, 1832, 1822, 1770. Carthage's seat alone: 1864 [1783, 1956].
+  The 111 tables with Carthage seated, all seats: 1818 [1751, 1885].
 
 **Test set:** not evaluated.
 

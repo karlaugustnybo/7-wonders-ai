@@ -678,12 +678,14 @@ engine, the trainer, the dataset (`edifice-v2`), the GPU engine and the live
 tracker play it, with Carthage and Ur dealt. Its network beats the one it
 started from by 7 strength and the app plays with it, at an estimated BGA rating
 of 1847 [1783, 1909], nearly all of it at 4 players (`docs/models/edifice.md`).
-The combinations come next. The test set is still sealed.
+Leaders with the additional wonders was covered by Phases 3 and 4 (1818
+[1751, 1885]), so Edifice with Leaders is the next combination. The test set is
+still sealed.
 
 - **Edifice comes first.** It has the second-largest BGA dataset (4,508
   complete alone), so it gets the full recipe, people models included.
 - **Combinations.** Order them by BGA frequency:
-  1. leaders-expert + additional wonders (1,791);
+  1. leaders-expert + additional wonders (1,791): done;
   2. edifice + leaders-expert (441);
   3. then the rest.
 - **Cities, Armada, Babel.** BGA has none of them, so there is no human data

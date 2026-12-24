@@ -4620,3 +4620,21 @@ All 420 val tables of edifice-v2, 1,672 judged seats, read once.
   anything; there is none at 7. This is a 4-player rating.
 - Like the others it is an estimate, checked on simulated players only. Do not
   read ev again for another network or setting without a new rule.
+
+### Leaders with the additional wonders is already done: 1818 there
+
+Roadmap Phase 5 lists this combination first, but Phase 3 and 4 covered it:
+ld4-all-a trained on it, lpf3 was fitted on tables that include it, the app
+plays it, and 111 of lv's 419 tables seat Carthage. No new games were judged.
+This only splits lv's by table, with the slope fitted on all of them. The split
+was chosen after lv was read, so it describes and decides nothing.
+
+| Leaders tables | tables | the app | people as played |
+|---|---|---|---|
+| with Carthage seated | 111 | **1818 [1751, 1885]** | 1565 |
+| its other seats, advised by ld3-forks-a | | 1808 [1739, 1877] | 1555 |
+| without | 308 | 1840 [1775, 1904] | 1564 |
+
+- With less without is −22 [−50, +7]: no difference shown.
+- ld4-all-a stays in Carthage's seat only. Elsewhere it tied ld3-forks-a over
+  whole tables, with search (−2.0 ± 2.4) and without.
