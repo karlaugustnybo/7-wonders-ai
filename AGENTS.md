@@ -33,7 +33,7 @@ uvx --from huggingface_hub hf download Hourglass4566/7-wonders-checkpoints \
 
 **`checkpoints_hub/` is a disposable cache, not an archive.** Hugging Face
 holds every run, so the laptop keeps only what the code loads by local path:
-y5-heavy-forks, bref1-forks-a, people-a, people-b, pf5-a-bref, aw1-forks, ld3-forks-a, ld4-all-a, lpf3-a, ppo-v1, r1-a-control,
+y5-heavy-forks, bref1-forks-a, people-a, people-b, pf5-a-bref, aw1-forks, ld3-forks-a, ld4-all-a, lpf3-a, ed2-a, epf2-a, ppo-v1, r1-a-control,
 s1b-td and big-ppo-shaping-2. Once a newly fetched model has been judged (strength,
 compare), delete its folder locally unless it is the new best model or is
 worth keeping for another stated reason, such as a script that now loads it.
@@ -274,6 +274,8 @@ the recruitments included; a network for the other kind of table is refused.
 Where the user plays Carthage, networks trained with it advise instead:
 aw1-forks in a base game (`ADDITIONAL_MODEL`), ld4-all-a in a Leaders game
 (`LEADERS_ADDITIONAL_MODEL`). In any other seat they gain nothing.
+Every seat of an Edifice game is advised by ed2-a, with epf2-a in the rollouts
+(`EDIFICE_MODEL`, `EDIFICE_ROLLOUTS`).
 
 The app's games tab lists, reopens and deletes them. Analyse from that; `Advisor` in `tracker_api` reruns the network or the
 search on any prefix of the log.

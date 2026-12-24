@@ -4568,3 +4568,25 @@ and token picks included.
   once and stands, with twice the rms error over all checks, ey's included,
   added to its interval. Outside 60, Edifice gets no rating.
 - 403 of the 420 val tables have 4 players, so this is a 4-player rating.
+
+### Result: ed2-a advises Edifice games
+
+gpu-bench-e2 passes: 51,204 random games and 3,924 of ed2-a's are identical to
+Rust. The arenas count. Top 8 x 256, against the planning field, 320 tables:
+
+| players | ed2-a: strength | wins | points (field) | aw1-forks: strength | wins | points (field) |
+|---|---|---|---|---|---|---|
+| 3 | **75.5** ± 3.8 | 62.5% | 55.4 (48.1) | | | |
+| 4 | **70.9** ± 3.7 | 48.4% | 56.7 (50.3) | 65.6 ± 3.8 | 39.7% | 53.7 (49.5) |
+| 5 | **65.0** ± 3.7 | 33.1% | 59.0 (53.8) | | | |
+| 6 | **63.8** ± 3.5 | 30.9% | 58.1 (53.7) | | | |
+| 7 | **64.7** ± 3.4 | 26.9% | 56.9 (52.1) | 55.6 ± 3.7 | 19.7% | 54.2 (52.2) |
+
+- At the same tables ed2-a is ahead by +5.4 ± 4.7 at 4p and +9.1 ± 3.9 at 7p,
+  +7.2 ± 3.0 pooled: 4.7 standard errors, where the rule asked for two. It
+  scores 3.0 and 2.6 points more a game.
+- No longer run: ed2-a's quick strength read 64.5, 65.4, 65.4 and 65.6 over its
+  five hours, so the last hour gained nothing worth buying.
+- The app uses ed2-a with epf2-a's rollouts from now on. A full search takes at
+  most 2 s here; `tracker_check --edifice` has 1 table of 1,503 in trouble, and
+  none with damaged logs.
