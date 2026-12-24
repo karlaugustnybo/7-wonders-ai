@@ -34,7 +34,7 @@ field; strength 50 is the average seat:
 
 - The people model, on validation: log-loss 0.977, top move 61%.
 - **Estimated BGA rating: 1847 [1783, 1909]**, from 420 validation tables, where
-  the people themselves rate 1586. The seats with Carthage or Ur: 1869
+  the people themselves rate 1586. Carthage's seat alone: 1869
   [1789, 1952].
 
 **Test set:** not evaluated.

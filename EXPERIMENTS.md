@@ -4611,7 +4611,7 @@ All 420 val tables of edifice-v2, 1,672 judged seats, read once.
 |---|---|---|
 | ed2-a in the app, all | **1847** [1820, 1869] | **[1783, 1909]** |
 | 4 players (403 tables) | 1850 [1824, 1872] | [1787, 1912] |
-| the seats with Carthage or Ur | 1869 [1814, 1929] | [1789, 1952] |
+| Carthage's seat alone | 1869 [1814, 1929] | [1789, 1952] |
 | the people, as they played | 1586 [1580, 1591] | |
 
 - The slope is 0.60 [0.54, 0.66], and the app gains 7.7 points a game on the
