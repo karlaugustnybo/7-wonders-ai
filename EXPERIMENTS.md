@@ -4590,3 +4590,15 @@ Rust. The arenas count. Top 8 x 256, against the planning field, 320 tables:
 - The app uses ed2-a with epf2-a's rollouts from now on. A full search takes at
   most 2 s here; `tracker_check --edifice` has 1 table of 1,503 in trouble, and
   none with damaged logs.
+
+### Result: the rating method passes its check on Edifice (ey)
+
+Read before any of ev. 277 of the 400 simulated games were done when the server
+stopped (3p 13, 4p 261, 5p 1, 6p 2); they are all there is.
+
+- The method gives the advisor **1635 [1613, 1657]** (slope 0.53
+  [0.43, 0.64], gain 3.9 points a game). Direct play, es2 weighted by the same
+  player counts, gives 1654. It misses by **−19**, inside the 60 allowed.
+- So ev is read once, when all its 420 tables are judged, and stands. The eight
+  checks so far miss by −59, −28, +2, +15, −1, −33, −26 and −19: 29 rms, so 58
+  is added to ev's interval (in quadrature, on each side).
