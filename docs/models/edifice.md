@@ -33,13 +33,17 @@ field; strength 50 is the average seat:
 | 7 | 64.7 | 26.9% | 56.9 | 52.1 | 55.6 |
 
 - The people model, on validation: log-loss 0.977, top move 61%.
+- **Estimated BGA rating: 1847 [1783, 1909]**, from 420 validation tables, where
+  the people themselves rate 1586. The seats with Carthage or Ur: 1869
+  [1789, 1952].
 
 **Test set:** not evaluated.
 
 **Known limits**
-- The strength against real players is not measured yet; the field is a model
-  of them.
-- BGA's Edifice tables are nearly all for 4 players (403 of 420 in validation),
-  so the people model has hardly seen people at the other counts.
+- The rating is an estimate from people's finished games, checked on simulated
+  players only.
+- BGA's Edifice tables are nearly all for 4 players (403 of 420 in validation).
+  So it is a 4-player rating, and the people model has hardly seen people at the
+  other counts.
 - The win chances the app shows are calibrated on the base game.
 - Leaders with Edifice has no network; the app refuses such a table.

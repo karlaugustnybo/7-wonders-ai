@@ -673,10 +673,11 @@ game's serves. The test set is still sealed.
 
 ## Phase 5: Edifice, the other expansions and combinations
 
-**Status 2026-12-24.** Edifice alone is done but for its BGA rating and the final
-test. The engine, the trainer, the dataset (`edifice-v2`), the GPU engine and the
-live tracker play it, with Carthage and Ur dealt. Its network beats the one it
-started from by 7 strength and the app plays with it (`docs/models/edifice.md`).
+**Status 2026-12-24.** Edifice alone is done but for the final test. The
+engine, the trainer, the dataset (`edifice-v2`), the GPU engine and the live
+tracker play it, with Carthage and Ur dealt. Its network beats the one it
+started from by 7 strength and the app plays with it, at an estimated BGA rating
+of 1847 [1783, 1909], nearly all of it at 4 players (`docs/models/edifice.md`).
 The combinations come next. The test set is still sealed.
 
 - **Edifice comes first.** It has the second-largest BGA dataset (4,508

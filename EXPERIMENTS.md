@@ -4602,3 +4602,21 @@ stopped (3p 13, 4p 261, 5p 1, 6p 2); they are all there is.
 - So ev is read once, when all its 420 tables are judged, and stands. The eight
   checks so far miss by −59, −28, +2, +15, −1, −33, −26 and −19: 29 rms, so 58
   is added to ev's interval (in quadrature, on each side).
+
+### Result: 1847 for Edifice (ev)
+
+All 420 val tables of edifice-v2, 1,672 judged seats, read once.
+
+| | rating | with the method's error |
+|---|---|---|
+| ed2-a in the app, all | **1847** [1820, 1869] | **[1783, 1909]** |
+| 4 players (403 tables) | 1850 [1824, 1872] | [1787, 1912] |
+| the seats with Carthage or Ur | 1869 [1814, 1929] | [1789, 1952] |
+| the people, as they played | 1586 [1580, 1591] | |
+
+- The slope is 0.60 [0.54, 0.66], and the app gains 7.7 points a game on the
+  people. Leaders read 0.65 and 10.5.
+- The 17 tables at 3, 5 and 6 players read 1850, 1750 and 1672, too few to say
+  anything; there is none at 7. This is a 4-player rating.
+- Like the others it is an estimate, checked on simulated players only. Do not
+  read ev again for another network or setting without a new rule.
